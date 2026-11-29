@@ -2,7 +2,7 @@ import { StrictMode, useState, type ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import AccountSignIn, { FreshSession, routerPath } from "./account-sign-in";
+import AccountSignIn, { FreshSession } from "./account-sign-in";
 
 interface FakeAuth {
   isLoaded: boolean;
@@ -146,30 +146,25 @@ describe("AccountSignIn", () => {
     expect(signOut).not.toHaveBeenCalled();
   });
 
+  it("mounts the form only once the SDK has loaded, so it starts at the step the sign-in is on", async () => {
+    // A social sign-in that comes back still owing a second factor: the form picks that step when it mounts.
+    browserWith([]);
+    auth = { ...auth, isLoaded: false };
+    renderForm(false);
+    expect(screen.getByRole("status", { name: "Loading sign-in" })).toBeTruthy();
+    expect(screen.queryByText("Sign-in form")).toBeNull();
+    act(() => {
+      auth = { ...auth, isLoaded: true };
+      rerender();
+    });
+    expect(await screen.findByText("Sign-in form")).toBeTruthy();
+  });
+
   it("asks to end the session first when the server asked for a fresh sign-in", async () => {
     const signOut = browserWith(["sess_old"]);
     renderForm(true);
     expect(await screen.findByRole("button", { name: "Sign in again" })).toBeTruthy();
     expect(screen.queryByText("Sign-in form")).toBeNull();
     expect(signOut).not.toHaveBeenCalled();
-  });
-});
-
-describe("routerPath", () => {
-  const base = "https://orbit.example/sign-in?redirect_url=x";
-
-  it("routes dashboard pages through the router", () => {
-    expect(routerPath("/login", base)).toBe("/login");
-    expect(routerPath("https://orbit.example/users?q=a#top", base)).toBe("/users?q=a#top");
-    expect(routerPath("/oauth-consent?client_id=oa", base)).toBe("/oauth-consent?client_id=oa");
-  });
-
-  it("leaves everything else to a full page load", () => {
-    expect(routerPath("https://orbit.example/oauth/authorize?client_id=oa", base)).toBeNull();
-    expect(routerPath("/oauth/device", base)).toBeNull();
-    expect(routerPath("/v1/client", base)).toBeNull();
-    // A client's callback served on the instance's own origin, behind a proxy.
-    expect(routerPath("/auth/callback?code=c", base)).toBeNull();
-    expect(routerPath("http://127.0.0.1:47812/auth/callback?code=c", base)).toBeNull();
   });
 });

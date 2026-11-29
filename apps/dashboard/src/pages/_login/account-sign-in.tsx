@@ -13,7 +13,6 @@ import {
 } from "@orbitid/react";
 import { Button, Skeleton, useTheme } from "@orbitid/ui";
 import { Loader2 } from "lucide-react";
-import { isDashboardRoute } from "../../pages";
 import { FormError } from "./form-error";
 
 /**
@@ -46,34 +45,12 @@ interface Prepared {
 
 let prepared: Prepared | null = null;
 
-/**
- * The dashboard path the SDK's navigation lands on, or `null` when it has to be a full page load: another origin
- * (an OAuth client's `redirect_uri`), or any path that is not one of the dashboard's pages (`/oauth/authorize` after a
- * hosted sign-in, a client callback served on this origin).
- */
-export function routerPath(to: string, base: string = window.location.href): string | null {
-  let url: URL;
-  try {
-    url = new URL(to, base);
-  } catch {
-    return null;
-  }
-  if (url.origin !== new URL(base).origin || !isDashboardRoute(url.pathname)) return null;
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
 function createInstance(publishableKey: string): Prepared {
   const navigate: Prepared["navigate"] = { current: null };
-  const go = (to: string, replace: boolean) => {
-    const path = routerPath(to);
-    if (path !== null && navigate.current) navigate.current(path, { replace });
-    else if (replace) window.location.replace(to);
-    else window.location.assign(to);
-  };
   const orbit = new OrbitID(publishableKey, {
     frontendApi: window.location.origin,
-    routerPush: (to: string) => go(to, false),
-    routerReplace: (to: string) => go(to, true),
+    routerPush: (to: string) => (navigate.current ? navigate.current(to) : window.location.assign(to)),
+    routerReplace: (to: string) => (navigate.current ? navigate.current(to, { replace: true }) : window.location.replace(to)),
   }) as unknown as OrbitIDInstance;
   // The provider loads it too and reports failures; this only starts the requests before React gets there.
   void Promise.resolve(orbit.load()).catch(() => {});
@@ -140,7 +117,7 @@ export default function AccountSignIn({
   return (
     <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
       {onSignedIn ? <SignedInWatcher onSignedIn={onSignedIn} /> : null}
-      {fresh ? <FreshSession>{form}</FreshSession> : form}
+      {fresh ? <FreshSession>{form}</FreshSession> : redirectUrl ? <AfterLoad>{form}</AfterLoad> : form}
     </OrbitIDProvider>
   );
 }
@@ -154,6 +131,23 @@ export function AccountConsent({ publishableKey }: { publishableKey: string }) {
       <OAuthConsent appearance={appearances[resolvedTheme]} />
     </OrbitIDProvider>
   );
+}
+
+const loading = (
+  <div role="status" aria-label="Loading sign-in" className="space-y-4">
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-9 w-full" />
+  </div>
+);
+
+/**
+ * Mounts the form once the SDK has loaded the client. The form picks its first step when it mounts, so a sign-in that
+ * comes back from a social provider still owing a second factor would otherwise start over at the identifier.
+ */
+export function AfterLoad({ children }: { children: ReactNode }) {
+  const { isLoaded } = useAccountAuth();
+  return isLoaded ? <>{children}</> : loading;
 }
 
 /**
@@ -214,15 +208,7 @@ export function FreshSession({ children }: { children: ReactNode }) {
       />
     );
   }
-  if (phase === "checking") {
-    return (
-      <div role="status" aria-label="Loading sign-in" className="space-y-4">
-        <Skeleton className="h-9 w-full" />
-        <Skeleton className="h-9 w-full" />
-        <Skeleton className="h-9 w-full" />
-      </div>
-    );
-  }
+  if (phase === "checking") return loading;
   return (
     <div className="space-y-4">
       <div>
