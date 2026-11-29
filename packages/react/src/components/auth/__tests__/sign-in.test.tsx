@@ -42,6 +42,17 @@ describe("SignIn", () => {
     expect(card.style.getPropertyValue("--ring")).toBe("");
   });
 
+  it("gives the card a width of its own, so a host that centers it with flex cannot squeeze it", async () => {
+    const harness = setupAuth({ signedIn: false });
+    makeSignIn(harness.instance);
+    renderSignIn(harness);
+
+    const card = document.querySelector('[data-orbit-component="auth-card"] [data-slot="card"]') as HTMLElement;
+    // `w-full` alone resolves against a parent that sizes to its content and collapses the card to its widest line.
+    expect(card.className).toMatch(/(^|\s)w-\[25rem\](\s|$)/);
+    expect(card.className).toMatch(/(^|\s)max-w-full(\s|$)/);
+  });
+
   it("keeps the footer sign-up action on the same text size as its sentence", async () => {
     const harness = setupAuth({ signedIn: false });
     makeSignIn(harness.instance);
@@ -83,6 +94,24 @@ describe("SignIn", () => {
     await waitFor(() => expect(harness.instance.setActiveCalls.length).toBe(1));
     expect(harness.instance.setActiveCalls[0]?.session).toBe(SESSION_ID);
     expect(harness.instance.navigations.at(-1)?.to).toBe("/dashboard");
+  });
+
+  it("shows the identifier on the password step as plain text with an edit link, not a framed chip", async () => {
+    const harness = setupAuth({ signedIn: false });
+    makeSignIn(harness.instance, {
+      create: { status: "needs_first_factor", supportedFirstFactors: [{ strategy: "password" }], identifier: "ada@example.com" },
+    });
+    renderSignIn(harness);
+
+    fireEvent.change(screen.getByLabelText(/Email address/), { target: { value: "ada@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByLabelText(/^Password/);
+
+    const preview = document.querySelector(".orbitid-identityPreview") as HTMLElement;
+    expect(preview.textContent).toContain("ada@example.com");
+    expect(preview.className).not.toMatch(/(^|\s)(border|rounded-full|bg-muted\S*)(\s|$)/);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(await screen.findByLabelText(/Email address/)).toBeTruthy();
   });
 
   it("enrols a second factor for a pending session instead of reporting success", async () => {

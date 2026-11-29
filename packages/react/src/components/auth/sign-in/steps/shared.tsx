@@ -59,20 +59,21 @@ export function LinkButton({ label, onClick }: { label: string; onClick: () => v
   );
 }
 
+/** The identifier being signed in, as a plain line of text with an edit link: no chip, no frame. */
 export function IdentifierPreview({ value, onEdit }: { value: string; onEdit: () => void }) {
   const { t } = useAuthRuntime();
   const { ep } = useComponentElements();
   return (
-    <div
-      {...ep("identityPreview", "flex items-center justify-between gap-2 rounded-full border bg-muted/50 py-1 ps-3.5 pe-1 text-sm")}
-    >
-      <span {...ep("identityPreviewText", "truncate")}>{value}</span>
+    <div {...ep("identityPreview", "flex min-w-0 items-center justify-center gap-2 text-sm")}>
+      <span {...ep("identityPreviewText", "min-w-0 truncate font-medium")} title={value}>
+        {value}
+      </span>
       <Button
         type="button"
-        variant="ghost"
+        variant="link"
         size="sm"
         onClick={onEdit}
-        {...ep("identityPreviewEditButton", "h-7 rounded-full px-2.5 text-xs")}
+        {...ep("identityPreviewEditButton", "h-auto min-h-6 shrink-0 px-0 py-1 text-sm font-medium text-muted-foreground hover:text-foreground")}
       >
         {t("common.edit")}
       </Button>

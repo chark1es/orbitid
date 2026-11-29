@@ -13,6 +13,7 @@ import { SignedInAccount } from "./_login/signed-in-account";
 import { FormError } from "./_login/form-error";
 
 type AccountSignInModule = typeof import("./_login/account-sign-in");
+type AccountForm = import("./_login/account-sign-in").AccountForm;
 
 /**
  * The SDK sign-in is loaded by hand rather than with `lazy()`: React holds a Suspense boundary's content back until its
@@ -69,15 +70,30 @@ export default function LoginPage() {
   const location = useLocation();
   const [retrying, setRetrying] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
+  const [form, setForm] = useState<AccountForm>("sign-in");
   const target = redirectTarget(location.state);
   const enter = useCallback(() => navigate(target, { replace: true }), [navigate, target]);
 
   useEffect(() => {
-    document.title = "Sign in · OrbitID";
-  }, []);
+    document.title = form === "sign-up" ? "Create your account · OrbitID" : "Sign in · OrbitID";
+  }, [form]);
 
   const view = checking ? "checking" : status?.setup_required ? "setup" : status?.user ? "account" : "sign-in";
   const unclaimed = !!status?.console_unclaimed;
+
+  // The form starts over on sign-in whenever the signed-out screen comes back, e.g. after signing out of an account
+  // that was just created. What the sign-up form was handed in the address bar (see `formLink`) goes too, so the
+  // last identifier does not linger in the URL.
+  useEffect(() => {
+    if (view !== "account" && view !== "setup") return;
+    setForm("sign-in");
+    const params = new URLSearchParams(location.search);
+    if (!params.has("transfer") && !params.has("identifier")) return;
+    params.delete("transfer");
+    params.delete("identifier");
+    const search = params.toString();
+    navigate({ pathname: location.pathname, search: search ? `?${search}` : "", hash: location.hash }, { replace: true, state: location.state });
+  }, [view, location, navigate]);
 
   const retry = useCallback(async () => {
     setRetrying(true);
@@ -129,22 +145,23 @@ export default function LoginPage() {
     </div>
   ) : null;
 
-  // Signed out, the page is the sign-in form and nothing else.
+  // Signed out, the page is the sign-in form (or, after "Sign up", the sign-up form) and nothing else.
+  const formLabel = form === "sign-up" ? "Create your account" : "Sign in";
   if (view === "checking" || view === "sign-in") {
     return (
       <div className="relative flex min-h-svh items-center justify-center bg-background px-6 py-12">
         <div className="absolute top-2.5 right-6">
           <ThemeToggle />
         </div>
-        <main aria-label={view === "checking" ? "Checking your session" : "Sign in"} className="w-full max-w-[25rem] min-w-0">
+        <main aria-label={view === "checking" ? "Checking your session" : formLabel} className="w-full max-w-[25rem] min-w-0">
           {view === "checking" ? (
             <FormSkeleton label="Checking your session" />
           ) : (
             <>
               {/* The page's heading for assistive technology; nothing visible besides the form. */}
-              <h1 className="sr-only">Sign in</h1>
+              <h1 className="sr-only">{formLabel}</h1>
               {statusErrorNotice}
-              <AccountSignInSlot onSignedIn={() => void afterAccountSignIn()} />
+              <AccountSignInSlot form={form} onSignedIn={() => void afterAccountSignIn()} onFormChange={setForm} />
               {openErrorNotice}
             </>
           )}
@@ -184,7 +201,15 @@ export default function LoginPage() {
 }
 
 /** The publishable key comes with the page from the server; the Vite dev server has to ask `/health` for it. */
-function AccountSignInSlot({ onSignedIn }: { onSignedIn: () => void }) {
+function AccountSignInSlot({
+  form,
+  onSignedIn,
+  onFormChange,
+}: {
+  form: AccountForm;
+  onSignedIn: () => void;
+  onFormChange: (form: AccountForm) => void;
+}) {
   const injected = typeof window === "undefined" ? undefined : window.__ORBITID__?.publishableKey;
   const health = useQuery({
     queryKey: ["health", "publishable-key"],
@@ -208,7 +233,7 @@ function AccountSignInSlot({ onSignedIn }: { onSignedIn: () => void }) {
   }
   if (!publishableKey || !module) return fallback;
   const AccountSignIn = module.default;
-  return <AccountSignIn publishableKey={publishableKey} onSignedIn={onSignedIn} />;
+  return <AccountSignIn publishableKey={publishableKey} form={form} onSignedIn={onSignedIn} onFormChange={onFormChange} />;
 }
 
 function AccountHelp() {

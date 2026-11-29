@@ -13,7 +13,7 @@ export function AuthLoadingScreen({ label = "Loading…" }: { label?: string }) 
       aria-busy="true"
       aria-label={label}
     >
-      <Card className="w-full max-w-[25rem] gap-0 rounded-xl py-0 shadow-card">
+      <Card className="w-[25rem] max-w-full gap-0 rounded-xl py-0 shadow-card">
         <CardContent className="flex flex-col gap-4 px-8 py-8">
           <Skeleton className="mx-auto size-9 rounded-full" />
           <Skeleton className="mx-auto h-5 w-40" />
