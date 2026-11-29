@@ -11,7 +11,7 @@ import {
   type BaseTheme,
   type OrbitIDInstance,
 } from "@orbitid/react";
-import { Button, useTheme } from "@orbitid/ui";
+import { Button, Skeleton, useTheme } from "@orbitid/ui";
 import { Loader2 } from "lucide-react";
 import { isDashboardRoute } from "../../pages";
 import { FormError } from "./form-error";
@@ -89,15 +89,19 @@ export function prepareAccountSignIn(publishableKey: string): void {
   if (prepared?.publishableKey !== publishableKey) prepared = createInstance(publishableKey);
 }
 
-/** The SDK client this form takes over, wired to the dashboard's router. */
-function useAccountInstance(publishableKey: string): OrbitIDInstance {
+/**
+ * The SDK client this form takes over. The console's form navigates through the dashboard's router; the hosted forms
+ * (`useRouter: false`) only ever leave the page, back to the OAuth request or the client's callback, which may share a
+ * path with a dashboard page behind a proxy, so they always load the page.
+ */
+function useAccountInstance(publishableKey: string, useRouter: boolean): OrbitIDInstance {
   const navigate = useNavigate();
   const [{ orbit, navigate: router }] = useState(() =>
     prepared?.publishableKey === publishableKey ? prepared : createInstance(publishableKey),
   );
   useLayoutEffect(() => {
-    router.current = navigate;
-  }, [router, navigate]);
+    router.current = useRouter ? navigate : null;
+  }, [router, navigate, useRouter]);
   // Taken: the next mount gets its own client.
   useEffect(() => {
     if (prepared?.orbit === orbit) prepared = null;
@@ -123,7 +127,7 @@ export default function AccountSignIn({
   identifier?: string;
 }) {
   const { resolvedTheme } = useTheme();
-  const orbit = useAccountInstance(publishableKey);
+  const orbit = useAccountInstance(publishableKey, !redirectUrl);
   return (
     <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
       {onSignedIn ? <SignedInWatcher onSignedIn={onSignedIn} /> : null}
@@ -147,7 +151,7 @@ export default function AccountSignIn({
 /** The consent screen `/oauth/authorize` sends a signed-in account to when an OAuth app asks for its approval. */
 export function AccountConsent({ publishableKey }: { publishableKey: string }) {
   const { resolvedTheme } = useTheme();
-  const orbit = useAccountInstance(publishableKey);
+  const orbit = useAccountInstance(publishableKey, false);
   return (
     <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
       <OAuthConsent appearance={appearances[resolvedTheme]} />
@@ -158,11 +162,13 @@ export function AccountConsent({ publishableKey }: { publishableKey: string }) {
 /**
  * Holds the form back while an account is already signed in. The server only sends a signed-in account to the hosted
  * sign-in for a fresh sign-in (`prompt=login`, `max_age`, `select_account`, another account's `login_hint`), and the
- * form would otherwise skip straight back with the old session. Ending it takes a click, so a link alone never signs
- * anyone out. Decided once, on load: the session the form itself creates is never ended.
+ * form would otherwise skip straight back with the old session, or resume a sign-in paused at MFA enrolment. Ending it
+ * takes a click, so a link alone never signs anyone out. Decided once, on load: the session the form itself creates is
+ * never ended.
  */
 export function FreshSession({ children }: { children: ReactNode }) {
-  const { isLoaded, isSignedIn, sessionId, signOut } = useAccountAuth();
+  // A session paused at MFA enrolment counts: finishing it later is not a fresh sign-in.
+  const { isLoaded, isSignedIn, sessionId, signOut } = useAccountAuth({ treatPendingAsSignedOut: false });
   const [phase, setPhase] = useState<"checking" | "confirm" | "ending" | "ready" | "failed">("checking");
   // Bumped when a sign-out settles, so the next active session (multi-session mode) is looked at too.
   const [settled, setSettled] = useState(0);
@@ -209,13 +215,21 @@ export function FreshSession({ children }: { children: ReactNode }) {
       />
     );
   }
-  if (phase === "checking") return null;
+  if (phase === "checking") {
+    return (
+      <div role="status" aria-label="Loading sign-in" className="space-y-4">
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-9 w-full" />
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
       <div>
         <h2 className="text-lg font-heading">Sign in again</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          The app asked you to sign in again before it continues. This ends your current session in this browser.
+          The app asked you to sign in again before it continues. This signs you out of every account in this browser.
         </p>
       </div>
       <Button className="w-full" onClick={() => setPhase("ending")} disabled={phase === "ending"}>

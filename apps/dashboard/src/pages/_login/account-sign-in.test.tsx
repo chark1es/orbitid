@@ -13,9 +13,13 @@ interface FakeAuth {
 // Whatever the browser's sessions look like: each test sets them.
 let auth: FakeAuth;
 let rerender: () => void = () => {};
+let authOptions: unknown;
 vi.mock("@orbitid/react", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useAuth: () => auth,
+  useAuth: (options: unknown) => {
+    authOptions = options;
+    return auth;
+  },
 }));
 
 /** A browser with these sessions, active first; `signOut` ends the active one and the next takes over. */
@@ -65,6 +69,13 @@ describe("FreshSession", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
     expect(await screen.findByText("Sign-in form")).toBeTruthy();
     expect(signOut.mock.calls.map(([options]) => options?.sessionId)).toEqual(["sess_a", "sess_b"]);
+  });
+
+  it("counts a session paused at MFA enrolment as signed in", async () => {
+    browserWith(["sess_pending"]);
+    render(<Harness />);
+    await screen.findByRole("button", { name: "Sign in again" });
+    expect(authOptions).toEqual({ treatPendingAsSignedOut: false });
   });
 
   it("never signs out the session the form itself creates", async () => {

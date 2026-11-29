@@ -200,7 +200,7 @@ async fn login_hint_for_another_account_is_not_silent_sso() {
 async fn login_hint_for_another_account_does_not_loop_after_sign_in() {
     let h = harness().await;
     let browser = insert_user(&h, "user@example.com").await;
-    insert_user(&h, "other-hint@example.com").await;
+    let hinted = insert_user(&h, "other-hint@example.com").await;
     let app = h.create_app(json!({})).await;
     let client_id = app["client_id"].as_str().unwrap();
     let query = url::form_urlencoded::Serializer::new(String::new())
@@ -237,21 +237,24 @@ async fn login_hint_for_another_account_does_not_loop_after_sign_in() {
     .unwrap();
     assert!(return_url.query_pairs().all(|(key, _)| key != "login_hint"));
 
-    // Whoever signs in, resuming the request finishes it instead of asking again.
-    let resumed = send(
-        &h.router,
-        Method::GET,
-        &format!("{}?{}", return_url.path(), return_url.query().unwrap()),
-        Body::empty(),
-        &[("cookie", &browser.cookie)],
-    )
-    .await;
-    assert_eq!(resumed.status, StatusCode::FOUND);
-    let callback = url::Url::parse(&location(&resumed)).unwrap();
-    assert!(callback.as_str().starts_with(REDIRECT_URI));
-    assert!(callback
-        .query_pairs()
-        .any(|(key, value)| key == "code" && value.starts_with("oac_")));
+    // Whoever signs in, the hinted account or the one that was already there, resuming the request finishes it
+    // instead of asking again.
+    for cookie in [&hinted.cookie, &browser.cookie] {
+        let resumed = send(
+            &h.router,
+            Method::GET,
+            &format!("{}?{}", return_url.path(), return_url.query().unwrap()),
+            Body::empty(),
+            &[("cookie", cookie)],
+        )
+        .await;
+        assert_eq!(resumed.status, StatusCode::FOUND);
+        let callback = url::Url::parse(&location(&resumed)).unwrap();
+        assert!(callback.as_str().starts_with(REDIRECT_URI));
+        assert!(callback
+            .query_pairs()
+            .any(|(key, value)| key == "code" && value.starts_with("oac_")));
+    }
 }
 
 #[tokio::test]
