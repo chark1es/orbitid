@@ -45,12 +45,19 @@ pub(crate) fn query_value(
 
 /// Builds the sign-in URL for this authorize request, optionally adding
 /// `login_hint` / `prompt=select_account` (`set`, never append).
+///
+/// `fresh` adds `fresh=1` when the request needs a new sign-in although the
+/// browser may already have a session (`prompt=login`/`select_account`,
+/// `max_age`, a hint for another account). The return URL drops the reason,
+/// so this is the sign-in page's only way to tell that an existing session,
+/// or one paused at MFA enrolment, must not be reused.
 fn sign_in_target(
     state: &AppState,
     headers: &HeaderMap,
     uri: &Uri,
     login_hint: Option<&str>,
     select_account: bool,
+    fresh: bool,
 ) -> String {
     let base = sign_in_url(state, &sign_in_return_url(state, headers, uri));
     let Ok(mut url) = url::Url::parse(&base) else {
@@ -76,6 +83,9 @@ fn sign_in_target(
     if select_account {
         url.query_pairs_mut()
             .append_pair("prompt", "select_account");
+    }
+    if fresh {
+        url.query_pairs_mut().append_pair("fresh", "1");
     }
     url.to_string()
 }
@@ -277,6 +287,7 @@ async fn authorize(
             &uri,
             login_hint.as_deref(),
             has_prompt("select_account"),
+            reauthenticate,
         )));
     }
     let Some(caller) = caller else {
@@ -302,6 +313,7 @@ async fn authorize(
                     &uri,
                     Some(hint),
                     has_prompt("select_account"),
+                    true,
                 )));
             }
         }
@@ -323,6 +335,7 @@ async fn authorize(
                 &uri,
                 login_hint.as_deref(),
                 has_prompt("select_account"),
+                true,
             )));
         }
     }

@@ -9,8 +9,13 @@ import { oauthReturnUrl } from "./_login/hosted-layout";
 // The SDK forms talk to the Frontend API; their own package tests cover them. Here they show what they were given.
 vi.mock("./_login/account-sign-in", () => ({
   prepareAccountSignIn: () => {},
-  default: ({ redirectUrl, identifier }: { redirectUrl?: string; identifier?: string }) => (
-    <div data-testid="sign-in-form" data-redirect-url={redirectUrl ?? ""} data-identifier={identifier ?? ""} />
+  default: ({ redirectUrl, identifier, fresh }: { redirectUrl?: string; identifier?: string; fresh?: boolean }) => (
+    <div
+      data-testid="sign-in-form"
+      data-redirect-url={redirectUrl ?? ""}
+      data-identifier={identifier ?? ""}
+      data-fresh={String(!!fresh)}
+    />
   ),
   AccountConsent: () => <div data-testid="consent-form" />,
 }));
@@ -67,8 +72,15 @@ describe("hosted sign-in", () => {
     const form = await screen.findByTestId("sign-in-form");
     expect(form.dataset.redirectUrl).toBe(AUTHORIZE);
     expect(form.dataset.identifier).toBe("ada@example.com");
+    expect(form.dataset.fresh).toBe("false");
     expect(screen.getByTestId("where").textContent).toBe("/sign-in");
     expect(screen.queryByRole("navigation")).toBeNull();
+  });
+
+  it("passes on the server's request for a fresh sign-in", async () => {
+    mockApi(false);
+    renderAt(`/sign-in?redirect_url=${encodeURIComponent(AUTHORIZE)}&fresh=1`);
+    expect((await screen.findByTestId("sign-in-form")).dataset.fresh).toBe("true");
   });
 
   it("sends a visitor without a usable redirect_url to the console sign-in", async () => {

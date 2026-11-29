@@ -114,36 +114,33 @@ export default function AccountSignIn({
   onSignedIn,
   redirectUrl,
   identifier,
+  fresh = false,
 }: {
   publishableKey: string;
   /** Called once the account has an active session. */
   onSignedIn?: () => void;
-  /**
-   * Where the form goes after signing in, for example back to `/oauth/authorize`. Validated by the caller. An account
-   * that is already signed in has to end its session first: see {@link FreshSession}.
-   */
+  /** Where the form goes after signing in, for example back to `/oauth/authorize`. Validated by the caller. */
   redirectUrl?: string;
   /** Prefills the identifier, from an OAuth client's `login_hint`. */
   identifier?: string;
+  /** The server asked for a new sign-in (`fresh=1`): existing sessions must end first, see {@link FreshSession}. */
+  fresh?: boolean;
 }) {
   const { resolvedTheme } = useTheme();
   const orbit = useAccountInstance(publishableKey, !redirectUrl);
+  const form = (
+    <SignIn
+      routing="virtual"
+      withSignUp={false}
+      appearance={appearances[resolvedTheme]}
+      {...(redirectUrl ? { forceRedirectUrl: redirectUrl } : {})}
+      {...(identifier ? { initialValues: { identifier } } : {})}
+    />
+  );
   return (
     <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
       {onSignedIn ? <SignedInWatcher onSignedIn={onSignedIn} /> : null}
-      {redirectUrl ? (
-        <FreshSession>
-          <SignIn
-            routing="virtual"
-            withSignUp={false}
-            appearance={appearances[resolvedTheme]}
-            forceRedirectUrl={redirectUrl}
-            {...(identifier ? { initialValues: { identifier } } : {})}
-          />
-        </FreshSession>
-      ) : (
-        <SignIn routing="virtual" withSignUp={false} appearance={appearances[resolvedTheme]} />
-      )}
+      {fresh ? <FreshSession>{form}</FreshSession> : form}
     </OrbitIDProvider>
   );
 }
@@ -160,11 +157,13 @@ export function AccountConsent({ publishableKey }: { publishableKey: string }) {
 }
 
 /**
- * Holds the form back while an account is already signed in. The server only sends a signed-in account to the hosted
- * sign-in for a fresh sign-in (`prompt=login`, `max_age`, `select_account`, another account's `login_hint`), and the
- * form would otherwise skip straight back with the old session, or resume a sign-in paused at MFA enrolment. Ending it
- * takes a click, so a link alone never signs anyone out. Decided once, on load: the session the form itself creates is
- * never ended.
+ * Holds the form back while the browser still has a session, active or paused at MFA enrolment, when the server asked
+ * for a new sign-in (`fresh=1`: `prompt=login`, `select_account`, `max_age`, another account's `login_hint`). The form
+ * would otherwise skip straight back with the old session, or resume the paused one. Ending them takes a click, so a
+ * link alone never signs anyone out. Decided once, on load: the session the form itself creates is never ended.
+ *
+ * Without `fresh=1` there is nothing to hold back: the browser had no active session, and a session paused at MFA
+ * enrolment is the one a social sign-in just created, which the form finishes.
  */
 export function FreshSession({ children }: { children: ReactNode }) {
   // A session paused at MFA enrolment counts: finishing it later is not a fresh sign-in.
