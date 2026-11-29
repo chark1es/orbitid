@@ -413,6 +413,21 @@
 }
 
 /*
+ * Text fields are focused whenever someone types, by mouse or keyboard, so a ring floating 2px outside their own
+ * border read as a second frame. They draw focus on their edge instead: the border turns ink and thickens to 2px,
+ * with no gap. A field in error keeps its red edge while focused.
+ */
+:where(
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
+    textarea
+  ):focus-visible {
+  outline-offset: -1px;
+}
+:where(input, textarea)[aria-invalid="true"]:focus-visible {
+  outline-color: var(--destructive);
+}
+
+/*
  * The command palette's input owns focus for as long as the palette is open, so the global ring would
  * only frame it (and the dialog's rounded edge clipped that frame). The input row's rule and caret
  * already show where typing goes.

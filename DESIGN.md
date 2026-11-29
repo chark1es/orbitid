@@ -179,7 +179,7 @@ visible viewport, including safe-area insets, and scroll inside.
 ## Shapes
 
 Softly rounded, from one base radius (`--radius`, 8px): chips and menu items 6px, controls 8px, cards, dialogs and
-the auth card 12px. Pills only for the avatar trigger, identity chip and the smallest status chips. Setting
+the auth card 12px. Pills only for the avatar trigger and the smallest status chips. Setting
 `--radius` (or `appearance.variables.borderRadius`) re-scales every shape at once; 0 makes everything square. No
 colored side-borders on cards or alerts.
 
@@ -192,7 +192,8 @@ default, hover, focus-visible, active, disabled, loading and error states.
   layer so nothing can erase it.
 - Buttons: primary is ink with a contact shadow; outline is white with a hairline and contact shadow; destructive
   is signal red. One primary action per view.
-- Inputs: 34px, `input` border, contact shadow, error text that states the problem and the fix.
+- Inputs: 34px, `input` border, contact shadow, error text that states the problem and the fix. Focused, a text
+  field draws its 2px ring flush on its own edge (red while in error), never floating outside it.
 - Social buttons: outline buttons, 36px, provider mark plus "Continue with …"; four or more collapse into an even
   grid of icon buttons with tooltips. A "Last used" chip marks the previous method.
 - Divider: hairlines either side of a lowercase muted "or".
