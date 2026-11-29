@@ -58,7 +58,22 @@ describe("design tokens in UI primitives", () => {
   it("declares the keyboard ring once, so SDK components cannot lose it", () => {
     const styles = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
     expect(styles).toMatch(/:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\)/);
-    expect(styles.match(/:focus-visible\s*\{/g)?.length).toBe(2);
+    expect(styles.match(/outline:\s*2px solid var\(--ring\)/g)?.length).toBe(1);
+    // Besides the ring itself: the command palette's input (hidden on purpose), text fields (drawn on their own
+    // edge) and fields in error (red). Nothing else touches it.
+    const rules = [...styles.matchAll(/:focus-visible\s*\{([^}]*)\}/g)].map((match) => match[1]!.trim());
+    expect(rules).toHaveLength(4);
+    expect(rules).toContain("outline: none;");
+    expect(rules).toContain("outline-offset: -1px;");
+    expect(rules).toContain("outline-color: var(--destructive);");
+  });
+
+  it("draws a text field's focus ring on its own edge instead of floating outside it", () => {
+    const styles = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
+    const rule = styles.match(/:where\(\s*input:not\(([^)]*)\),\s*textarea\s*\):focus-visible\s*\{\s*outline-offset:\s*-1px;/);
+    expect(rule).toBeTruthy();
+    // Checkboxes, radios and buttons keep the offset ring.
+    for (const type of ["checkbox", "radio", "button", "submit"]) expect(rule![1]).toContain(`[type="${type}"]`);
   });
 
   it("scales every elevation from one strength token", () => {

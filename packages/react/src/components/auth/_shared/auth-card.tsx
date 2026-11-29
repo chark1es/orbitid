@@ -89,7 +89,9 @@ export function AuthCard({
   return (
     <ComponentRoot component="auth-card" className="flex w-full flex-col items-center">
       {logoPlacement === "outside" ? <div className="mb-6">{logo}</div> : null}
-      <Card {...ep("cardBox", "w-full max-w-[25rem] gap-0 overflow-hidden rounded-xl py-0 shadow-card", className)}>
+      {/* A width of its own, not just a cap: centered in a flex or grid parent that sizes to its content, a `w-full`
+          card collapsed to its widest line. `max-w-full` still lets it narrow on a phone. */}
+      <Card {...ep("cardBox", "w-[25rem] max-w-full gap-0 overflow-hidden rounded-xl py-0 shadow-card", className)}>
         <CardHeader {...ep("header", "items-center gap-0 px-8 pt-8 pb-6 text-center max-[400px]:px-6")}>
           {logoPlacement === "inside" && logo ? <div className="mb-5">{logo}</div> : null}
           {eyebrow ? <div className="mb-4 flex items-center justify-center">{eyebrow}</div> : null}
