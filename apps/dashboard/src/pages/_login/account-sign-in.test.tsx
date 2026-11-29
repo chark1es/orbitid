@@ -1,7 +1,8 @@
-import { StrictMode, useState } from "react";
+import { StrictMode, useState, type ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { FreshSession, routerPath } from "./account-sign-in";
+import AccountSignIn, { FreshSession, routerPath } from "./account-sign-in";
 
 interface FakeAuth {
   isLoaded: boolean;
@@ -19,6 +20,16 @@ vi.mock("@orbitid/react", async (importOriginal) => ({
   useAuth: (options: unknown) => {
     authOptions = options;
     return auth;
+  },
+  // The SDK's own tests cover these; here they only show where the form is.
+  OrbitIDProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  SignIn: () => <p>Sign-in form</p>,
+}));
+vi.mock("@orbitid/js", () => ({
+  OrbitID: class {
+    load() {
+      return Promise.resolve();
+    }
   },
 }));
 
@@ -108,6 +119,39 @@ describe("FreshSession", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
     expect(await screen.findByText("Sign-in form")).toBeTruthy();
     expect(signOut).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AccountSignIn", () => {
+  const AUTHORIZE = "https://orbit.example/oauth/authorize?client_id=oa";
+  function renderForm(fresh: boolean) {
+    function Form() {
+      const [, setTick] = useState(0);
+      rerender = () => setTick((tick) => tick + 1);
+      return <AccountSignIn publishableKey="pk_test_demo" redirectUrl={AUTHORIZE} fresh={fresh} />;
+    }
+    return render(
+      <MemoryRouter>
+        <Form />
+      </MemoryRouter>,
+    );
+  }
+
+  it("lets a sign-in paused at MFA enrolment finish when the server did not ask for a fresh one", async () => {
+    // A social sign-in comes back with its session paused at enrolment; the form resumes it.
+    const signOut = browserWith(["sess_paused"]);
+    renderForm(false);
+    expect(await screen.findByText("Sign-in form")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Sign in again" })).toBeNull();
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("asks to end the session first when the server asked for a fresh sign-in", async () => {
+    const signOut = browserWith(["sess_old"]);
+    renderForm(true);
+    expect(await screen.findByRole("button", { name: "Sign in again" })).toBeTruthy();
+    expect(screen.queryByText("Sign-in form")).toBeNull();
+    expect(signOut).not.toHaveBeenCalled();
   });
 });
 
