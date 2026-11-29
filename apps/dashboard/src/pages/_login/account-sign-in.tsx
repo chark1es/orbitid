@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { OrbitID } from "@orbitid/js";
 import {
@@ -11,7 +11,10 @@ import {
   type BaseTheme,
   type OrbitIDInstance,
 } from "@orbitid/react";
-import { useTheme } from "@orbitid/ui";
+import { Button, useTheme } from "@orbitid/ui";
+import { Loader2 } from "lucide-react";
+import { isDashboardRoute } from "../../pages";
+import { FormError } from "./form-error";
 
 /**
  * The console's own scheme for the form. Without it the form would use the instance's branding theme, which is meant
@@ -43,12 +46,10 @@ interface Prepared {
 
 let prepared: Prepared | null = null;
 
-/** Paths the server answers itself; the dashboard's router has no page for them. */
-const SERVER_PATHS = /^\/(?:v1|oauth|\.well-known|docs|health|ready)(?:\/|$)/;
-
 /**
  * The dashboard path the SDK's navigation lands on, or `null` when it has to be a full page load: another origin
- * (an OAuth client's `redirect_uri`) or a route the server answers itself (`/oauth/authorize` after a hosted sign-in).
+ * (an OAuth client's `redirect_uri`), or any path that is not one of the dashboard's pages (`/oauth/authorize` after a
+ * hosted sign-in, a client callback served on this origin).
  */
 export function routerPath(to: string, base: string = window.location.href): string | null {
   let url: URL;
@@ -57,7 +58,7 @@ export function routerPath(to: string, base: string = window.location.href): str
   } catch {
     return null;
   }
-  if (url.origin !== new URL(base).origin || SERVER_PATHS.test(url.pathname)) return null;
+  if (url.origin !== new URL(base).origin || !isDashboardRoute(url.pathname)) return null;
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
@@ -113,7 +114,10 @@ export default function AccountSignIn({
   publishableKey: string;
   /** Called once the account has an active session. */
   onSignedIn?: () => void;
-  /** Where the form goes after signing in, for example back to `/oauth/authorize`. Validated by the caller. */
+  /**
+   * Where the form goes after signing in, for example back to `/oauth/authorize`. Validated by the caller. An account
+   * that is already signed in has to end its session first: see {@link FreshSession}.
+   */
   redirectUrl?: string;
   /** Prefills the identifier, from an OAuth client's `login_hint`. */
   identifier?: string;
@@ -123,13 +127,19 @@ export default function AccountSignIn({
   return (
     <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
       {onSignedIn ? <SignedInWatcher onSignedIn={onSignedIn} /> : null}
-      <SignIn
-        routing="virtual"
-        withSignUp={false}
-        appearance={appearances[resolvedTheme]}
-        {...(redirectUrl ? { forceRedirectUrl: redirectUrl } : {})}
-        {...(identifier ? { initialValues: { identifier } } : {})}
-      />
+      {redirectUrl ? (
+        <FreshSession>
+          <SignIn
+            routing="virtual"
+            withSignUp={false}
+            appearance={appearances[resolvedTheme]}
+            forceRedirectUrl={redirectUrl}
+            {...(identifier ? { initialValues: { identifier } } : {})}
+          />
+        </FreshSession>
+      ) : (
+        <SignIn routing="virtual" withSignUp={false} appearance={appearances[resolvedTheme]} />
+      )}
     </OrbitIDProvider>
   );
 }
@@ -142,6 +152,77 @@ export function AccountConsent({ publishableKey }: { publishableKey: string }) {
     <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
       <OAuthConsent appearance={appearances[resolvedTheme]} />
     </OrbitIDProvider>
+  );
+}
+
+/**
+ * Holds the form back while an account is already signed in. The server only sends a signed-in account to the hosted
+ * sign-in for a fresh sign-in (`prompt=login`, `max_age`, `select_account`, another account's `login_hint`), and the
+ * form would otherwise skip straight back with the old session. Ending it takes a click, so a link alone never signs
+ * anyone out. Decided once, on load: the session the form itself creates is never ended.
+ */
+export function FreshSession({ children }: { children: ReactNode }) {
+  const { isLoaded, isSignedIn, sessionId, signOut } = useAccountAuth();
+  const [phase, setPhase] = useState<"checking" | "confirm" | "ending" | "ready" | "failed">("checking");
+  // Bumped when a sign-out settles, so the next active session (multi-session mode) is looked at too.
+  const [settled, setSettled] = useState(0);
+  const pending = useRef(false);
+  const ended = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isLoaded || pending.current) return;
+    const signedIn = !!isSignedIn && !!sessionId;
+    if (phase === "checking") {
+      setPhase(signedIn ? "confirm" : "ready");
+      return;
+    }
+    if (phase !== "ending") return;
+    if (!signedIn) {
+      setPhase("ready");
+      return;
+    }
+    // A session that is still active after its own sign-out did not end.
+    if (ended.current.has(sessionId)) {
+      setPhase("failed");
+      return;
+    }
+    ended.current.add(sessionId);
+    pending.current = true;
+    signOut({ sessionId }).then(
+      () => {
+        pending.current = false;
+        setSettled((count) => count + 1);
+      },
+      () => {
+        pending.current = false;
+        setPhase("failed");
+      },
+    );
+  }, [phase, settled, isLoaded, isSignedIn, sessionId, signOut]);
+
+  if (phase === "ready") return <>{children}</>;
+  if (phase === "failed") {
+    return (
+      <FormError
+        id="sign-out-failed"
+        title="Could not start a fresh sign-in"
+        message="The current session did not end. Reload this page to try again."
+      />
+    );
+  }
+  if (phase === "checking") return null;
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-lg font-heading">Sign in again</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          The app asked you to sign in again before it continues. This ends your current session in this browser.
+        </p>
+      </div>
+      <Button className="w-full" onClick={() => setPhase("ending")} disabled={phase === "ending"}>
+        {phase === "ending" ? <Loader2 className="animate-spin" aria-hidden /> : null}
+        Sign in again
+      </Button>
+    </div>
   );
 }
 

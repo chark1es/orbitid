@@ -62,6 +62,11 @@ const ROUTES: [string, LazyPage][] = [
   ["/audit-logs", AuditLogsPage],
 ];
 
+/** Whether a path is one of the dashboard's own pages, which its router can show without a page load. */
+export function isDashboardRoute(pathname: string): boolean {
+  return ROUTES.some(([pattern]) => matchPath(pattern, pathname));
+}
+
 /** Pages anyone can open, signed in to the console or not. */
 export function isPublicRoute(pathname: string): boolean {
   return ["/login", "/sign-in", "/oauth-consent"].some((pattern) => matchPath(pattern, pathname));

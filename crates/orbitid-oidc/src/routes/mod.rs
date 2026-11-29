@@ -93,9 +93,11 @@ pub fn sign_in_return_url(state: &AppState, headers: &HeaderMap, uri: &Uri) -> S
                 .collect()
         })
         .unwrap_or_default();
+    // `login_hint` has done its job once the user signs in (the sign-in page gets its own copy): kept, it would send
+    // someone who signed in as another account straight back to sign-in, forever.
     let retained: Vec<(String, String)> = url
         .query_pairs()
-        .filter(|(key, _)| key != "prompt" && key != "max_age")
+        .filter(|(key, _)| key != "prompt" && key != "max_age" && key != "login_hint")
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect();
     url.set_query(None);

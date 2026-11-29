@@ -1,11 +1,14 @@
 import { useEffect, type ReactNode } from "react";
 import { ThemeToggle } from "../../components/layout/theme-toggle";
 
+/** The pages the server sends to the hosted sign-in to be resumed afterwards. */
+const RETURN_PATHS = new Set(["/oauth/authorize", "/oauth/device"]);
+
 /**
- * `redirect_url` when it stays on this instance, else `null`. The server only sends its own URLs here (the authorize
- * request to resume, the device page), so anything pointing elsewhere is someone else's link and is not followed.
+ * `redirect_url` when it is an authorize request or the device page on this instance, else `null`. The server only
+ * sends those here, so anything else is someone else's link and is not followed.
  */
-export function sameOriginReturnUrl(raw: string | null, origin: string = window.location.origin): string | null {
+export function oauthReturnUrl(raw: string | null, origin: string = window.location.origin): string | null {
   const value = raw?.trim();
   if (!value || /[\u0000-\u001f\\]/.test(value)) return null;
   let url: URL;
@@ -14,7 +17,9 @@ export function sameOriginReturnUrl(raw: string | null, origin: string = window.
   } catch {
     return null;
   }
-  if (url.origin !== origin || (url.protocol !== "https:" && url.protocol !== "http:")) return null;
+  if (url.origin !== origin || (url.protocol !== "https:" && url.protocol !== "http:") || !RETURN_PATHS.has(url.pathname)) {
+    return null;
+  }
   return url.toString();
 }
 

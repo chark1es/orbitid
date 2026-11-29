@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import App from "../App";
 import { AuthProvider } from "../lib/auth";
-import { sameOriginReturnUrl } from "./_login/hosted-layout";
+import { oauthReturnUrl } from "./_login/hosted-layout";
 
 // The SDK forms talk to the Frontend API; their own package tests cover them. Here they show what they were given.
 vi.mock("./_login/account-sign-in", () => ({
@@ -73,7 +73,7 @@ describe("hosted sign-in", () => {
 
   it("sends a visitor without a usable redirect_url to the console sign-in", async () => {
     mockApi(false);
-    renderAt(`/sign-in?redirect_url=${encodeURIComponent("https://evil.example/steal")}`);
+    renderAt(`/sign-in?redirect_url=${encodeURIComponent("/users")}`);
     expect((await screen.findByTestId("where")).textContent).toBe("/login");
   });
 
@@ -85,16 +85,30 @@ describe("hosted sign-in", () => {
   });
 });
 
-describe("sameOriginReturnUrl", () => {
+describe("oauthReturnUrl", () => {
   const origin = "https://orbit.example";
-  it("keeps URLs on this instance", () => {
-    expect(sameOriginReturnUrl("https://orbit.example/oauth/authorize?x=1", origin)).toBe("https://orbit.example/oauth/authorize?x=1");
-    expect(sameOriginReturnUrl("/oauth/device?user_code=AB", origin)).toBe("https://orbit.example/oauth/device?user_code=AB");
+  it("keeps authorize requests and the device page on this instance", () => {
+    expect(oauthReturnUrl("https://orbit.example/oauth/authorize?x=1", origin)).toBe("https://orbit.example/oauth/authorize?x=1");
+    expect(oauthReturnUrl("/oauth/device?user_code=AB", origin)).toBe("https://orbit.example/oauth/device?user_code=AB");
   });
-  it.each([null, "", "https://evil.example/", "//evil.example/", "/\\evil.example", "javascript:alert(1)", "https://orbit.example.evil/"])(
+  it.each([
+    null,
+    "",
+    "https://evil.example/oauth/authorize",
+    "//evil.example/oauth/authorize",
+    "/\\evil.example/oauth/authorize",
+    "javascript:alert(1)",
+    "https://orbit.example.evil/oauth/authorize",
+    "https://orbit.example@evil.example/oauth/authorize",
+    // On this instance, but not something the server sends here: following it would only be someone else's link.
+    "/",
+    "/users",
+    "/login",
+    "/oauth/authorize/../../users",
+  ])(
     "refuses %s",
     (value) => {
-      expect(sameOriginReturnUrl(value, origin)).toBeNull();
+      expect(oauthReturnUrl(value, origin)).toBeNull();
     },
   );
 });

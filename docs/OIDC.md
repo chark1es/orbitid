@@ -414,7 +414,10 @@ Step-by-step fields for common self-hosted apps:
   `max_age` removed so the authorized request does not loop.
 - `max_age` forces a fresh sign-in when the authorizing session's `auth_time` is older.
 - `login_hint` is compared with usernames, emails and phone numbers. With `prompt=none`, a hint for a different
-  account returns `login_required`; otherwise the browser is sent to sign-in.
+  account returns `login_required`; otherwise the browser is sent to sign-in with the hint prefilled. The return URL
+  drops `login_hint`, so the request finishes for whichever account signs in.
+- When the instance is its own home URL, it serves the sign-in (`/sign-in`) and consent (`/oauth-consent`) screens
+  itself. A browser that is already signed in when a fresh sign-in is required is asked to end that session first.
 - Unknown authorization parameters are ignored. Errors after a valid redirect URI are returned to that URI;
   an unknown `client_id` or an unregistered redirect URI is answered with JSON `400` and never redirected.
 

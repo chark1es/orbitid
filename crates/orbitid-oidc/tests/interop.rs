@@ -197,6 +197,64 @@ async fn login_hint_for_another_account_is_not_silent_sso() {
 }
 
 #[tokio::test]
+async fn login_hint_for_another_account_does_not_loop_after_sign_in() {
+    let h = harness().await;
+    let browser = insert_user(&h, "user@example.com").await;
+    insert_user(&h, "other-hint@example.com").await;
+    let app = h.create_app(json!({})).await;
+    let client_id = app["client_id"].as_str().unwrap();
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("client_id", client_id),
+            ("redirect_uri", REDIRECT_URI),
+            ("response_type", "code"),
+            ("scope", "openid"),
+            ("login_hint", "other-hint@example.com"),
+        ])
+        .finish();
+    let response = send(
+        &h.router,
+        Method::GET,
+        &format!("/oauth/authorize?{query}"),
+        Body::empty(),
+        &[("cookie", &browser.cookie)],
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::FOUND);
+    let target = url::Url::parse(&location(&response)).unwrap();
+    assert_eq!(target.path(), "/sign-in");
+    // The sign-in page still gets the hint to prefill.
+    assert!(target
+        .query_pairs()
+        .any(|(key, value)| key == "login_hint" && value == "other-hint@example.com"));
+    let return_url = url::Url::parse(
+        &target
+            .query_pairs()
+            .find(|(key, _)| key == "redirect_url")
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    assert!(return_url.query_pairs().all(|(key, _)| key != "login_hint"));
+
+    // Whoever signs in, resuming the request finishes it instead of asking again.
+    let resumed = send(
+        &h.router,
+        Method::GET,
+        &format!("{}?{}", return_url.path(), return_url.query().unwrap()),
+        Body::empty(),
+        &[("cookie", &browser.cookie)],
+    )
+    .await;
+    assert_eq!(resumed.status, StatusCode::FOUND);
+    let callback = url::Url::parse(&location(&resumed)).unwrap();
+    assert!(callback.as_str().starts_with(REDIRECT_URI));
+    assert!(callback
+        .query_pairs()
+        .any(|(key, value)| key == "code" && value.starts_with("oac_")));
+}
+
+#[tokio::test]
 async fn loopback_ports_are_tolerated_but_host_and_path_are_not() {
     let h = harness().await;
     let browser = insert_user(&h, "user@example.com").await;
