@@ -109,6 +109,10 @@ async fn prompt_login_and_max_age_do_not_loop() {
     .unwrap();
     assert!(return_url.query_pairs().all(|(key, _)| key != "prompt"));
     assert!(return_url.query_pairs().all(|(key, _)| key != "max_age"));
+    // The sign-in page is told not to reuse the existing session.
+    assert!(target
+        .query_pairs()
+        .any(|(key, value)| key == "fresh" && value == "1"));
 
     // A stale first factor cannot satisfy max_age.
     sqlx::query("UPDATE sessions SET first_factor_verified_at = $1 WHERE id = $2")
@@ -151,10 +155,37 @@ async fn prompt_login_and_max_age_do_not_loop() {
     )
     .await;
     assert_eq!(interactive.status, StatusCode::FOUND);
-    assert_eq!(
-        url::Url::parse(&location(&interactive)).unwrap().path(),
-        "/sign-in"
-    );
+    let interactive = url::Url::parse(&location(&interactive)).unwrap();
+    assert_eq!(interactive.path(), "/sign-in");
+    assert!(interactive
+        .query_pairs()
+        .any(|(key, value)| key == "fresh" && value == "1"));
+
+    // `select_account` needs a new sign-in too.
+    let select = send(
+        &h.router,
+        Method::GET,
+        &format!("/oauth/authorize?{}", {
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs([
+                    ("client_id", client_id),
+                    ("redirect_uri", REDIRECT_URI),
+                    ("response_type", "code"),
+                    ("scope", "openid"),
+                    ("prompt", "select_account"),
+                ])
+                .finish()
+        }),
+        Body::empty(),
+        &[("cookie", &browser.cookie)],
+    )
+    .await;
+    assert_eq!(select.status, StatusCode::FOUND);
+    let select = url::Url::parse(&location(&select)).unwrap();
+    assert_eq!(select.path(), "/sign-in");
+    assert!(select
+        .query_pairs()
+        .any(|(key, value)| key == "fresh" && value == "1"));
 }
 
 #[tokio::test]
@@ -194,6 +225,120 @@ async fn login_hint_for_another_account_is_not_silent_sso() {
     )
     .await;
     assert!(same["code"].starts_with("oac_"));
+}
+
+#[tokio::test]
+async fn signed_out_and_paused_sign_ins_are_not_marked_fresh() {
+    let h = harness().await;
+    let app = h.create_app(json!({})).await;
+    let client_id = app["client_id"].as_str().unwrap();
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("client_id", client_id),
+            ("redirect_uri", REDIRECT_URI),
+            ("response_type", "code"),
+            ("scope", "openid"),
+        ])
+        .finish();
+    let response = send(
+        &h.router,
+        Method::GET,
+        &format!("/oauth/authorize?{query}"),
+        Body::empty(),
+        &[],
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::FOUND);
+    let target = url::Url::parse(&location(&response)).unwrap();
+    assert_eq!(target.path(), "/sign-in");
+    assert!(target.query_pairs().all(|(key, _)| key != "fresh"));
+
+    // A browser holding a session paused at MFA enrolment, as a social sign-in leaves it when it returns here: no
+    // code from the unfinished session, and no `fresh`, so the sign-in page lets it finish instead of ending it.
+    let paused = insert_user(&h, "paused@example.com").await;
+    sqlx::query("UPDATE sessions SET status = 'pending' WHERE id = $1")
+        .bind(&paused.session_id)
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    let response = send(
+        &h.router,
+        Method::GET,
+        &format!("/oauth/authorize?{query}"),
+        Body::empty(),
+        &[("cookie", &paused.cookie)],
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::FOUND);
+    let target = url::Url::parse(&location(&response)).unwrap();
+    assert_eq!(target.path(), "/sign-in");
+    assert!(target
+        .query_pairs()
+        .all(|(key, _)| key != "fresh" && key != "code"));
+}
+
+#[tokio::test]
+async fn login_hint_for_another_account_does_not_loop_after_sign_in() {
+    let h = harness().await;
+    let browser = insert_user(&h, "user@example.com").await;
+    let hinted = insert_user(&h, "other-hint@example.com").await;
+    let app = h.create_app(json!({})).await;
+    let client_id = app["client_id"].as_str().unwrap();
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("client_id", client_id),
+            ("redirect_uri", REDIRECT_URI),
+            ("response_type", "code"),
+            ("scope", "openid"),
+            ("login_hint", "other-hint@example.com"),
+        ])
+        .finish();
+    let response = send(
+        &h.router,
+        Method::GET,
+        &format!("/oauth/authorize?{query}"),
+        Body::empty(),
+        &[("cookie", &browser.cookie)],
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::FOUND);
+    let target = url::Url::parse(&location(&response)).unwrap();
+    assert_eq!(target.path(), "/sign-in");
+    assert!(target
+        .query_pairs()
+        .any(|(key, value)| key == "fresh" && value == "1"));
+    // The sign-in page still gets the hint to prefill.
+    assert!(target
+        .query_pairs()
+        .any(|(key, value)| key == "login_hint" && value == "other-hint@example.com"));
+    let return_url = url::Url::parse(
+        &target
+            .query_pairs()
+            .find(|(key, _)| key == "redirect_url")
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    assert!(return_url.query_pairs().all(|(key, _)| key != "login_hint"));
+
+    // Whoever signs in, the hinted account or the one that was already there, resuming the request finishes it
+    // instead of asking again.
+    for cookie in [&hinted.cookie, &browser.cookie] {
+        let resumed = send(
+            &h.router,
+            Method::GET,
+            &format!("{}?{}", return_url.path(), return_url.query().unwrap()),
+            Body::empty(),
+            &[("cookie", cookie)],
+        )
+        .await;
+        assert_eq!(resumed.status, StatusCode::FOUND);
+        let callback = url::Url::parse(&location(&resumed)).unwrap();
+        assert!(callback.as_str().starts_with(REDIRECT_URI));
+        assert!(callback
+            .query_pairs()
+            .any(|(key, value)| key == "code" && value.starts_with("oac_")));
+    }
 }
 
 #[tokio::test]

@@ -1,8 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { OrbitID } from "@orbitid/js";
-import { OrbitIDProvider, SignIn, SignUp, light, useAuth as useAccountAuth, type Appearance, type BaseTheme, type OrbitIDInstance } from "@orbitid/react";
-import { useTheme } from "@orbitid/ui";
+import {
+  OAuthConsent,
+  OrbitIDProvider,
+  SignIn,
+  SignUp,
+  light,
+  useAuth as useAccountAuth,
+  type Appearance,
+  type BaseTheme,
+  type OrbitIDInstance,
+} from "@orbitid/react";
+import { Button, Skeleton, useTheme } from "@orbitid/ui";
+import { Loader2 } from "lucide-react";
+import { FormError } from "./form-error";
 
 /**
  * The console's own scheme for the form. Without it the form would use the instance's branding theme, which is meant
@@ -90,29 +102,55 @@ export function prepareAccountSignIn(publishableKey: string): void {
   if (prepared?.publishableKey !== publishableKey) prepared = createInstance(publishableKey);
 }
 
+/**
+ * The SDK client this form takes over, navigating through `routeTo`. The console's form passes one; the hosted forms
+ * pass `null`: they only ever leave the page, back to the OAuth request or the client's callback, which may share a
+ * path with a dashboard page behind a proxy, so they always load the page.
+ */
+function useAccountInstance(publishableKey: string, routeTo: Navigate | null): OrbitIDInstance {
+  const [{ orbit, navigate: router }] = useState(() =>
+    prepared?.publishableKey === publishableKey ? prepared : createInstance(publishableKey),
+  );
+  useLayoutEffect(() => {
+    router.current = routeTo;
+  }, [router, routeTo]);
+  // Taken: the next mount gets its own client.
+  useEffect(() => {
+    if (prepared?.orbit === orbit) prepared = null;
+  }, [orbit]);
+  return orbit;
+}
+
 export default function AccountSignIn({
   publishableKey,
   onSignedIn,
-  form = "sign-in",
+  form: shown = "sign-in",
   onFormChange,
+  redirectUrl,
+  identifier,
+  fresh = false,
 }: {
   publishableKey: string;
-  onSignedIn: () => void;
+  /** Called once the account has an active session. */
+  onSignedIn?: () => void;
   /** Which form shows. The page owns it, so its title and heading always match the form. */
   form?: AccountForm;
   /** Called when the visitor follows a link to the other form. */
   onFormChange?: (form: AccountForm) => void;
+  /** Where the form goes after signing in, for example back to `/oauth/authorize`. Validated by the caller. */
+  redirectUrl?: string;
+  /** Prefills the identifier, from an OAuth client's `login_hint`. */
+  identifier?: string;
+  /** The server asked for a new sign-in (`fresh=1`): existing sessions must end first, see {@link FreshSession}. */
+  fresh?: boolean;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { resolvedTheme } = useTheme();
-  const [{ orbit, navigate: router }] = useState(() =>
-    prepared?.publishableKey === publishableKey ? prepared : createInstance(publishableKey),
-  );
   const latest = useRef({ location, onFormChange });
   latest.current = { location, onFormChange };
-  useLayoutEffect(() => {
-    router.current = (to, options) => {
+  const consoleNavigate = useCallback<Navigate>(
+    (to, options) => {
       const link = formLink(to);
       if (!link) {
         navigate(to, options);
@@ -125,22 +163,143 @@ export default function AccountSignIn({
         navigate({ pathname: here.pathname, search: link.search, hash: here.hash }, { replace: true, state: here.state });
       }
       report?.(link.form);
-    };
-  }, [router, navigate]);
-  // Taken: the next mount gets its own client.
-  useEffect(() => {
-    if (prepared?.orbit === orbit) prepared = null;
-  }, [orbit]);
+    },
+    [navigate],
+  );
+  const orbit = useAccountInstance(publishableKey, redirectUrl ? null : consoleNavigate);
+  const appearance = appearances[resolvedTheme];
+
+  // Hosted sign-in for an OAuth request: sign-in only, back to the request afterwards.
+  if (redirectUrl) {
+    const form = (
+      <SignIn
+        routing="virtual"
+        withSignUp={false}
+        appearance={appearance}
+        forceRedirectUrl={redirectUrl}
+        {...(identifier ? { initialValues: { identifier } } : {})}
+      />
+    );
+    return (
+      <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
+        {onSignedIn ? <SignedInWatcher onSignedIn={onSignedIn} /> : null}
+        {fresh ? <FreshSession>{form}</FreshSession> : <AfterLoad>{form}</AfterLoad>}
+      </OrbitIDProvider>
+    );
+  }
 
   return (
     <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
-      <SignedInWatcher onSignedIn={onSignedIn} />
-      {form === "sign-up" ? (
-        <SignUp routing="virtual" signInUrl="/sign-in" appearance={appearances[resolvedTheme]} />
+      {onSignedIn ? <SignedInWatcher onSignedIn={onSignedIn} /> : null}
+      {shown === "sign-up" ? (
+        <SignUp routing="virtual" signInUrl="/sign-in" appearance={appearance} />
       ) : (
-        <SignIn routing="virtual" signUpUrl="/sign-up" appearance={appearances[resolvedTheme]} />
+        <SignIn routing="virtual" signUpUrl="/sign-up" appearance={appearance} />
       )}
     </OrbitIDProvider>
+  );
+}
+
+/** The consent screen `/oauth/authorize` sends a signed-in account to when an OAuth app asks for its approval. */
+export function AccountConsent({ publishableKey }: { publishableKey: string }) {
+  const { resolvedTheme } = useTheme();
+  const orbit = useAccountInstance(publishableKey, null);
+  return (
+    <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
+      <OAuthConsent appearance={appearances[resolvedTheme]} />
+    </OrbitIDProvider>
+  );
+}
+
+const loading = (
+  <div role="status" aria-label="Loading sign-in" className="space-y-4">
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-9 w-full" />
+    <Skeleton className="h-9 w-full" />
+  </div>
+);
+
+/**
+ * Mounts the form once the SDK has loaded the client. The form picks its first step when it mounts, so a sign-in that
+ * comes back from a social provider still owing a second factor would otherwise start over at the identifier.
+ */
+export function AfterLoad({ children }: { children: ReactNode }) {
+  const { isLoaded } = useAccountAuth();
+  return isLoaded ? <>{children}</> : loading;
+}
+
+/**
+ * Holds the form back while the browser still has a session, active or paused at MFA enrolment, when the server asked
+ * for a new sign-in (`fresh=1`: `prompt=login`, `select_account`, `max_age`, another account's `login_hint`). The form
+ * would otherwise skip straight back with the old session, or resume the paused one. Ending them takes a click, so a
+ * link alone never signs anyone out. Decided once, on load: the session the form itself creates is never ended.
+ *
+ * Without `fresh=1` there is nothing to hold back: the browser had no active session, and a session paused at MFA
+ * enrolment is the one a social sign-in just created, which the form finishes.
+ */
+export function FreshSession({ children }: { children: ReactNode }) {
+  // A session paused at MFA enrolment counts: finishing it later is not a fresh sign-in.
+  const { isLoaded, isSignedIn, sessionId, signOut } = useAccountAuth({ treatPendingAsSignedOut: false });
+  const [phase, setPhase] = useState<"checking" | "confirm" | "ending" | "ready" | "failed">("checking");
+  // Bumped when a sign-out settles, so the next active session (multi-session mode) is looked at too.
+  const [settled, setSettled] = useState(0);
+  const pending = useRef(false);
+  const ended = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isLoaded || pending.current) return;
+    const signedIn = !!isSignedIn && !!sessionId;
+    if (phase === "checking") {
+      setPhase(signedIn ? "confirm" : "ready");
+      return;
+    }
+    if (phase !== "ending") return;
+    if (!signedIn) {
+      setPhase("ready");
+      return;
+    }
+    // A session that is still active after its own sign-out did not end.
+    if (ended.current.has(sessionId)) {
+      setPhase("failed");
+      return;
+    }
+    ended.current.add(sessionId);
+    pending.current = true;
+    signOut({ sessionId }).then(
+      () => {
+        pending.current = false;
+        setSettled((count) => count + 1);
+      },
+      () => {
+        pending.current = false;
+        setPhase("failed");
+      },
+    );
+  }, [phase, settled, isLoaded, isSignedIn, sessionId, signOut]);
+
+  if (phase === "ready") return <>{children}</>;
+  if (phase === "failed") {
+    return (
+      <FormError
+        id="sign-out-failed"
+        title="Could not start a fresh sign-in"
+        message="The current session did not end. Reload this page to try again."
+      />
+    );
+  }
+  if (phase === "checking") return loading;
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-lg font-heading">Sign in again</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          The app asked you to sign in again before it continues. This signs you out of every account in this browser.
+        </p>
+      </div>
+      <Button className="w-full" onClick={() => setPhase("ending")} disabled={phase === "ending"}>
+        {phase === "ending" ? <Loader2 className="animate-spin" aria-hidden /> : null}
+        Sign in again
+      </Button>
+    </div>
   );
 }
 
