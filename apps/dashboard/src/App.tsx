@@ -10,14 +10,17 @@ import {
   AuditLogsPage,
   ConnectPage,
   EnterpriseSsoPage,
+  HostedSignInPage,
   InvitationsPage,
   JwtTemplatesPage,
   LoginPage,
   M2mPage,
   OAuthAppsPage,
+  OAuthConsentPage,
   OrganizationDetailPage,
   OrganizationsPage,
   OverviewPage,
+  isPublicRoute,
   preloadRoute,
   RestrictionsPage,
   RolesPage,
@@ -42,7 +45,7 @@ function preloadFirstScreen() {
   if (typeof window === "undefined") return;
   const here = window.location.pathname;
   const pending = window.__ORBITID_BOOT__?.status;
-  if (!pending) {
+  if (!pending || isPublicRoute(here)) {
     preloadRoute(here);
     return;
   }
@@ -82,6 +85,8 @@ export default function App() {
       <Suspense fallback={<RouteLoader />}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/sign-in" element={<HostedSignInPage />} />
+          <Route path="/oauth-consent" element={<OAuthConsentPage />} />
           <Route
             element={
               <RequireAuth>

@@ -2,6 +2,9 @@ import { matchPath } from "react-router-dom";
 import { lazyPage, type LazyPage } from "./lib/lazy-page";
 
 export const LoginPage = lazyPage(() => import("./pages/login"));
+/** Public pages the instance hosts for its users when it is its own home URL (OAuth sign-in and consent). */
+export const HostedSignInPage = lazyPage(() => import("./pages/hosted-sign-in"));
+export const OAuthConsentPage = lazyPage(() => import("./pages/oauth-consent"));
 export const OverviewPage = lazyPage(() => import("./pages/overview"));
 export const UsersPage = lazyPage(() => import("./pages/users"));
 export const UserDetailPage = lazyPage(() => import("./pages/user-detail"));
@@ -31,6 +34,8 @@ export const AuditLogsPage = lazyPage(() => import("./pages/audit-logs"));
 /** Route pattern → page, in the same shape as the `<Routes>` in `App.tsx`. */
 const ROUTES: [string, LazyPage][] = [
   ["/login", LoginPage],
+  ["/sign-in", HostedSignInPage],
+  ["/oauth-consent", OAuthConsentPage],
   ["/", OverviewPage],
   ["/users", UsersPage],
   ["/users/:id", UserDetailPage],
@@ -56,6 +61,11 @@ const ROUTES: [string, LazyPage][] = [
   ["/roles", RolesPage],
   ["/audit-logs", AuditLogsPage],
 ];
+
+/** Pages anyone can open, signed in to the console or not. */
+export function isPublicRoute(pathname: string): boolean {
+  return ["/login", "/sign-in", "/oauth-consent"].some((pattern) => matchPath(pattern, pathname));
+}
 
 /** Starts downloading the page a path renders, if it is one of the dashboard's pages. */
 export function preloadRoute(pathname: string): void {

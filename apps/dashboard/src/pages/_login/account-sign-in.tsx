@@ -1,7 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
 import { OrbitID } from "@orbitid/js";
-import { OrbitIDProvider, SignIn, light, useAuth as useAccountAuth, type Appearance, type BaseTheme, type OrbitIDInstance } from "@orbitid/react";
+import {
+  OAuthConsent,
+  OrbitIDProvider,
+  SignIn,
+  light,
+  useAuth as useAccountAuth,
+  type Appearance,
+  type BaseTheme,
+  type OrbitIDInstance,
+} from "@orbitid/react";
 import { useTheme } from "@orbitid/ui";
 
 /**
@@ -34,12 +43,36 @@ interface Prepared {
 
 let prepared: Prepared | null = null;
 
+/** Paths the server answers itself; the dashboard's router has no page for them. */
+const SERVER_PATHS = /^\/(?:v1|oauth|\.well-known|docs|health|ready)(?:\/|$)/;
+
+/**
+ * The dashboard path the SDK's navigation lands on, or `null` when it has to be a full page load: another origin
+ * (an OAuth client's `redirect_uri`) or a route the server answers itself (`/oauth/authorize` after a hosted sign-in).
+ */
+export function routerPath(to: string, base: string = window.location.href): string | null {
+  let url: URL;
+  try {
+    url = new URL(to, base);
+  } catch {
+    return null;
+  }
+  if (url.origin !== new URL(base).origin || SERVER_PATHS.test(url.pathname)) return null;
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 function createInstance(publishableKey: string): Prepared {
   const navigate: Prepared["navigate"] = { current: null };
+  const go = (to: string, replace: boolean) => {
+    const path = routerPath(to);
+    if (path !== null && navigate.current) navigate.current(path, { replace });
+    else if (replace) window.location.replace(to);
+    else window.location.assign(to);
+  };
   const orbit = new OrbitID(publishableKey, {
     frontendApi: window.location.origin,
-    routerPush: (to: string) => (navigate.current ? navigate.current(to) : window.location.assign(to)),
-    routerReplace: (to: string) => (navigate.current ? navigate.current(to, { replace: true }) : window.location.replace(to)),
+    routerPush: (to: string) => go(to, false),
+    routerReplace: (to: string) => go(to, true),
   }) as unknown as OrbitIDInstance;
   // The provider loads it too and reports failures; this only starts the requests before React gets there.
   void Promise.resolve(orbit.load()).catch(() => {});
@@ -55,9 +88,9 @@ export function prepareAccountSignIn(publishableKey: string): void {
   if (prepared?.publishableKey !== publishableKey) prepared = createInstance(publishableKey);
 }
 
-export default function AccountSignIn({ publishableKey, onSignedIn }: { publishableKey: string; onSignedIn: () => void }) {
+/** The SDK client this form takes over, wired to the dashboard's router. */
+function useAccountInstance(publishableKey: string): OrbitIDInstance {
   const navigate = useNavigate();
-  const { resolvedTheme } = useTheme();
   const [{ orbit, navigate: router }] = useState(() =>
     prepared?.publishableKey === publishableKey ? prepared : createInstance(publishableKey),
   );
@@ -68,11 +101,46 @@ export default function AccountSignIn({ publishableKey, onSignedIn }: { publisha
   useEffect(() => {
     if (prepared?.orbit === orbit) prepared = null;
   }, [orbit]);
+  return orbit;
+}
 
+export default function AccountSignIn({
+  publishableKey,
+  onSignedIn,
+  redirectUrl,
+  identifier,
+}: {
+  publishableKey: string;
+  /** Called once the account has an active session. */
+  onSignedIn?: () => void;
+  /** Where the form goes after signing in, for example back to `/oauth/authorize`. Validated by the caller. */
+  redirectUrl?: string;
+  /** Prefills the identifier, from an OAuth client's `login_hint`. */
+  identifier?: string;
+}) {
+  const { resolvedTheme } = useTheme();
+  const orbit = useAccountInstance(publishableKey);
   return (
     <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
-      <SignedInWatcher onSignedIn={onSignedIn} />
-      <SignIn routing="virtual" withSignUp={false} appearance={appearances[resolvedTheme]} />
+      {onSignedIn ? <SignedInWatcher onSignedIn={onSignedIn} /> : null}
+      <SignIn
+        routing="virtual"
+        withSignUp={false}
+        appearance={appearances[resolvedTheme]}
+        {...(redirectUrl ? { forceRedirectUrl: redirectUrl } : {})}
+        {...(identifier ? { initialValues: { identifier } } : {})}
+      />
+    </OrbitIDProvider>
+  );
+}
+
+/** The consent screen `/oauth/authorize` sends a signed-in account to when an OAuth app asks for its approval. */
+export function AccountConsent({ publishableKey }: { publishableKey: string }) {
+  const { resolvedTheme } = useTheme();
+  const orbit = useAccountInstance(publishableKey);
+  return (
+    <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
+      <OAuthConsent appearance={appearances[resolvedTheme]} />
     </OrbitIDProvider>
   );
 }
