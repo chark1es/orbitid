@@ -83,7 +83,7 @@ secret immediately. The dashboard shows the same response and keeps the secret w
 | `scopes` | The **allowlist** this application may request (space separated). `openid` is always allowed; every other scope — including the standard `profile`, `email`, `phone`, `groups`, `organizations` and `offline_access` — must be listed here or it is refused with `invalid_scope`. New applications default to `openid profile email`; add `groups`/`organizations`/`offline_access` only when the integration needs them. |
 | `public` | A browser/mobile client without a secret. PKCE is then mandatory. |
 | `pkce_required` | Requires PKCE (S256) for a confidential client. **Off by default** so Tinyauth, Authentik sources, oauth2-proxy and similar clients that send no challenge work unchanged. |
-| `consent_screen_enabled` | Shows the consent screen the first time a user authorizes the app. Turn it off for first-party/trusted apps to skip consent entirely. |
+| `consent_screen_enabled` | Shows the consent screen the first time a user authorizes the app: the signed-in account, with **Not you?** to sign out and continue as someone else, and what the app will be able to read. Turn it off for first-party/trusted apps to skip consent entirely. |
 | `groups_claim` | `none`, `organizations` (org slugs), `roles` (org and instance role keys) or `all` (the union). New applications default to `none` (no claim); applications created before this release keep `all`, and the upgrade migration records the base scopes they already used. |
 | `*_token_lifetime_seconds` | Per-application lifetimes. Access/ID: 60–86400; refresh: 60–31536000. Access tokens default to **300 s** (5 minutes) for new applications; set a longer value explicitly. |
 

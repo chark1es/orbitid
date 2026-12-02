@@ -81,6 +81,9 @@ export function useAuthRuntime(): AuthRuntime {
   const resolvedAppearance = useAppearance();
   const { t: providerT } = useLocalizations();
   const [, forceRender] = useReducer((n: number) => n + 1, 0);
+  // What this render saw, so a change that lands before the listener below is attached still re-renders.
+  const rendered = useRef({ loaded: orbit.loaded, client: orbit.client, session: orbit.session });
+  rendered.current = { loaded: orbit.loaded, client: orbit.client, session: orbit.session };
 
   useEffect(() => {
     if (typeof orbit.addListener !== "function") return;
@@ -88,6 +91,12 @@ export function useAuthRuntime(): AuthRuntime {
       invalidateNormalizedResources();
       forceRender();
     });
+    // A client that finished loading between the render and this effect emitted to nobody.
+    const seen = rendered.current;
+    if (seen.loaded !== orbit.loaded || seen.client !== orbit.client || seen.session !== orbit.session) {
+      invalidateNormalizedResources();
+      forceRender();
+    }
     return () => {
       if (typeof unsubscribe === "function") unsubscribe();
     };

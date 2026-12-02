@@ -29,11 +29,13 @@ export function HostedLayout({ title, children }: { title: string; children: Rea
     document.title = title;
   }, [title]);
   return (
-    <div className="relative flex min-h-svh items-center justify-center bg-background px-6 py-12">
+    <div className="relative flex min-h-svh items-center justify-center bg-background px-2 py-12 sm:px-6">
       <div className="absolute top-2.5 right-6">
         <ThemeToggle />
       </div>
-      <main aria-label={title} className="w-full max-w-[25rem] min-w-0">
+      {/* The SDK card keeps a 1rem gutter of its own: the column is the card's 25rem plus that gutter, so the card is
+          never squeezed, and the page adds only the little a phone still needs. */}
+      <main aria-label={title} className="w-full max-w-[27rem] min-w-0">
         <h1 className="sr-only">{title}</h1>
         {children}
       </main>

@@ -3,6 +3,7 @@ import { CheckIcon, EyeIcon, EyeOffIcon, XIcon } from "lucide-react";
 import { Button, Input, Label, Progress, cn } from "@orbitid/ui";
 import type { PasswordSettingsView } from "./environment";
 import { useComponentElements } from "./appearance";
+import { OptionalTag } from "./field";
 import { useAuthRuntime, type TranslateFn } from "./w6";
 
 export const DEFAULT_PASSWORD_SETTINGS: PasswordSettingsView = {
@@ -160,16 +161,20 @@ export function PasswordField({
   const score = passwordScore(value, settings);
 
   return (
-    <div {...ep("formField", "flex flex-col gap-1.5", className)}>
+    <div {...ep("formField", "flex flex-col gap-2", className)}>
       {label ? (
-        <Label htmlFor={inputId} {...ep("formFieldLabel", "text-sm font-medium")}>
-          {label}
-          {required ? (
-            <span aria-hidden="true" className="text-destructive">
-              *
-            </span>
-          ) : null}
-        </Label>
+        required === false ? (
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor={inputId} {...ep("formFieldLabel", "text-sm font-medium")}>
+              {label}
+            </Label>
+            <OptionalTag label={t("common.optional")} />
+          </div>
+        ) : (
+          <Label htmlFor={inputId} {...ep("formFieldLabel", "text-sm font-medium")}>
+            {label}
+          </Label>
+        )
       ) : null}
       <PasswordInput
         {...inputProps}
