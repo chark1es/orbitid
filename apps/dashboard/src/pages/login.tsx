@@ -105,11 +105,11 @@ export default function LoginPage() {
   const formLabel = form === "sign-up" ? "Create your account" : "Sign in";
   if (view === "checking" || view === "sign-in") {
     return (
-      <div className="relative flex min-h-svh items-center justify-center bg-background px-6 py-12">
+      <div className="relative flex min-h-svh items-center justify-center bg-background px-2 py-12 sm:px-6">
         <div className="absolute top-2.5 right-6">
           <ThemeToggle />
         </div>
-        <main aria-label={view === "checking" ? "Checking your session" : formLabel} className="w-full max-w-[25rem] min-w-0">
+        <main aria-label={view === "checking" ? "Checking your session" : formLabel} className="w-full max-w-[27rem] min-w-0">
           {view === "checking" ? (
             <FormSkeleton label="Checking your session" />
           ) : (

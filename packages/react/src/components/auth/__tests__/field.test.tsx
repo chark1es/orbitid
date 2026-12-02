@@ -52,3 +52,22 @@ it("lets a keyboard user focus and activate the password visibility control", ()
   expect(document.activeElement).toBe(toggle);
   expect(document.getElementById("password")?.getAttribute("type")).toBe("text");
 });
+
+function Marked({ required }: { required: boolean }) {
+  const form = useForm<Values>({ defaultValues: { email: "" } });
+  return (
+    <Field control={form.control} name="email" label="Email" required={required}>
+      {(field) => <Input {...field} />}
+    </Field>
+  );
+}
+
+it("marks only optional fields, with a quiet \"Optional\" instead of an asterisk on required ones", () => {
+  const { unmount } = renderAuth(<Marked required={false} />, setupAuth({ signedIn: false }));
+  expect(screen.getByText("Optional")).toBeTruthy();
+  expect(screen.getByLabelText("Email")).toBeTruthy();
+  unmount();
+  renderAuth(<Marked required />, setupAuth({ signedIn: false }));
+  expect(screen.queryByText("Optional")).toBeNull();
+  expect(screen.queryByText("*")).toBeNull();
+});

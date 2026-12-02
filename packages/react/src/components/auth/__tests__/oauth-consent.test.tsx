@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { OrbitID } from "@orbitid/js";
 import { encodePublishableKey } from "@orbitid/shared";
 import { OAuthConsent } from "../index";
@@ -16,7 +16,7 @@ function jsonResponse(body: unknown): Response {
  * The decision buttons stay disabled until `/oauth/consent_info` resolves, and a click on a disabled
  * button is dropped. Wait until the button is enabled so a slow runner cannot lose the click.
  */
-async function clickDecision(name: "Allow" | "Deny") {
+async function clickDecision(name: "Allow" | "Cancel") {
   const button = await screen.findByRole("button", { name });
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 });
   fireEvent.click(button);
@@ -133,9 +133,12 @@ describe("OAuthConsent", () => {
       harness,
     );
 
-    expect(await screen.findByText("Acme Analytics")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Sign in to Acme Analytics" })).toBeTruthy();
+    expect(await screen.findByText("Acme Analytics will be able to:")).toBeTruthy();
+    // Standard scopes read in the SDK's own words, one line each.
     expect(screen.getByText("Confirm your identity")).toBeTruthy();
-    expect(screen.getByText(/See your email address/)).toBeTruthy();
+    expect(screen.getByText("View your email address")).toBeTruthy();
+    expect(screen.queryByText(/See your email address/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
 
     await waitFor(() => expect(harness.instance.navigations.at(-1)?.to).toBe("/consent-done"));
@@ -170,7 +173,7 @@ describe("OAuthConsent", () => {
       { instance: realInstance("http://localhost:4100") },
     );
 
-    expect(await screen.findByText("Acme Analytics")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Sign in to Acme Analytics" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     await waitFor(() => expect(requested.some((url) => url.startsWith("http://localhost:4100/oauth/consent"))).toBe(true));
     const consentCalls = requested.filter((url) => url.includes("/oauth/"));
@@ -204,7 +207,7 @@ describe("OAuthConsent", () => {
       <OAuthConsent clientId="oa_1" scope="openid" redirectUri="https://app.example.com/callback" />,
       harness,
     );
-    await clickDecision("Deny");
+    await clickDecision("Cancel");
     await waitFor(() => expect(harness.instance.navigations.at(-1)?.to).toBe("/denied"));
     expect(requested.some((url) => url.startsWith("https://api.example.com/oauth/consent"))).toBe(true);
     expect(requested.every((url) => !url.startsWith("/"))).toBe(true);
@@ -262,6 +265,62 @@ describe("OAuthConsent", () => {
         code_challenge: "abc", code_challenge_method: "S256", response_type: "code",
       });
     } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
+
+  it("shows who is signed in, and says what an operator's own scope is for", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          response: {
+            application: { client_id: "oa_1", name: "Acme", logo_url: null },
+            scopes: [
+              { scope: "openid", description: "Authenticate you" },
+              { scope: "billing:read", description: "Read your invoices" },
+            ],
+          },
+        }),
+      ),
+    );
+    renderAuth(
+      <OAuthConsent clientId="oa_1" scope="openid billing:read" redirectUri="https://app.example.com/cb" frontendApiUrl="https://auth.example.com" />,
+      setupAuth(),
+    );
+    const account = await screen.findByRole("group", { name: /Signed in as/ });
+    expect(account.textContent).toContain("Ada Lovelace");
+    expect(within(account).getByRole("button", { name: "Not you?" })).toBeTruthy();
+    expect(await screen.findByText("Read your invoices")).toBeTruthy();
+  });
+
+  it("\"Not you?\" ends this session and restarts the request on the instance, never on a host from the link", async () => {
+    const authorize =
+      "https://evil.example.net/oauth/authorize?client_id=oa_1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&response_type=code&state=xyz&code_challenge=abc&code_challenge_method=S256&scope=openid";
+    window.history.pushState({}, "", `/oauth-consent?client_id=oa_1&scope=openid&redirect_url=${encodeURIComponent(authorize)}`);
+    const assign = vi.fn();
+    const location = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...location, assign, origin: location.origin, search: location.search } });
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({ response: { application: { client_id: "oa_1", name: "Acme", logo_url: null }, scopes: [{ scope: "openid", description: null }] } }),
+        ),
+      );
+      const harness = setupAuth();
+      renderAuth(<OAuthConsent frontendApiUrl="https://auth.example.com" />, harness);
+      fireEvent.click(await screen.findByRole("button", { name: "Not you?" }));
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+      expect(harness.instance.signOutCalls).toEqual([{ sessionId: harness.session.id }]);
+      const target = new URL(String(assign.mock.calls[0]?.[0]));
+      expect(target.origin).toBe("https://auth.example.com");
+      expect(target.pathname).toBe("/oauth/authorize");
+      expect(Object.fromEntries(target.searchParams)).toMatchObject({
+        client_id: "oa_1", redirect_uri: "https://app.example.com/callback", state: "xyz", code_challenge: "abc", response_type: "code",
+      });
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: location });
       window.history.pushState({}, "", "/");
     }
   });
