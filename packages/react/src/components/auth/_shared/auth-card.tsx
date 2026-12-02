@@ -18,7 +18,8 @@ import { FooterPages } from "./form-error";
 
 export interface AuthCardProps {
   title: string;
-  subtitle?: string;
+  /** A sentence under the title, or a line of its own (the consent screen puts the signed-in account here). */
+  subtitle?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   headerAction?: ReactNode;

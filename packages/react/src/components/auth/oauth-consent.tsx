@@ -1,25 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Avatar, AvatarFallback, AvatarImage, Button, OrbitMark, Skeleton } from "@orbitid/ui";
-import {
-  ArrowLeftRightIcon,
-  Building2Icon,
-  IdCardIcon,
-  KeyRoundIcon,
-  Loader2Icon,
-  MailIcon,
-  MapPinIcon,
-  PhoneIcon,
-  RefreshCwIcon,
-  UserRoundIcon,
-  UsersRoundIcon,
-  type LucideIcon,
-} from "lucide-react";
+import { Button, OrbitMark, Skeleton } from "@orbitid/ui";
+import { Loader2Icon, TriangleAlertIcon } from "lucide-react";
 import {
   apiOrigin,
   currentUser,
   displayName,
   errorMessage,
-  initials,
   primaryIdentifier,
   signOut,
   toAuthError,
@@ -243,152 +229,153 @@ function OAuthConsentInner(props: OAuthConsentProps) {
     navigate(typeof orbit.buildSignInUrl === "function" ? orbit.buildSignInUrl() : "/sign-in");
   };
 
+  const returnHost = redirectHost(redirectUri);
+  const appLogo = info?.application.logoUrl ?? null;
+
+  // Clerk-style header: the app is the title, and the line under it says what it wants and as whom.
+  const subtitle = user ? (
+    <>
+      <Emphasized
+        text={t("oauthConsent.subtitleAs", { instanceName: environment.app.name, identifier: "\u0000" })}
+        value={userIdentifier || userName}
+      />{" "}
+      <Button
+        type="button"
+        variant="link"
+        size="sm"
+        className="h-auto px-0 py-0 align-baseline text-sm font-normal text-muted-foreground hover:text-foreground"
+        disabled={busy || switching}
+        onClick={() => void switchAccount()}
+      >
+        {switching ? <Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+        {t("oauthConsent.switchAccount")}
+      </Button>
+    </>
+  ) : (
+    t("oauthConsent.subtitle", { instanceName: environment.app.name })
+  );
+
   return (
     <div className="flex w-full items-center justify-center px-4 py-6">
       <AuthCard
         title={t("oauthConsent.title", { applicationName })}
-        subtitle={t("oauthConsent.subtitle", { applicationName, instanceName: environment.app.name })}
-        showLogo={false}
-        eyebrow={<ConsentLogos applicationName={applicationName} logoUrl={info?.application.logoUrl ?? null} />}
+        subtitle={
+          <span role="group" aria-label={user ? t("oauthConsent.signedInAs", { identifier: userIdentifier || userName }) : undefined}>
+            {subtitle}
+          </span>
+        }
+        showLogo={!appLogo}
+        eyebrow={appLogo ? <ConsentLogos applicationName={applicationName} logoUrl={appLogo} /> : undefined}
       >
         <FormError message={error} />
-        {user ? (
-          <div
-            role="group"
-            aria-label={t("oauthConsent.signedInAs", { identifier: userIdentifier || userName })}
-            className="flex items-center gap-3 rounded-lg border bg-muted/40 py-2.5 ps-3 pe-2"
-          >
-            <Avatar className="size-8">
-              {user.image_url ? <AvatarImage src={user.image_url} alt="" /> : null}
-              <AvatarFallback className="text-xs">{initials(user)}</AvatarFallback>
-            </Avatar>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm leading-snug font-medium">{userName}</p>
-              {userIdentifier && userIdentifier !== userName ? (
-                <p className="truncate text-xs leading-snug text-muted-foreground">{userIdentifier}</p>
-              ) : null}
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7 shrink-0 px-2 text-xs font-medium"
-              disabled={busy || switching}
-              onClick={() => void switchAccount()}
-            >
-              {switching ? <Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" /> : null}
-              {t("oauthConsent.switchAccount")}
-            </Button>
-          </div>
-        ) : null}
-        {!info && !error ? (
-          <div role="status" aria-label={t("oauthConsent.loading")} className="flex flex-col gap-3">
-            <Skeleton className="h-4 w-1/2" />
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex items-center gap-3">
-                <Skeleton className="size-7 rounded-md" />
-                <Skeleton className="h-4 flex-1" />
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {info ? (
-          <section aria-labelledby={scopesHeadingId} className="flex flex-col gap-3">
-            <h3 id={scopesHeadingId} className="text-sm font-medium">
-              {t("oauthConsent.scopesTitle", { applicationName })}
-            </h3>
-            <ul className="flex flex-col gap-2.5">
-              {scopes.map((entry) => {
-                const Icon = SCOPE_ICONS[entry.scope] ?? KeyRoundIcon;
-                return (
-                  <li key={entry.scope} className="flex items-center gap-3">
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-muted/40 text-muted-foreground">
-                      <Icon className="size-3.5" aria-hidden="true" />
-                    </span>
-                    <span className="min-w-0 flex-1 text-sm leading-snug">{scopeLabel(t, entry)}</span>
-                  </li>
-                );
-              })}
+        <section aria-labelledby={scopesHeadingId} aria-busy={!info && !error ? true : undefined} className="flex flex-col gap-3">
+          <h3 id={scopesHeadingId} className="text-sm font-medium">
+            {t("oauthConsent.scopesTitle", { applicationName })}
+          </h3>
+          {info ? (
+            <ul className="flex flex-col gap-2">
+              {scopes.map((entry) => (
+                <li key={entry.scope} className="flex items-baseline gap-2.5 text-sm leading-snug text-muted-foreground">
+                  <span className="size-1 shrink-0 -translate-y-[0.1875rem] rounded-full bg-muted-foreground" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">{scopeLabel(t, entry)}</span>
+                </li>
+              ))}
             </ul>
-          </section>
-        ) : null}
-        <div className="flex flex-col gap-3 border-t pt-5">
-          <div className="flex flex-col gap-2 sm:flex-row-reverse">
-            <Button
-              type="button"
-              disabled={busy || switching || !info}
-              {...ep("formButtonPrimary", "w-full sm:w-auto sm:flex-1")}
-              onClick={() => void decide(true)}
-            >
-              {busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
-              {t("oauthConsent.allow")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              // `sm:` only: stacked in a column, `flex: 1` would collapse the buttons to nothing.
-              className="w-full sm:w-auto sm:flex-1"
-              disabled={busy || switching || !info}
-              onClick={() => void decide(false)}
-            >
-              {t("oauthConsent.deny")}
-            </Button>
-          </div>
-          <p className="text-center text-xs leading-relaxed text-pretty text-muted-foreground">
+          ) : !error ? (
+            <div role="status" aria-label={t("oauthConsent.loading")} className="flex flex-col gap-2.5">
+              {["w-1/2", "w-4/5", "w-2/3"].map((width) => (
+                <Skeleton key={width} className={`h-3.5 ${width}`} />
+              ))}
+            </div>
+          ) : null}
+        </section>
+        {/* What to check before deciding, and where the answer goes, read just before the buttons. */}
+        <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+          <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0 text-caution" aria-hidden="true" />
+          <span>
             {t("oauthConsent.notice", { applicationName })}
-          </p>
+            {returnHost ? (
+              <>
+                {" "}
+                <Emphasized text={t("oauthConsent.returnNotice", { host: "\u0000" })} value={returnHost} />
+              </>
+            ) : null}
+          </span>
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || switching || !info}
+            onClick={() => void decide(false)}
+          >
+            {t("oauthConsent.deny")}
+          </Button>
+          <Button
+            type="button"
+            disabled={busy || switching || !info}
+            {...ep("formButtonPrimary")}
+            onClick={() => void decide(true)}
+          >
+            {busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
+            {t("oauthConsent.allow")}
+          </Button>
         </div>
       </AuthCard>
     </div>
   );
 }
 
-const SCOPE_ICONS: Record<string, LucideIcon> = {
-  openid: IdCardIcon,
-  profile: UserRoundIcon,
-  email: MailIcon,
-  phone: PhoneIcon,
-  address: MapPinIcon,
-  offline_access: RefreshCwIcon,
-  organizations: Building2Icon,
-  groups: UsersRoundIcon,
-};
-
-/** The requesting app and this instance side by side, so it is clear who asks and whose account answers. */
-function ConsentLogos({ applicationName, logoUrl }: { applicationName: string; logoUrl: string | null }) {
+/** The app's own logo beside this instance's, joined by a dotted rule; only drawn when the app has a real logo. */
+function ConsentLogos({ applicationName, logoUrl }: { applicationName: string; logoUrl: string }) {
   const { environment } = useAuthRuntime();
-  const appearance = useAuthAppearance();
-  const layout = appearance.layout ?? {};
+  const layout = useAuthAppearance().layout ?? {};
   const instanceLogo = layout.logoImageUrl || environment.app.logoUrl;
   const showInstance = (layout.logoPlacement ?? "inside") !== "none";
-  const tile = "flex size-12 items-center justify-center overflow-hidden rounded-xl border bg-card shadow-xs";
+  const tile = "flex size-11 items-center justify-center overflow-hidden rounded-xl border bg-card shadow-xs";
   return (
-    <div className="flex items-center gap-2" aria-hidden="true">
+    <div className="flex items-center gap-3">
       <span className={tile}>
-        {logoUrl ? (
-          <img src={logoUrl} alt="" className="size-full object-cover" />
-        ) : (
-          <span className="text-sm font-semibold tracking-tight text-foreground">{applicationInitials(applicationName)}</span>
-        )}
+        <img src={logoUrl} alt={applicationName} className="size-full object-cover" />
       </span>
       {showInstance ? (
         <>
-          <span className="flex items-center gap-1 text-muted-foreground">
-            <span className="w-3 border-t border-dashed border-input" />
-            <ArrowLeftRightIcon className="size-3.5" />
-            <span className="w-3 border-t border-dashed border-input" />
-          </span>
+          <svg viewBox="0 0 16 2" fill="none" className="h-0.5 w-4 text-muted-foreground" aria-hidden="true">
+            <path d="M1 1h14" stroke="currentColor" strokeDasharray="0.1 4" strokeLinecap="round" strokeWidth="2" />
+          </svg>
           <span className={tile}>
             {instanceLogo ? (
-              <img src={instanceLogo} alt="" className="size-7 object-contain" />
+              <img src={instanceLogo} alt={environment.app.name} className="size-7 object-contain" />
             ) : (
-              <OrbitMark color="var(--primary)" className="size-7" />
+              <OrbitMark color="var(--primary)" className="size-7" title={environment.app.name} />
             )}
           </span>
         </>
       ) : null}
     </div>
   );
+}
+
+/** `text` with the `\u0000` placeholder replaced by `value` in the foreground color, for the detail that matters. */
+function Emphasized({ text, value }: { text: string; value: string }) {
+  const [before = "", after = ""] = text.split("\u0000");
+  return (
+    <>
+      {before}
+      <span className="font-medium whitespace-nowrap text-foreground">{value}</span>
+      {after}
+    </>
+  );
+}
+
+/** Where the visitor lands after deciding, when it is a web address; an app's custom scheme has no host to name. */
+function redirectHost(redirectUri: string): string | null {
+  try {
+    const url = new URL(redirectUri);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.host : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The authorize request to restart after "Not you?": ask for an account again, without the turned-down hint. */
@@ -400,13 +387,6 @@ function restartParams(original: URLSearchParams): string {
   if (!prompts.includes("select_account")) prompts.push("select_account");
   params.set("prompt", prompts.join(" "));
   return params.toString();
-}
-
-function applicationInitials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "?";
-  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
-  return (words[0]!.charAt(0) + words[1]!.charAt(0)).toUpperCase();
 }
 
 /**

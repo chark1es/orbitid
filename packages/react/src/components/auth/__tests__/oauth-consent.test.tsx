@@ -133,12 +133,17 @@ describe("OAuthConsent", () => {
       harness,
     );
 
-    expect(await screen.findByRole("heading", { name: "Sign in to Acme Analytics" })).toBeTruthy();
-    expect(await screen.findByText("Acme Analytics will be able to:")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Acme Analytics" })).toBeTruthy();
+    expect(await screen.findByText("This will allow Acme Analytics to:")).toBeTruthy();
     // Standard scopes read in the SDK's own words, one line each.
     expect(screen.getByText("Confirm your identity")).toBeTruthy();
     expect(screen.getByText("View your email address")).toBeTruthy();
     expect(screen.queryByText(/See your email address/)).toBeNull();
+    // Names the site the answer goes back to, so a lookalike app is easier to spot.
+    const host = screen.getByText("app.example.com");
+    expect(host.parentElement?.textContent).toContain("If you allow access, you will be sent to app.example.com.");
+    // It reads before the decision, not after it.
+    expect(host.compareDocumentPosition(screen.getByRole("button", { name: "Allow" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
 
     await waitFor(() => expect(harness.instance.navigations.at(-1)?.to).toBe("/consent-done"));
@@ -173,7 +178,7 @@ describe("OAuthConsent", () => {
       { instance: realInstance("http://localhost:4100") },
     );
 
-    expect(await screen.findByRole("heading", { name: "Sign in to Acme Analytics" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Acme Analytics" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     await waitFor(() => expect(requested.some((url) => url.startsWith("http://localhost:4100/oauth/consent"))).toBe(true));
     const consentCalls = requested.filter((url) => url.includes("/oauth/"));
@@ -269,6 +274,29 @@ describe("OAuthConsent", () => {
     }
   });
 
+  it("puts the app's own logo beside the instance's when the app has one", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({
+          response: {
+            application: { client_id: "oa_1", name: "Acme", logo_url: "https://cdn.example.com/acme.png" },
+            scopes: [{ scope: "openid", description: null }],
+          },
+        }),
+      ),
+    );
+    renderAuth(
+      <OAuthConsent clientId="oa_1" scope="openid" redirectUri="https://app.example.com/cb" frontendApiUrl="https://auth.example.com" />,
+      setupAuth(),
+    );
+    await screen.findByText("Confirm your identity");
+    const sources = document.querySelectorAll("img");
+    expect([...sources].map((img) => img.getAttribute("src"))).toContain("https://cdn.example.com/acme.png");
+    // The instance's mark sits beside it.
+    expect(document.querySelector("svg title")?.textContent).toBeTruthy();
+  });
+
   it("shows who is signed in, and says what an operator's own scope is for", async () => {
     vi.stubGlobal(
       "fetch",
@@ -289,7 +317,7 @@ describe("OAuthConsent", () => {
       setupAuth(),
     );
     const account = await screen.findByRole("group", { name: /Signed in as/ });
-    expect(account.textContent).toContain("Ada Lovelace");
+    expect(account.textContent).toContain("ada@example.com");
     expect(within(account).getByRole("button", { name: "Not you?" })).toBeTruthy();
     expect(await screen.findByText("Read your invoices")).toBeTruthy();
   });
