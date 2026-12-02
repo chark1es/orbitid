@@ -215,7 +215,7 @@ function OAuthConsentInner(props: OAuthConsentProps) {
   // Kept while "Not you?" signs out and the page navigates, so the account row does not vanish mid-switch.
   const lastUser = useRef<ReturnType<typeof currentUser>>(null);
   const liveUser = runtime.user ?? currentUser(orbit);
-  if (liveUser || !switching) lastUser.current = liveUser;
+  if (!switching) lastUser.current = liveUser;
   const user = lastUser.current;
   const userName = user ? displayName(user) : "";
   const userIdentifier = user ? primaryIdentifier(user) : "";
