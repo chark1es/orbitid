@@ -296,7 +296,7 @@ describe("OAuthConsent", () => {
 
   it("\"Not you?\" ends this session and restarts the request on the instance, never on a host from the link", async () => {
     const authorize =
-      "https://evil.example.net/oauth/authorize?client_id=oa_1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&response_type=code&state=xyz&code_challenge=abc&code_challenge_method=S256&scope=openid";
+      "https://evil.example.net/oauth/authorize?client_id=oa_1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&response_type=code&state=xyz&code_challenge=abc&code_challenge_method=S256&scope=openid&login_hint=ada%40example.com";
     window.history.pushState({}, "", `/oauth-consent?client_id=oa_1&scope=openid&redirect_url=${encodeURIComponent(authorize)}`);
     const assign = vi.fn();
     const location = window.location;
@@ -318,7 +318,12 @@ describe("OAuthConsent", () => {
       expect(target.pathname).toBe("/oauth/authorize");
       expect(Object.fromEntries(target.searchParams)).toMatchObject({
         client_id: "oa_1", redirect_uri: "https://app.example.com/callback", state: "xyz", code_challenge: "abc", response_type: "code",
+        // Another account still signed in here must not be picked silently.
+        prompt: "select_account",
       });
+      expect(target.searchParams.has("login_hint")).toBe(false);
+      // The account row stays while the page navigates away.
+      expect(screen.getByRole("group", { name: /Signed in as/ })).toBeTruthy();
     } finally {
       Object.defineProperty(window, "location", { configurable: true, value: location });
       window.history.pushState({}, "", "/");

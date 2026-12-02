@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage, Button, OrbitMark, Skeleton } from "@orbitid/ui";
 import {
   ArrowLeftRightIcon,
@@ -212,13 +212,19 @@ function OAuthConsentInner(props: OAuthConsentProps) {
   const requestedName = !info && !error ? (param("client_name") ?? "") : "";
   const applicationName = info?.application.name || requestedName || environment.app.name;
   const scopes = info?.scopes ?? scope.split(/\s+/).filter(Boolean).map((value) => ({ scope: value, description: null }));
-  const user = runtime.user ?? currentUser(orbit);
+  // Kept while "Not you?" signs out and the page navigates, so the account row does not vanish mid-switch.
+  const lastUser = useRef<ReturnType<typeof currentUser>>(null);
+  const liveUser = runtime.user ?? currentUser(orbit);
+  if (liveUser || !switching) lastUser.current = liveUser;
+  const user = lastUser.current;
   const userName = user ? displayName(user) : "";
   const userIdentifier = user ? primaryIdentifier(user) : "";
 
-  // "Not you?": end this account's session, then start the request over. Signed out, `/oauth/authorize` sends the
-  // browser to sign-in and back here as whoever signs in. The request is rebuilt on this instance's own origin from
-  // the parameters `redirect_url` carried, so a crafted link can never use the sign-out to send someone elsewhere.
+  // "Not you?": end this account's session, then start the request over with `prompt=select_account`, so
+  // `/oauth/authorize` sends the browser to sign-in even when another account is still signed in here, and back
+  // here as whoever signs in. The request is rebuilt on this instance's own origin from the parameters
+  // `redirect_url` carried, so a crafted link can never use the sign-out to send someone elsewhere. The hint for the
+  // account just turned down, and any `max_age`, are dropped.
   const switchAccount = async () => {
     setSwitching(true);
     setError(null);
@@ -229,7 +235,7 @@ function OAuthConsentInner(props: OAuthConsentProps) {
       setSwitching(false);
       return;
     }
-    const resume = authorizeParams.has("client_id") ? `${origin}/oauth/authorize?${authorizeParams.toString()}` : null;
+    const resume = authorizeParams.has("client_id") ? `${origin}/oauth/authorize?${restartParams(authorizeParams)}` : null;
     if (resume && typeof window !== "undefined") {
       window.location.assign(resume);
       return;
@@ -383,6 +389,17 @@ function ConsentLogos({ applicationName, logoUrl }: { applicationName: string; l
       ) : null}
     </div>
   );
+}
+
+/** The authorize request to restart after "Not you?": ask for an account again, without the turned-down hint. */
+function restartParams(original: URLSearchParams): string {
+  const params = new URLSearchParams(original);
+  params.delete("login_hint");
+  params.delete("max_age");
+  const prompts = (params.get("prompt") ?? "").split(/\s+/).filter((value) => value && value !== "none");
+  if (!prompts.includes("select_account")) prompts.push("select_account");
+  params.set("prompt", prompts.join(" "));
+  return params.toString();
 }
 
 function applicationInitials(name: string): string {
