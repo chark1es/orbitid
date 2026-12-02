@@ -118,6 +118,39 @@ describe("SignUp", () => {
     await waitFor(() => expect(harness.instance.navigations.at(-1)?.to).toBe("/welcome"));
   });
 
+  it("requires first and last name when the instance settings do", async () => {
+    const environment = authEnvironment();
+    environment.userSettings.attributes.firstName!.required = true;
+    environment.userSettings.attributes.lastName!.required = true;
+    const harness = setupAuth({ signedIn: false, environment });
+    const signUp = makeSignUp(harness.instance, {});
+    renderAuth(<SignUp routing="virtual" />, harness);
+
+    const firstName = await screen.findByLabelText("First name");
+    const lastName = screen.getByLabelText("Last name");
+    // Required fields carry no marker; only optional ones are labelled.
+    expect(screen.queryByText("Optional")).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Email address/), { target: { value: "new@example.com" } });
+    fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "Sup3r-Secret!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+
+    await waitFor(() => expect(firstName.getAttribute("aria-invalid")).toBe("true"));
+    expect(lastName.getAttribute("aria-invalid")).toBe("true");
+    expect(signUp.create).not.toHaveBeenCalled();
+  });
+
+  it("gives a lone name field the full width", async () => {
+    const environment = authEnvironment();
+    environment.userSettings.attributes.lastName!.enabled = false;
+    const harness = setupAuth({ signedIn: false, environment });
+    makeSignUp(harness.instance, {});
+    renderAuth(<SignUp routing="virtual" />, harness);
+
+    const firstName = await screen.findByLabelText("First name");
+    expect(screen.queryByLabelText("Last name")).toBeNull();
+    expect(firstName.closest(".grid-cols-2")).toBeNull();
+  });
+
   it("shows a legal consent checkbox when required", async () => {
     const environment = authEnvironment();
     environment.authConfig.legalConsentRequired = true;

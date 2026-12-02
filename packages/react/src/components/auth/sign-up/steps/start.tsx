@@ -122,7 +122,7 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
       ) : null}
       <form onSubmit={submit} {...ep("form", "flex flex-col gap-5")} noValidate>
         {showFirstName || showLastName ? (
-          <div className="grid grid-cols-2 gap-3">
+          <div className={cn("grid gap-3", showFirstName && showLastName && "grid-cols-2")}>
             {showFirstName ? (
               <Field
                 control={form.control}
