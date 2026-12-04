@@ -153,7 +153,56 @@ describe("OAuth application create form validation", () => {
     expect(await within(sheet).findByText("Fix these before saving")).toBeTruthy();
     expect(within(sheet).getByText("Application name is required.")).toBeTruthy();
     expect(within(sheet).getByText("Add at least one redirect URI.")).toBeTruthy();
-    expect(within(sheet).queryByText(/must be an absolute http/)).toBeNull();
+    expect(within(sheet).queryByText(/must be an absolute URL/)).toBeNull();
+  });
+
+  it("saves custom-scheme and plain http redirect URIs for native and local apps", async () => {
+    const calls = mockApi({
+      instance: instanceBody(),
+      handle: (call) =>
+        call.url.includes("/v1/oauth_applications")
+          ? new Response(
+              JSON.stringify({
+                data: [{ ...APPLICATION, redirect_uris: ["myapp://callback", "http://127.0.0.1:47812/auth/callback"] }],
+                total_count: 1,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            )
+          : undefined,
+    });
+    renderPage(<Page />);
+
+    fireEvent.click((await screen.findAllByTitle("Edit"))[0]!);
+    const sheet = await screen.findByRole("dialog");
+    fireEvent.click(within(sheet).getByRole("button", { name: /Save changes/ }));
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({
+        redirect_uris: ["myapp://callback", "http://127.0.0.1:47812/auth/callback"],
+      });
+    });
+    expect(within(sheet).queryByText("Fix these before saving")).toBeNull();
+  });
+
+  it("refuses script URLs and fragments as redirect URIs", async () => {
+    const calls = mockApi({
+      instance: instanceBody(),
+      handle: (call) =>
+        call.url.includes("/v1/oauth_applications")
+          ? new Response(
+              JSON.stringify({ data: [{ ...APPLICATION, redirect_uris: ["javascript:alert(1)"] }], total_count: 1 }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            )
+          : undefined,
+    });
+    renderPage(<Page />);
+
+    fireEvent.click((await screen.findAllByTitle("Edit"))[0]!);
+    const sheet = await screen.findByRole("dialog");
+    fireEvent.click(within(sheet).getByRole("button", { name: /Save changes/ }));
+
+    expect(await within(sheet).findByText(/Every redirect URI must be an absolute URL/)).toBeTruthy();
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
   });
 });
 
