@@ -88,11 +88,31 @@ fn check_urls(values: Option<&Vec<String>>, param: &str) -> Result<(), OrbitErro
         return Err(unprocessable(param, "at most 50 entries are allowed"));
     }
     for value in values {
-        if url::Url::parse(value).is_err() {
-            return Err(unprocessable(param, "must be a valid URL"));
+        if let Some(message) = redirect_uri_problem(value) {
+            return Err(unprocessable(param, message));
         }
     }
     Ok(())
+}
+
+/// Schemes that run or read content in the browser instead of reaching an app.
+const UNSAFE_REDIRECT_SCHEMES: [&str; 6] =
+    ["javascript", "data", "vbscript", "file", "blob", "about"];
+
+/// Why `value` cannot be a redirect URI, if it cannot. Any absolute URL is
+/// allowed: http(s), or a custom scheme such as `myapp://callback` for native
+/// apps (RFC 8252 §7.1). A fragment is refused (RFC 6749 §3.1.2).
+fn redirect_uri_problem(value: &str) -> Option<&'static str> {
+    let Ok(url) = url::Url::parse(value) else {
+        return Some("must be a valid absolute URL");
+    };
+    if UNSAFE_REDIRECT_SCHEMES.contains(&url.scheme()) {
+        return Some("must not use a javascript:, data:, vbscript:, file:, blob: or about: URL");
+    }
+    if value.contains('#') {
+        return Some("must not contain a #fragment");
+    }
+    None
 }
 
 fn check_lifetime(value: Option<i64>, bounds: (i64, i64), param: &str) -> Result<(), OrbitError> {
@@ -448,4 +468,36 @@ async fn audit_owner_change(
             })),
     )
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redirect_uri_problem;
+
+    #[test]
+    fn redirect_uris_may_use_any_absolute_scheme() {
+        for ok in [
+            "https://app.example.com/callback",
+            "http://127.0.0.1:47812/auth/callback",
+            "myapp://callback",
+            "com.example.app:/oauth2redirect",
+        ] {
+            assert_eq!(redirect_uri_problem(ok), None, "{ok}");
+        }
+    }
+
+    #[test]
+    fn redirect_uris_refuse_relative_unsafe_and_fragment_values() {
+        for bad in [
+            "/callback",
+            "not a url",
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "data:text/html,hi",
+            "file:///etc/passwd",
+            "https://app.example.com/callback#done",
+        ] {
+            assert!(redirect_uri_problem(bad).is_some(), "{bad}");
+        }
+    }
 }

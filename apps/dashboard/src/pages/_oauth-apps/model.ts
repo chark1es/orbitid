@@ -69,6 +69,23 @@ export function uniqueScopes(scopes: string): string[] {
   return result;
 }
 
+/** Schemes that run or read content in the browser instead of reaching an app; the server refuses them too. */
+const UNSAFE_REDIRECT_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:", "about:"]);
+
+/**
+ * A redirect URI is any absolute URL: http(s), or a custom scheme such as `myapp://callback` for native apps
+ * (RFC 8252 §7.1). It must not carry a fragment (RFC 6749 §3.1.2).
+ */
+export function isRedirectUri(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return !UNSAFE_REDIRECT_SCHEMES.has(url.protocol) && !value.includes("#");
+}
+
 export const LIFETIME_LIMITS = {
   access: { min: 60, max: 86_400 },
   refresh: { min: 60, max: 31_536_000 },

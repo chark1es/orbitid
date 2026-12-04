@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import { api, apiAllPages, getApiUrl, useApi } from "../../lib/api";
 import { useAllOrganizations } from "../../lib/app-ownership";
 import { oneTimeSecret, unwrapList } from "../_config/data";
-import { errorMessage, isHttpUrl } from "../_config/settings";
+import { errorMessage } from "../_config/settings";
 import { useSettingsEditor } from "../_config/use-settings";
-import { type AppForm, EMPTY_FORM, LIFETIME_LIMITS, uniqueScopes } from "./model";
+import { type AppForm, EMPTY_FORM, LIFETIME_LIMITS, isRedirectUri, uniqueScopes } from "./model";
 import { billingPortalUrlError, billingPortalUrlValue } from "../../lib/billing";
 
 export interface OidcDiscovery {
@@ -83,8 +83,10 @@ export function useOAuthApps() {
   const formErrors: string[] = [];
   if (!form.name.trim()) formErrors.push("Application name is required.");
   if (uris.length === 0) formErrors.push("Add at least one redirect URI.");
-  if (uris.some((uri) => !isHttpUrl(uri))) formErrors.push("Every redirect URI must be an absolute http(s) URL.");
-  if (logoutUris.some((uri) => !isHttpUrl(uri))) formErrors.push("Every post-logout redirect URI must be an absolute http(s) URL.");
+  if (uris.some((uri) => !isRedirectUri(uri)))
+    formErrors.push("Every redirect URI must be an absolute URL, like https://app.example.com/callback or myapp://callback, with no #fragment.");
+  if (logoutUris.some((uri) => !isRedirectUri(uri)))
+    formErrors.push("Every post-logout redirect URI must be an absolute URL, like https://app.example.com/signed-out or myapp://signed-out, with no #fragment.");
   if (form.publicClient && !form.pkceRequired) formErrors.push("Public clients must require PKCE (S256).");
   if (!form.scopes.trim()) formErrors.push("At least one scope is required.");
   const billingError = billingPortalUrlError(form.billingPortalUrl);

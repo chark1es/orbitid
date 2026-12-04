@@ -63,7 +63,6 @@ curl -X POST http://localhost:4000/v1/oauth_applications \
     "post_logout_redirect_uris": ["https://grafana.example.com/login"],
     "scopes": "openid profile email groups offline_access",
     "public": false,
-    "consent_screen_enabled": false,
     "pkce_required": false,
     "groups_claim": "all",
     "access_token_lifetime_seconds": 3600,
@@ -78,12 +77,12 @@ secret immediately. The dashboard shows the same response and keeps the secret w
 
 | Field | Meaning |
 |---|---|
-| `redirect_uris` | Exact match only. A request for any other URI is rejected before the user sees anything. Loopback (`http://localhost`, `http://127.0.0.1`, `http://[::1]`) accepts any port for native apps, as RFC 8252 §7.3 requires, but the scheme, host and path must still match. |
+| `redirect_uris` | Exact match only. A request for any other URI is rejected before the user sees anything. Any absolute URL is accepted: `https://`, plain `http://`, or a custom scheme such as `myapp://callback` for native apps (RFC 8252 §7.1). `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` and `about:` URLs and URIs with a `#fragment` are refused. Loopback (`http://localhost`, `http://127.0.0.1`, `http://[::1]`) accepts any port for native apps, as RFC 8252 §7.3 requires, but the scheme, host and path must still match. |
 | `post_logout_redirect_uris` | Exact match for RP-initiated logout. An unregistered value is refused, not redirected. |
 | `scopes` | The **allowlist** this application may request (space separated). `openid` is always allowed; every other scope — including the standard `profile`, `email`, `phone`, `groups`, `organizations` and `offline_access` — must be listed here or it is refused with `invalid_scope`. New applications default to `openid profile email`; add `groups`/`organizations`/`offline_access` only when the integration needs them. |
 | `public` | A browser/mobile client without a secret. PKCE is then mandatory. |
 | `pkce_required` | Requires PKCE (S256) for a confidential client. **Off by default** so Tinyauth, Authentik sources, oauth2-proxy and similar clients that send no challenge work unchanged. |
-| `consent_screen_enabled` | Shows the consent screen the first time a user authorizes the app: the signed-in account, with **Not you?** to sign out and continue as someone else, and what the app will be able to read. Turn it off for first-party/trusted apps to skip consent entirely. |
+| `consent_screen_enabled` | Shows the consent screen the first time a user authorizes the app: the signed-in account, with **Not you?** to sign out and continue as someone else, and what the app will be able to read. **On by default.** Turn it off only for first-party/trusted apps to skip consent entirely. |
 | `groups_claim` | `none`, `organizations` (org slugs), `roles` (org and instance role keys) or `all` (the union). New applications default to `none` (no claim); applications created before this release keep `all`, and the upgrade migration records the base scopes they already used. |
 | `*_token_lifetime_seconds` | Per-application lifetimes. Access/ID: 60–86400; refresh: 60–31536000. Access tokens default to **300 s** (5 minutes) for new applications; set a longer value explicitly. |
 
