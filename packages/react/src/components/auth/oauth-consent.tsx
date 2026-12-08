@@ -131,7 +131,21 @@ function OAuthConsentInner(props: OAuthConsentProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState(false);
+  // The answer sent to a native app's own scheme (`myapp://callback?code=…`). The page stays open after the hand-off, and
+  // the browser may refuse to open the app without a fresh click, so it is offered as a link to follow by hand.
+  const [handoff, setHandoff] = useState<string | null>(null);
   const scopesHeadingId = useId();
+
+  // Coming back to this page from the browser's cache (Back after the redirect) restores it mid-decision; let the
+  // visitor decide again instead of facing buttons that stay disabled until a reload.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setBusy(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   useEffect(() => {
     if (!clientId || !redirectUri) {
@@ -155,6 +169,9 @@ function OAuthConsentInner(props: OAuthConsentProps) {
   const decide = async (allow: boolean) => {
     setBusy(true);
     setError(null);
+    setHandoff(null);
+    // Set while the browser loads another page, so the buttons stay disabled until it does.
+    let leaving = false;
     try {
       const payload = await consentRequest<unknown>(origin, "/oauth/consent", {
         method: "POST",
@@ -171,10 +188,18 @@ function OAuthConsentInner(props: OAuthConsentProps) {
       const redirect =
         isRecord(payload) && typeof payload.redirect_url === "string" ? payload.redirect_url : null;
       if (redirect) {
-        if (/^https?:/i.test(redirect) && typeof window !== "undefined" && !redirect.startsWith(window.location.origin)) {
+        // The answer goes to the application's registered redirect URI, which is always absolute: load it in full,
+        // whatever its scheme. The SDK's router only follows http(s) (anything else was silently dropped, leaving the
+        // buttons doing nothing), and a client-side route change would never reach a server-side callback.
+        const kind = redirectKind(redirect);
+        if (kind === "path") {
+          navigate(redirect);
+        } else if (kind && typeof window !== "undefined") {
+          if (kind === "app") setHandoff(redirect);
+          else leaving = true;
           window.location.assign(redirect);
         } else {
-          navigate(redirect);
+          setError(t("errors.unexpected"));
         }
         return;
       }
@@ -190,7 +215,7 @@ function OAuthConsentInner(props: OAuthConsentProps) {
       // Show what the server said (expired session, unknown application) instead of a generic failure.
       setError(errorMessage(t, caught));
     } finally {
-      setBusy(false);
+      if (!leaving) setBusy(false);
     }
   };
 
@@ -302,25 +327,32 @@ function OAuthConsentInner(props: OAuthConsentProps) {
             ) : null}
           </span>
         </p>
-        <div className="grid grid-cols-2 gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy || switching || !info}
-            onClick={() => void decide(false)}
-          >
-            {t("oauthConsent.deny")}
+        {handoff ? (
+          // The request is answered: deciding again would only issue another code. Opening the app is what is left.
+          <Button asChild {...ep("formButtonPrimary")}>
+            <a href={handoff}>{t("oauthConsent.openApp")}</a>
           </Button>
-          <Button
-            type="button"
-            disabled={busy || switching || !info}
-            {...ep("formButtonPrimary")}
-            onClick={() => void decide(true)}
-          >
-            {busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
-            {t("oauthConsent.allow")}
-          </Button>
-        </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || switching || !info}
+              onClick={() => void decide(false)}
+            >
+              {t("oauthConsent.deny")}
+            </Button>
+            <Button
+              type="button"
+              disabled={busy || switching || !info}
+              {...ep("formButtonPrimary")}
+              onClick={() => void decide(true)}
+            >
+              {busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
+              {t("oauthConsent.allow")}
+            </Button>
+          </div>
+        )}
       </AuthCard>
     </div>
   );
@@ -376,6 +408,26 @@ function redirectHost(redirectUri: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Schemes that run or read content in the browser instead of reaching an app; the server refuses them as redirect URIs. */
+const UNSAFE_REDIRECT_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:", "about:"]);
+
+/**
+ * How to follow the server's answer: a path on this site (`path`), a web page (`web`), or a native app's own scheme such
+ * as `myapp://callback` (`app`, RFC 8252 §7.1). `null` for anything that must not be followed.
+ */
+function redirectKind(redirect: string): "path" | "web" | "app" | null {
+  if (/[\u0000-\u001f\u007f]/.test(redirect)) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(redirect)) return redirect.startsWith("//") || redirect.startsWith("\\") ? null : "path";
+  let url: URL;
+  try {
+    url = new URL(redirect);
+  } catch {
+    return null;
+  }
+  if (url.protocol === "http:" || url.protocol === "https:") return url.username || url.password ? null : "web";
+  return UNSAFE_REDIRECT_SCHEMES.has(url.protocol) ? null : "app";
 }
 
 /** The authorize request to restart after "Not you?": ask for an account again, without the turned-down hint. */
