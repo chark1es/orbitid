@@ -398,7 +398,7 @@ describe("OAuthConsent", () => {
     }
   });
 
-  it("never follows a script URL the server answers with", async () => {
+  it.each(["javascript:alert(1)", " javascript:alert(1)", " //evil.example.net/callback", "/\\evil.example.net/callback", "//evil.example.net/callback"])("never follows %s from the server", async (redirect) => {
     const assign = vi.fn();
     const location = window.location;
     Object.defineProperty(window, "location", { configurable: true, value: { ...location, assign, origin: location.origin, search: location.search } });
@@ -409,7 +409,7 @@ describe("OAuthConsent", () => {
           if (String(input).includes("/oauth/consent_info")) {
             return jsonResponse({ response: { application: { client_id: "oa_1", name: "Acme", logo_url: null }, scopes: [] } });
           }
-          return jsonResponse({ response: { redirect_url: "javascript:alert(1)" } });
+          return jsonResponse({ response: { redirect_url: redirect } });
         }),
       );
       const harness = setupAuth();
@@ -418,6 +418,60 @@ describe("OAuthConsent", () => {
       expect(await screen.findByText("Something went wrong. Please try again.")).toBeTruthy();
       expect(assign).not.toHaveBeenCalled();
       expect(harness.instance.navigations).toEqual([]);
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: location });
+    }
+  });
+
+  it("lets the visitor try again when the browser refuses to leave the page", async () => {
+    const assign = vi.fn(() => {
+      throw new DOMException("Navigation blocked", "SecurityError");
+    });
+    const location = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...location, assign, origin: location.origin, search: location.search } });
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          if (String(input).includes("/oauth/consent_info")) {
+            return jsonResponse({ response: { application: { client_id: "oa_1", name: "Acme", logo_url: null }, scopes: [] } });
+          }
+          return jsonResponse({ response: { redirect_url: "https://app.example.com/callback?code=c_1" } });
+        }),
+      );
+      const harness = setupAuth();
+      renderAuth(<OAuthConsent clientId="oa_1" scope="openid" redirectUri="https://app.example.com/callback" />, harness);
+      await clickDecision("Allow");
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(false));
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: location });
+    }
+  });
+
+  it("offers the decision again, not a spent hand-off, when Back restores the page after opening the app", async () => {
+    const assign = vi.fn();
+    const location = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...location, assign, origin: location.origin, search: location.search } });
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          if (String(input).includes("/oauth/consent_info")) {
+            return jsonResponse({ response: { application: { client_id: "oa_1", name: "Acme", logo_url: null }, scopes: [] } });
+          }
+          return jsonResponse({ response: { redirect_url: "myapp://callback?code=c_1" } });
+        }),
+      );
+      const harness = setupAuth();
+      renderAuth(<OAuthConsent clientId="oa_1" scope="openid" redirectUri="myapp://callback" />, harness);
+      await clickDecision("Allow");
+      await screen.findByRole("link", { name: "Return to app" });
+      const restored = new Event("pageshow") as PageTransitionEvent;
+      Object.defineProperty(restored, "persisted", { value: true });
+      window.dispatchEvent(restored);
+      await waitFor(() => expect(screen.queryByRole("link", { name: "Return to app" })).toBeNull());
+      expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(false);
     } finally {
       Object.defineProperty(window, "location", { configurable: true, value: location });
     }

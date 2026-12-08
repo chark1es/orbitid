@@ -141,7 +141,9 @@ function OAuthConsentInner(props: OAuthConsentProps) {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) setBusy(false);
+      if (!event.persisted) return;
+      setBusy(false);
+      setHandoff(null);
     };
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
@@ -195,9 +197,9 @@ function OAuthConsentInner(props: OAuthConsentProps) {
         if (kind === "path") {
           navigate(redirect);
         } else if (kind && typeof window !== "undefined") {
+          window.location.assign(redirect);
           if (kind === "app") setHandoff(redirect);
           else leaving = true;
-          window.location.assign(redirect);
         } else {
           setError(t("errors.unexpected"));
         }
@@ -418,8 +420,10 @@ const UNSAFE_REDIRECT_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "f
  * as `myapp://callback` (`app`, RFC 8252 §7.1). `null` for anything that must not be followed.
  */
 function redirectKind(redirect: string): "path" | "web" | "app" | null {
-  if (/[\u0000-\u001f\u007f]/.test(redirect)) return null;
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(redirect)) return redirect.startsWith("//") || redirect.startsWith("\\") ? null : "path";
+  // The URL parser trims leading spaces and control characters (` javascript:` runs as `javascript:`), and a backslash
+  // reads as `/` in a web URL (`/\host` leaves this site). The server percent-encodes the ones it adds.
+  if (/[\u0000-\u0020\u007f\\]/.test(redirect)) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(redirect)) return redirect.startsWith("//") ? null : "path";
   let url: URL;
   try {
     url = new URL(redirect);
