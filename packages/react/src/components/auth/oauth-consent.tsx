@@ -143,6 +143,7 @@ function OAuthConsentInner(props: OAuthConsentProps) {
     const onPageShow = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       setBusy(false);
+      setSwitching(false);
       setHandoff(null);
     };
     window.addEventListener("pageshow", onPageShow);

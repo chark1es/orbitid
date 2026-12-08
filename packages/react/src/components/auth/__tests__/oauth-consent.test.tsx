@@ -506,6 +506,34 @@ describe("OAuthConsent", () => {
     }
   });
 
+  it("lets the visitor decide again when Back restores the page after \"Not you?\"", async () => {
+    const authorize = "https://auth.example.com/oauth/authorize?client_id=oa_1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&scope=openid";
+    window.history.pushState({}, "", `/oauth-consent?client_id=oa_1&scope=openid&redirect_url=${encodeURIComponent(authorize)}`);
+    const assign = vi.fn();
+    const location = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...location, assign, origin: location.origin, search: location.search } });
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () =>
+          jsonResponse({ response: { application: { client_id: "oa_1", name: "Acme", logo_url: null }, scopes: [{ scope: "openid", description: null }] } }),
+        ),
+      );
+      const harness = setupAuth();
+      renderAuth(<OAuthConsent frontendApiUrl="https://auth.example.com" />, harness);
+      fireEvent.click(await screen.findByRole("button", { name: "Not you?" }));
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+      expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(true);
+      const restored = new Event("pageshow") as PageTransitionEvent;
+      Object.defineProperty(restored, "persisted", { value: true });
+      window.dispatchEvent(restored);
+      await waitFor(() => expect((screen.getByRole("button", { name: "Allow" }) as HTMLButtonElement).disabled).toBe(false));
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: location });
+      window.history.pushState({}, "", "/");
+    }
+  });
+
   it("shows an invalid-request state without parameters", async () => {
     const harness = setupAuth();
     renderAuth(<OAuthConsent />, harness);
