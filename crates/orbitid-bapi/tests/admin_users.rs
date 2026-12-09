@@ -1045,3 +1045,50 @@ async fn search_matches_names_emails_and_full_names_once_each() {
     let count = harness.get("/v1/users/count?query=example").await.value();
     assert_eq!(count["total_count"], json!(2));
 }
+
+/// `user_…` is the user id shape. A username like that could equal another
+/// account's id, which is that account's OIDC `preferred_username` fallback.
+#[tokio::test]
+async fn usernames_shaped_like_user_ids_are_refused() {
+    let harness = setup().await;
+    let refused = harness
+        .post(
+            "/v1/users",
+            json!({
+                "email_address": ["reserved@example.com"],
+                "username": "User_abc",
+                "password": "Sup3r-secret!",
+            }),
+        )
+        .await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        error_code(&refused).as_deref(),
+        Some("form_param_format_invalid")
+    );
+
+    let user = create_user(
+        &harness,
+        json!({ "email_address": ["named@example.com"], "username": "username" }),
+    )
+    .await;
+    let id = user["id"].as_str().unwrap();
+    let renamed = harness
+        .patch(
+            &format!("/v1/users/{id}"),
+            json!({ "username": "user_abc" }),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        error_code(&renamed).as_deref(),
+        Some("form_param_format_invalid")
+    );
+    let unchanged = harness
+        .patch(
+            &format!("/v1/users/{id}"),
+            json!({ "username": "username" }),
+        )
+        .await;
+    assert_eq!(unchanged.status, StatusCode::OK, "{}", unchanged.text());
+}

@@ -121,6 +121,7 @@ async fn create(
             )
             .with_meta(json!({ "param_name": "username" })));
         }
+        orbitid_identity::users::assert_username_not_reserved(name)?;
         let taken: Option<String> =
             sqlx::query_scalar("SELECT id FROM users WHERE username_lower = $1")
                 .bind(name.to_lowercase())

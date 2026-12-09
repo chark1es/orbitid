@@ -193,9 +193,22 @@ where nothing else would tell the user what is disclosed.
 | `organizations` | `org_id`, `org_slug`, `org_role`, `org_permissions`, `organizations` |
 | `offline_access` | A refresh token |
 
-`preferred_username` falls back from the OrbitID username to the local part of the primary email and finally to
-the user id, so a username-less account still has a usable value. `sub` is always the stable user id; do not use
-`preferred_username` as a primary key. `updated_at` is seconds since the epoch.
+`preferred_username` is always present and no two accounts on the instance share it. It is the first of:
+
+1. The OrbitID username.
+2. The verified primary email address, only when the `email` scope was also granted. It is skipped when another
+   account's username is that same address (possible for usernames set through the Backend API).
+3. The user id (`user_…`).
+
+Usernames are unique, cannot start with `user_`, and can only contain `@` when an operator sets them through the
+Backend API; verified addresses are unique; user ids are unique. So two people never receive the same value, even
+when they share an email local part (`ada@a.test`, `ada@b.test`) or one's local part is another's username. An
+unverified address is never used because it is not unique. `name` is the user's full name, or the same value as
+`preferred_username` when no name is on file. Claims with no value are left out rather than sent as empty strings.
+Introspection returns the same value as `username`.
+
+The value changes when the user sets or changes a username or a primary address, so `sub` remains the identifier
+to store; do not use `preferred_username` as a primary key. `updated_at` is seconds since the epoch.
 
 `auth_time` is the first-factor time of the OrbitID session that authorized the grant. `sid` is that session's
 id. Both are absent for the device grant, which has no browser session.

@@ -241,63 +241,145 @@ pub fn access_token_hash(access_token: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&digest[..16])
 }
 
+/// A claim value worth sending: OIDC says a claim with no value is omitted,
+/// not sent as an empty string.
+fn present(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// Where a `preferred_username` comes from. The three sources cannot collide
+/// with each other: usernames are unique and never start with `user_`, verified
+/// email addresses are unique, and user ids are unique and always start with
+/// `user_`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreferredUsername {
+    Username(String),
+    Email(String),
+    UserId(String),
+}
+
+impl PreferredUsername {
+    pub fn into_value(self) -> String {
+        match self {
+            Self::Username(value) | Self::Email(value) | Self::UserId(value) => value,
+        }
+    }
+}
+
+/// Picks the `preferred_username` source for `user`, before the cross-account
+/// check in [`preferred_username`].
+///
+/// The email address is used only when it is verified (verified addresses are
+/// unique per instance; unverified ones are not) and only when the client was
+/// granted the `email` scope, so `profile` alone never discloses the address.
+pub fn preferred_username_source(
+    user: &UserRow,
+    email: Option<&EmailAddressRow>,
+    email_scope: bool,
+) -> PreferredUsername {
+    if let Some(username) = present(user.username.as_deref()) {
+        return PreferredUsername::Username(username.to_string());
+    }
+    if email_scope {
+        if let Some(email) = email.filter(|email| email.verified) {
+            if let Some(address) = present(Some(&email.email)) {
+                return PreferredUsername::Email(address.to_lowercase());
+            }
+        }
+    }
+    PreferredUsername::UserId(user.id.clone())
+}
+
+/// A `preferred_username` no other account of this instance can also receive:
+/// the username, else the verified email address (with the `email` scope),
+/// else the user id.
+///
+/// Two accounts must never share a value, because relying parties that key or
+/// look up accounts by `preferred_username` would otherwise sign one person in
+/// as the other. The email local part is deliberately not used: `ada@a.test`
+/// and `ada@b.test` would both become `ada`, and either could equal another
+/// account's username. Usernames set through the Backend API are not limited
+/// to `[A-Za-z0-9_.-]`, so an email fallback that equals some other account's
+/// username gives way to the user id.
+pub async fn preferred_username(
+    state: &AppState,
+    user: &UserRow,
+    email: Option<&EmailAddressRow>,
+    email_scope: bool,
+) -> Result<String> {
+    let source = preferred_username_source(user, email, email_scope);
+    if let PreferredUsername::Email(address) = &source {
+        let taken: Option<String> =
+            sqlx::query_scalar("SELECT id FROM users WHERE username_lower = $1 AND id <> $2")
+                .bind(address)
+                .bind(&user.id)
+                .fetch_optional(&state.pool)
+                .await?;
+        if taken.is_some() {
+            return Ok(user.id.clone());
+        }
+    }
+    Ok(source.into_value())
+}
+
+/// The `name` claim: the full name, else the `preferred_username`.
+pub fn display_name(user: &UserRow, preferred_username: &str) -> String {
+    let full_name = [
+        present(user.first_name.as_deref()),
+        present(user.last_name.as_deref()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ");
+    if full_name.is_empty() {
+        preferred_username.to_string()
+    } else {
+        full_name
+    }
+}
+
 /// Profile/email/phone claims shared by the ID token and userinfo.
+///
+/// Every value follows OpenID Connect Core 5.1: strings are never empty (an
+/// absent value omits the claim), `updated_at` is seconds since the epoch,
+/// `email_verified` and `phone_number_verified` are booleans, and
+/// `preferred_username` is unique across the instance (see
+/// [`preferred_username`]).
 pub async fn profile_claims(
     state: &AppState,
     user: &UserRow,
     scopes: &[String],
 ) -> Result<Map<String, Value>> {
     let mut claims = Map::new();
-    let needs_email = scopes.iter().any(|s| s == "profile" || s == "email");
-    let email = if needs_email {
+    let profile_scope = scopes.iter().any(|s| s == "profile");
+    let email_scope = scopes.iter().any(|s| s == "email");
+    let email = if email_scope {
         primary_email(state, user).await?
     } else {
         None
     };
-    if scopes.iter().any(|s| s == "profile") {
-        let full_name = [user.first_name.clone(), user.last_name.clone()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let name = if !full_name.is_empty() {
-            full_name
-        } else if let Some(username) = &user.username {
-            username.clone()
-        } else if let Some(email) = &email {
-            email.email.clone()
-        } else {
-            user.id.clone()
-        };
-        claims.insert("name".into(), Value::String(name));
-        if let Some(first) = &user.first_name {
-            claims.insert("given_name".into(), Value::String(first.clone()));
+    if profile_scope {
+        let preferred = preferred_username(state, user, email.as_ref(), email_scope).await?;
+        claims.insert("name".into(), Value::String(display_name(user, &preferred)));
+        if let Some(first) = present(user.first_name.as_deref()) {
+            claims.insert("given_name".into(), Value::String(first.to_string()));
         }
-        if let Some(last) = &user.last_name {
-            claims.insert("family_name".into(), Value::String(last.clone()));
+        if let Some(last) = present(user.last_name.as_deref()) {
+            claims.insert("family_name".into(), Value::String(last.to_string()));
         }
-        if let Some(image) = &user.image_url {
-            claims.insert("picture".into(), Value::String(image.clone()));
+        if let Some(image) = present(user.image_url.as_deref()) {
+            claims.insert("picture".into(), Value::String(image.to_string()));
         }
-        let preferred = user
-            .username
-            .clone()
-            .or_else(|| {
-                email
-                    .as_ref()
-                    .and_then(|email| email.email.split('@').next())
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| user.id.clone());
         claims.insert("preferred_username".into(), Value::String(preferred));
         claims.insert("updated_at".into(), Value::from(user.updated_at / 1000));
         if let Some(Value::String(locale)) = user.public_metadata.0.get("locale") {
-            if !locale.is_empty() {
-                claims.insert("locale".into(), Value::String(locale.clone()));
+            if let Some(locale) = present(Some(locale)) {
+                claims.insert("locale".into(), Value::String(locale.to_string()));
             }
         }
     }
-    if scopes.iter().any(|s| s == "email") {
+    if email_scope {
         if let Some(email) = &email {
             claims.insert("email".into(), Value::String(email.email.clone()));
             claims.insert("email_verified".into(), Value::Bool(email.verified));

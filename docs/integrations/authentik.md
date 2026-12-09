@@ -90,7 +90,7 @@ way in.
 |---|---|
 | Authentik callback says `redirect_uri` mismatch | Register `https://<authentik>/source/oauth/callback/<slug>/` **with** the trailing slash. |
 | `invalid_client` | Use the current secret; rotation invalidates the old one immediately. |
-| Username is an id | Set **Username key** to `preferred_username`. OrbitID always emits it, falling back to the email local part. |
+| Username is an id | Set **Username key** to `preferred_username`. OrbitID always emits it and never gives two users the same value: the username, else the verified email (with the `email` scope), else the user id. |
 | Groups do not map | Grant `groups`, set **Group key** to `groups`, and check the source's group property mapping. |
 | `invalid_scope` | The requested scope is not enabled on the OrbitID application. Add it to **Scopes**. |
 | Token rejected after a proxy change | Use the exact issuer from discovery (`https://auth.example.com`, no slash) in both places. |
