@@ -141,6 +141,10 @@ async fn update(
             .map(str::to_string);
         assert_required_profile_field(&state, ProfileField::Username, Some(normalized.as_deref()))?;
         if let Some(name) = &normalized {
+            // A legacy username sent back unchanged is left alone.
+            if existing.username.as_deref() != Some(name.as_str()) {
+                orbitid_identity::users::assert_username_not_reserved(name)?;
+            }
             let taken: Option<String> =
                 sqlx::query_scalar("SELECT id FROM users WHERE username_lower = $1")
                     .bind(name.to_lowercase())

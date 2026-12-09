@@ -12,7 +12,7 @@ use orbitid_credentials::jwt::{verify_jws, Jwk, JwkSet, JwsAlgorithm, VerifyOpti
 use orbitid_credentials::keys::get_jwks;
 
 use super::applications::{pkce_challenge_for, ApplicationRow};
-use super::claims::primary_email;
+use super::claims::{preferred_username, primary_email};
 pub use super::consent::{has_consent, record_consent, record_consent_on, stored_consent};
 use super::grants::{
     authorizing_session_active, find_grant_by_token, find_grant_with_application_by_token,
@@ -501,18 +501,20 @@ pub async fn introspect_token(
     {
         return Ok(inactive());
     }
-    let email = primary_email(state, &user).await?;
-    let username = user
-        .username
-        .clone()
-        .or_else(|| email.as_ref().map(|email| email.email.clone()));
+    // The same instance-unique value as the `preferred_username` claim, so the
+    // address is only disclosed when the grant includes the `email` scope.
+    let email_scope = parse_scopes(&row.scopes).iter().any(|s| s == "email");
+    let email = if email_scope {
+        primary_email(state, &user).await?
+    } else {
+        None
+    };
+    let username = preferred_username(state, &user, email.as_ref(), email_scope).await?;
     let mut body = serde_json::Map::new();
     body.insert("active".into(), json!(true));
     body.insert("scope".into(), json!(row.scopes));
     body.insert("client_id".into(), json!(application.client_id));
-    if let Some(username) = username {
-        body.insert("username".into(), json!(username));
-    }
+    body.insert("username".into(), json!(username));
     body.insert("sub".into(), json!(row.user_id));
     body.insert(
         "iss".into(),

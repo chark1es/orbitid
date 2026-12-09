@@ -50,6 +50,16 @@ const ALPHABET: [char; 62] = [
     'v', 'w', 'x', 'y', 'z',
 ];
 
+/// True when `value` starts with `<prefix>_`, ignoring ASCII case. Usernames
+/// may not take the user id prefix: a username equal to another account's id
+/// would collide with that account's `preferred_username` fallback.
+pub fn has_id_prefix(value: &str, prefix: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() > prefix.len()
+        && bytes[prefix.len()] == b'_'
+        && bytes[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
 /// `<prefix>_<27 nanoid characters>`.
 pub fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", nanoid::nanoid!(27, &ALPHABET))
@@ -66,6 +76,17 @@ mod tests {
         assert_eq!(id.len(), "user_".len() + 27);
         let suffix = &id["user_".len()..];
         assert!(suffix.chars().all(|c| ALPHABET.contains(&c)));
+    }
+
+    #[test]
+    fn id_prefix_matches_case_insensitively() {
+        assert!(has_id_prefix("user_abc", id_prefix::USER));
+        assert!(has_id_prefix("USER_abc", id_prefix::USER));
+        assert!(!has_id_prefix("user", id_prefix::USER));
+        assert!(!has_id_prefix("users_abc", id_prefix::USER));
+        assert!(!has_id_prefix("username", id_prefix::USER));
+        assert!(!has_id_prefix("ada", id_prefix::USER));
+        assert!(!has_id_prefix("é", id_prefix::USER));
     }
 
     #[test]

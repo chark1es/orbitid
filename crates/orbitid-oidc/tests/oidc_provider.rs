@@ -1465,3 +1465,106 @@ async fn cors_preflights_are_answered_for_oidc_endpoints() {
     .await;
     assert!(other.headers.get("access-control-allow-origin").is_none());
 }
+
+/// `preferred_username` must not repeat across accounts: relying parties that
+/// look accounts up by it would otherwise sign one person in as another.
+#[tokio::test]
+async fn preferred_username_is_unique_across_accounts() {
+    let h = harness().await;
+    let app = h.create_app(json!({})).await;
+    // `ada` has the username; `ada@a.test` and `ada@b.test` have none. The old
+    // email-local-part fallback gave all three `ada`.
+    let named = insert_user(&h, "named@example.com").await;
+    set_username(&h, &named.user.id, "ada").await;
+    let first = insert_user(&h, "ada@a.test").await;
+    let second = insert_user(&h, "ada@b.test").await;
+    sqlx::query("UPDATE users SET first_name = NULL, last_name = NULL WHERE id = $1")
+        .bind(&first.user.id)
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+
+    let (id, userinfo, introspected) = claims_for(&h, &app, &named, "openid profile email").await;
+    assert_eq!(id["preferred_username"], "ada");
+    assert_eq!(userinfo["preferred_username"], "ada");
+    assert_eq!(introspected["username"], "ada");
+
+    let (id, userinfo, introspected) = claims_for(&h, &app, &first, "openid profile email").await;
+    assert_eq!(id["preferred_username"], "ada@a.test");
+    assert_eq!(userinfo["preferred_username"], "ada@a.test");
+    assert_eq!(introspected["username"], "ada@a.test");
+    // No name on file: `name` repeats `preferred_username`, never an empty string.
+    assert_eq!(id["name"], "ada@a.test");
+    assert!(id.get("given_name").is_none());
+    assert!(id.get("family_name").is_none());
+
+    let (id, _, _) = claims_for(&h, &app, &second, "openid profile email").await;
+    assert_eq!(id["preferred_username"], "ada@b.test");
+
+    // Without the `email` scope the address is not disclosed: the stable user
+    // id stands in, in the claims and in introspection.
+    let (id, userinfo, introspected) = claims_for(&h, &app, &first, "openid profile").await;
+    assert_eq!(id["preferred_username"], first.user.id);
+    assert_eq!(userinfo["preferred_username"], first.user.id);
+    assert_eq!(introspected["username"], first.user.id);
+    assert_eq!(id["name"], first.user.id);
+    assert!(id.get("email").is_none());
+
+    // A Backend API username may look like an email address. When it equals
+    // another account's verified address, that account falls back to its id.
+    let owner = insert_user(&h, "owner@example.com").await;
+    set_username(&h, &owner.user.id, "Carol@Example.com").await;
+    let carol = insert_user(&h, "carol@example.com").await;
+    let (id, _, _) = claims_for(&h, &app, &owner, "openid profile email").await;
+    assert_eq!(id["preferred_username"], "Carol@Example.com");
+    let (id, _, introspected) = claims_for(&h, &app, &carol, "openid profile email").await;
+    assert_eq!(id["preferred_username"], carol.user.id);
+    assert_eq!(introspected["username"], carol.user.id);
+
+    // An unverified primary address is not unique, so it is never used.
+    sqlx::query("UPDATE email_addresses SET verified = false WHERE user_id = $1")
+        .bind(&second.user.id)
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    let (id, _, _) = claims_for(&h, &app, &second, "openid profile email").await;
+    assert_eq!(id["preferred_username"], second.user.id);
+}
+
+async fn set_username(h: &common::Harness, user_id: &str, username: &str) {
+    sqlx::query("UPDATE users SET username = $2, username_lower = lower($2) WHERE id = $1")
+        .bind(user_id)
+        .bind(username)
+        .execute(&h.state().pool)
+        .await
+        .expect("set username");
+}
+
+/// ID token claims, userinfo and introspection for one code flow.
+async fn claims_for(
+    h: &common::Harness,
+    app: &serde_json::Value,
+    browser: &common::Browser,
+    scopes: &str,
+) -> (serde_json::Value, serde_json::Value, serde_json::Value) {
+    let flow = code_flow(h, browser, app, scopes).await;
+    let id = decode_claims(flow.tokens["id_token"].as_str().unwrap());
+    let access = flow.tokens["access_token"].as_str().unwrap();
+    let userinfo = h
+        .client
+        .get(
+            "/oauth/userinfo",
+            &[("authorization", &format!("Bearer {access}"))],
+        )
+        .await
+        .value();
+    let auth = basic(
+        app["client_id"].as_str().unwrap(),
+        app["client_secret"].as_str().unwrap(),
+    );
+    let introspected = h
+        .form_with_auth("/oauth/introspect", &[("token", access)], &auth)
+        .await
+        .value();
+    (id, userinfo, introspected)
+}

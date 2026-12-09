@@ -379,6 +379,26 @@ fn valid_username_chars(username: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' || ch == '.')
 }
 
+/// Usernames shaped like a user id (`user_…`). They are refused so no username
+/// can equal another account's id, which is that account's OIDC
+/// `preferred_username` when it has nothing better.
+pub fn is_reserved_username(username: &str) -> bool {
+    orbitid_core::ids::has_id_prefix(username, orbitid_core::ids::id_prefix::USER)
+}
+
+/// Refuses a [reserved](is_reserved_username) username. Every path that sets a
+/// username calls this, including the Backend API, which is otherwise lenient.
+pub fn assert_username_not_reserved(username: &str) -> Result<()> {
+    if is_reserved_username(username) {
+        return Err(OrbitError::unprocessable(
+            error_codes::FORM_PARAM_FORMAT_INVALID,
+            "username may not start with 'user_', which is reserved for user ids",
+        )
+        .with_meta(serde_json::json!({ "param_name": "username" })));
+    }
+    Ok(())
+}
+
 /// Username syntax + length + uniqueness. Throws `OrbitError`.
 pub async fn assert_username_available(
     state: &AppState,
@@ -424,6 +444,7 @@ pub async fn assert_username_available_on(
         )
         .with_meta(serde_json::json!({ "param_name": "username" })));
     }
+    assert_username_not_reserved(username)?;
     if let Some(existing) = find_user_by_username_on(conn, username).await? {
         if Some(existing.id.as_str()) != except_user_id {
             return Err(OrbitError::unprocessable(
@@ -434,4 +455,20 @@ pub async fn assert_username_available_on(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod reserved_username_tests {
+    use super::*;
+
+    #[test]
+    fn user_id_shaped_usernames_are_reserved() {
+        assert!(is_reserved_username("user_abc"));
+        assert!(is_reserved_username("USER_abc"));
+        assert!(assert_username_not_reserved("user_x").is_err());
+        assert!(!is_reserved_username("user"));
+        assert!(!is_reserved_username("username"));
+        assert!(!is_reserved_username("users_abc"));
+        assert!(assert_username_not_reserved("ada").is_ok());
+    }
 }
