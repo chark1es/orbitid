@@ -5,37 +5,7 @@ import { RequireAuth } from "./lib/auth";
 import { RequireOrganizations } from "./components/shared/feature-locked";
 import { PageSkeleton } from "./components/shared/page-skeleton";
 import { PageFallback } from "./lib/lazy-page";
-import {
-  ApiKeysPage,
-  AuditLogsPage,
-  ConnectPage,
-  EnterpriseSsoPage,
-  HostedSignInPage,
-  InvitationsPage,
-  JwtTemplatesPage,
-  LoginPage,
-  M2mPage,
-  OAuthAppsPage,
-  OAuthConsentPage,
-  OrganizationDetailPage,
-  OrganizationsPage,
-  OverviewPage,
-  isPublicRoute,
-  preloadRoute,
-  RestrictionsPage,
-  RolesPage,
-  SessionsPage,
-  SettingsAppearancePage,
-  SettingsAuthPage,
-  SettingsEmailSmsPage,
-  SettingsOrganizationsPage,
-  SettingsSessionsPage,
-  SettingsSocialPage,
-  UserDetailPage,
-  UsersPage,
-  WaitlistPage,
-  WebhooksPage,
-} from "./pages";
+import { CONSOLE_ROUTES, isPublicRoute, LoginPage, preloadRoute, PUBLIC_ROUTES } from "./pages";
 
 /**
  * Starts downloading the first screen while the session check is still in flight: the page at this URL when the
@@ -84,9 +54,9 @@ export default function App() {
     <PageFallback.Provider value={<RouteLoader />}>
       <Suspense fallback={<RouteLoader />}>
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/sign-in" element={<HostedSignInPage />} />
-          <Route path="/oauth-consent" element={<OAuthConsentPage />} />
+          {PUBLIC_ROUTES.map(([path, Page]) => (
+            <Route key={path} path={path} element={<Page />} />
+          ))}
           <Route
             element={
               <RequireAuth>
@@ -94,45 +64,16 @@ export default function App() {
               </RequireAuth>
             }
           >
-            <Route index element={<OverviewPage />} />
-            <Route path="users" element={<UsersPage />} />
-            <Route path="users/:id" element={<UserDetailPage />} />
-            <Route
-              path="organizations"
-              element={
-                <RequireOrganizations title="Organizations">
-                  <OrganizationsPage />
-                </RequireOrganizations>
-              }
-            />
-            <Route
-              path="organizations/:id"
-              element={
-                <RequireOrganizations title="Organization">
-                  <OrganizationDetailPage />
-                </RequireOrganizations>
-              }
-            />
-            <Route path="sessions" element={<SessionsPage />} />
-            <Route path="invitations" element={<InvitationsPage />} />
-            <Route path="waitlist" element={<WaitlistPage />} />
-
-            <Route path="settings/authentication" element={<SettingsAuthPage />} />
-            <Route path="settings/social" element={<SettingsSocialPage />} />
-            <Route path="settings/sessions" element={<SettingsSessionsPage />} />
-            <Route path="settings/organizations" element={<SettingsOrganizationsPage />} />
-            <Route path="settings/email-sms" element={<SettingsEmailSmsPage />} />
-            <Route path="settings/appearance" element={<SettingsAppearancePage />} />
-            <Route path="restrictions" element={<RestrictionsPage />} />
-            <Route path="connect" element={<ConnectPage />} />
-            <Route path="jwt-templates" element={<JwtTemplatesPage />} />
-            <Route path="webhooks" element={<WebhooksPage />} />
-            <Route path="api-keys" element={<ApiKeysPage />} />
-            <Route path="m2m" element={<M2mPage />} />
-            <Route path="oauth-apps" element={<OAuthAppsPage />} />
-            <Route path="enterprise-sso" element={<EnterpriseSsoPage />} />
-            <Route path="roles" element={<RolesPage />} />
-            <Route path="audit-logs" element={<AuditLogsPage />} />
+            {CONSOLE_ROUTES.map(([path, Page, organizationTitle]) => {
+              const element = organizationTitle ? (
+                <RequireOrganizations title={organizationTitle}><Page /></RequireOrganizations>
+              ) : <Page />;
+              return path === "/" ? (
+                <Route key={path} index element={element} />
+              ) : (
+                <Route key={path} path={path} element={element} />
+              );
+            })}
             <Route path="*" element={<NotFound />} />
           </Route>
         </Routes>

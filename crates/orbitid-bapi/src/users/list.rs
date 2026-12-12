@@ -7,7 +7,7 @@ use axum::Router;
 use orbitid_core::error::Result;
 use orbitid_core::models::UserRow;
 use orbitid_core::state::AppState;
-use orbitid_identity::serializers::{serialize_users, UserSerializeOptions};
+use orbitid_identity::serializers::{serialize_users_at, UserSerializeOptions};
 use serde_json::json;
 
 use super::filter::{user_where, USER_ORDER_COLUMNS};
@@ -23,7 +23,8 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn count(State(state): State<AppState>, query: QueryPairs) -> Result<Response> {
-    let filter = user_where(&state, &query).await?;
+    let now = orbitid_core::http::now();
+    let filter = user_where(&query, now);
     let sql = format!("SELECT count(*) FROM users u{}", filter.sql());
     let total = fetch_count(&state.pool, &sql, &filter.binds).await?;
     Ok(json_response(
@@ -32,7 +33,8 @@ async fn count(State(state): State<AppState>, query: QueryPairs) -> Result<Respo
 }
 
 async fn list(State(state): State<AppState>, query: QueryPairs) -> Result<Response> {
-    let filter = user_where(&state, &query).await?;
+    let now = orbitid_core::http::now();
+    let filter = user_where(&query, now);
     let list = query.list()?;
     let order = order_clause(list.order_by.as_deref(), USER_ORDER_COLUMNS, "-created_at");
     let mut binds = filter.binds.clone();
@@ -51,7 +53,8 @@ async fn list(State(state): State<AppState>, query: QueryPairs) -> Result<Respon
         &filter.binds,
     )
     .await?;
-    let data = serialize_users(&state, &rows, UserSerializeOptions { backend: true }).await?;
+    let data =
+        serialize_users_at(&state, &rows, UserSerializeOptions { backend: true }, now).await?;
     let data = to_value(data)?;
     if query.raw("paginated") == Some("true") {
         return Ok(json_response(paginated(data, total)));

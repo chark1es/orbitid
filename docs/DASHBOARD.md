@@ -269,9 +269,11 @@ The first screen must not wait on anything it does not show.
 - The build writes `.br` and `.gz` next to every text asset; the server sends the smallest one the browser accepts
   (`Vary: Accept-Encoding`). Hashed `/assets/*` are cached for a year.
 - React, the router and TanStack Query ship as a separate `framework` chunk that stays cached across upgrades.
-- Heavy code loads beside the page instead of before it: recharts (the overview charts, with a fixed-height
-  skeleton), zod (the settings normalizer, fetched with `/v1/instance`) and the SDK sign-in form (only for a
-  signed-out visitor).
+- The activity feed polls `/v1/stats/recent_sessions` every 15 seconds. The latest accounts come from
+  `/v1/stats/recent_users`. Both skip totals. The 30-second statistics refresh reads daily aggregates.
+- Recharts loads within 300 pixels of a plot. A fixed-height placeholder reserves its space. Browsers
+  without IntersectionObserver load it when the plot mounts. The settings normalizer loads alongside
+  `/v1/instance` and the SDK sign-in form loads only for a signed-out visitor.
 - `@orbitid/ui`, `@orbitid/shared`, `@orbitid/react` and `@orbitid/js` declare `sideEffects`, so unused components
   (drawers, OTP inputs, organization widgets) are dropped from every chunk.
 - Pages never suspend. `lazy()` plus `<Suspense>` would hold a page back until its fallback had been visible for

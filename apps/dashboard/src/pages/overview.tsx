@@ -1,42 +1,28 @@
-import { lazy, Suspense } from "react";
+import { DeferredTrendChart } from "../components/overview/deferred-trend-chart";
 import { Link } from "react-router-dom";
 import { Page as PageLayout } from "../components/shared/page";
 import { ActivityBoard, Button, Skeleton } from "@orbitid/ui";
 import { RefreshCw, Users } from "lucide-react";
-import type { SessionJSON, UserJSON } from "@orbitid/shared";
 import { useApi } from "../lib/api";
 import { useHealth, useInstance } from "../lib/instance";
 import type { InstanceStatsJSON } from "../lib/types";
 import { errorMessage } from "../lib/errors";
-import { formatNumber, primaryEmail, userLabel } from "../lib/format";
-import { sessionActivityRows } from "../lib/activity";
+import { formatNumber } from "../lib/format";
+import { sessionActivityRows, type RecentSession } from "../lib/activity";
 import { PageHeader } from "../components/shared/page-header";
 import { Section } from "../components/shared/section";
 import { UserAvatar } from "../components/shared/user-avatar";
 import { EmptyState } from "../components/shared/empty-state";
 import { TimeAgo } from "../components/shared/time-ago";
 import { InstanceSheet } from "../components/overview/instance-sheet";
-import type { DailyCount } from "../lib/types";
 import { InstanceKeys } from "../components/overview/instance-keys";
 
-// Recharts is most of this page's weight. It starts downloading as soon as this page's code runs, in parallel
-// with the stats request, and never holds back the numbers and lists.
-// Once loaded it renders directly: a lazy component would suspend (and be held back ~300 ms) on every mount.
-let LoadedTrendChart: (typeof import("../components/overview/trend-chart"))["TrendChart"] | null = null;
-const trendChartModule = import("../components/overview/trend-chart").then((module) => {
-  LoadedTrendChart = module.TrendChart;
-  return module;
-});
-const LazyTrendChart = lazy(() => trendChartModule.then((module) => ({ default: module.TrendChart })));
-
-/** Reserves the chart's height while recharts loads, so nothing below it moves. */
-function TrendChart(props: { data: DailyCount[]; tone: "ink" | "signal"; label: string }) {
-  if (LoadedTrendChart) return <LoadedTrendChart {...props} />;
-  return (
-    <Suspense fallback={<Skeleton className="h-[170px] w-full" />}>
-      <LazyTrendChart {...props} />
-    </Suspense>
-  );
+interface RecentUser {
+  id: string;
+  label: string;
+  image_url: string;
+  email: string | null;
+  created_at: number;
 }
 
 const sumCounts = (series: { count: number }[] | undefined) => (series ?? []).reduce((total, point) => total + point.count, 0);
@@ -45,10 +31,10 @@ export default function OverviewPage() {
   const stats = useApi<InstanceStatsJSON>(["stats"], "/stats", { refetchInterval: 30_000 });
   const health = useHealth();
   const instance = useInstance();
-  const recentUsers = useApi<{ data: UserJSON[] }>(["users", "recent"], "/users?limit=5&order_by=-created_at&paginated=true");
-  const recentSessions = useApi<{ data: SessionJSON[] }>(
+  const recentUsers = useApi<{ data: RecentUser[] }>(["users", "recent"], "/stats/recent_users");
+  const recentSessions = useApi<{ data: RecentSession[] }>(
     ["sessions", "recent"],
-    "/sessions?limit=20&order_by=-created_at",
+    "/stats/recent_sessions",
     { refetchInterval: 15_000 },
   );
 
@@ -145,7 +131,7 @@ export default function OverviewPage() {
               {stats.isLoading ? (
                 <Skeleton className="mt-2 h-[180px] w-full" />
               ) : (
-                <TrendChart data={data?.signups_by_day ?? []} tone="ink" label="Sign-ups" />
+                <DeferredTrendChart data={data?.signups_by_day ?? []} tone="ink" label="Sign-ups" />
               )}
             </div>
             <div>
@@ -156,7 +142,7 @@ export default function OverviewPage() {
               {stats.isLoading ? (
                 <Skeleton className="mt-2 h-[180px] w-full" />
               ) : (
-                <TrendChart data={data?.signins_by_day ?? []} tone="signal" label="Sign-ins" />
+                <DeferredTrendChart data={data?.signins_by_day ?? []} tone="signal" label="Sign-ins" />
               )}
             </div>
           </div>
@@ -207,11 +193,11 @@ export default function OverviewPage() {
                       to={`/users/${user.id}`}
                       className="-mx-2 flex items-center gap-2.5 rounded-[3px] px-2 py-2 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <UserAvatar name={userLabel(user)} imageUrl={user.image_url} size="sm" />
+                      <UserAvatar name={user.label} imageUrl={user.image_url} size="sm" />
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-sm font-medium">{userLabel(user)}</span>
+                        <span className="truncate text-sm font-medium">{user.label}</span>
                         <span className="truncate text-[0.8125rem] text-muted-foreground">
-                          {primaryEmail(user) || user.id}
+                          {user.email || user.id}
                         </span>
                       </span>
                       <TimeAgo value={user.created_at} className="text-xs text-muted-foreground" />

@@ -1,80 +1,28 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
-import type { SessionJSON, UserJSON } from "@orbitid/shared";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import type { RecentSession } from "../lib/activity";
 import OverviewPage from "./overview";
 
-const USER: UserJSON = {
-  object: "user",
-  roles: [],
-  role_permissions: [],
+vi.mock("../components/overview/trend-chart", () => ({
+  TrendChart: ({ label }: { label: string }) => <div data-testid="trend">{label}</div>,
+}));
+
+const USER = {
   id: "user_1",
-  external_id: null,
-  username: "ada",
-  first_name: "Ada",
-  last_name: "Lovelace",
+  label: "Ada Lovelace",
+  email: "ada@example.com",
   image_url: "",
-  has_image: false,
-  primary_email_address_id: "idn_e_1",
-  primary_phone_number_id: null,
-  password_enabled: true,
-  totp_enabled: false,
-  backup_code_enabled: false,
-  two_factor_enabled: false,
-  passkeys: [],
-  email_addresses: [
-    {
-      object: "email_address",
-      id: "idn_e_1",
-      email_address: "ada@example.com",
-      verification: null,
-      linked_to: [],
-      reserved: false,
-      created_at: 1_700_000_000_000,
-      updated_at: 1_700_000_000_000,
-    },
-  ],
-  phone_numbers: [],
-  external_accounts: [],
-  public_metadata: {},
-  unsafe_metadata: {},
-  is_anonymous: false,
-  banned: false,
-  locked: false,
-  lockout_expires_in_seconds: null,
-  verification_attempts_remaining: 100,
-  delete_self_enabled: true,
-  create_organization_enabled: true,
-  create_organizations_limit: null,
-  last_sign_in_at: null,
-  last_active_at: null,
-  legal_accepted_at: null,
   created_at: 1_700_000_000_000,
-  updated_at: 1_700_000_000_000,
 };
 
-const SESSION: SessionJSON = {
-  object: "session",
+const SESSION: RecentSession = {
   id: "sess_1",
   status: "active",
+  impersonated: false,
   sign_in_method: null,
-  expire_at: 1_700_100_000_000,
-  abandon_at: 1_700_100_000_000,
-  last_active_at: 1_700_000_500_000,
-  last_active_organization_id: null,
-  actor: null,
-  user: null,
-  public_user_data: {
-    first_name: "Ada",
-    last_name: "Lovelace",
-    image_url: "",
-    has_image: false,
-    identifier: "ada@example.com",
-    user_id: "user_1",
-  },
-  factor_verification_age: null,
-  last_active_token: null,
+  public_user_data: { first_name: "Ada", last_name: "Lovelace", identifier: "ada@example.com", user_id: "user_1" },
   latest_activity: {
     id: "act_1",
     is_mobile: false,
@@ -86,7 +34,6 @@ const SESSION: SessionJSON = {
     device_type: "desktop",
   },
   created_at: 1_700_000_000_000,
-  updated_at: 1_700_000_000_000,
 };
 
 const STATS = {
@@ -102,17 +49,17 @@ const STATS = {
   top_social_providers: [],
 };
 
-function mockApi({ sessions, users }: { sessions: SessionJSON[]; users: UserJSON[] }) {
+function mockApi({ sessions, users }: { sessions: RecentSession[]; users: (typeof USER)[] }) {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input);
     const body = url.includes("/health")
       ? { status: "ok", publishable_key: "pk_test_abc123" }
-      : url.includes("/v1/stats")
+      : url.endsWith("/v1/stats")
         ? STATS
-        : url.includes("/v1/sessions")
+        : url.endsWith("/v1/stats/recent_sessions")
           ? { data: sessions }
-          : url.includes("/v1/users")
-            ? { data: users, total_count: users.length }
+          : url.endsWith("/v1/stats/recent_users")
+            ? { data: users }
             : { application: { homeUrl: "https://app.example.com" } };
     return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
   });
@@ -130,13 +77,37 @@ function renderOverview() {
 }
 
 describe("overview", () => {
+  it("defers the plots until they approach the viewport and disconnects on unmount", async () => {
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    const callbacks: IntersectionObserverCallback[] = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: IntersectionObserverCallback) { callbacks.push(callback); }
+      observe = observe;
+      disconnect = disconnect;
+    });
+    try {
+      mockApi({ sessions: [], users: [] });
+      const page = renderOverview();
+      await waitFor(() => expect(observe).toHaveBeenCalledTimes(2));
+      expect(screen.queryAllByTestId("trend")).toHaveLength(0);
+      act(() => callbacks[0]([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
+      expect(await screen.findByTestId("trend")).toBeTruthy();
+      page.unmount();
+      expect(disconnect).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("puts recent sessions on the activity board", async () => {
     mockApi({ sessions: [SESSION], users: [USER] });
     renderOverview();
 
     expect(await screen.findByText("Berlin, DE · 203.0.113.7 · Chrome")).toBeTruthy();
-    expect(screen.getAllByText("Ada Lovelace").length).toBeGreaterThan(0);
+    expect(await screen.findByRole("link", { name: /Ada Lovelace.*ada@example.com/ })).toBeTruthy();
     expect(screen.getByText("Success")).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByTestId("trend")).toHaveLength(2));
     expect(screen.queryByText("No sign-ins yet")).toBeNull();
   });
 

@@ -4,6 +4,19 @@ How an OrbitID instance learns about new releases, which image tags to follow, a
 themselves. Upgrading itself (pull, restart, migrations on boot) is in
 [SELF_HOSTING.md](SELF_HOSTING.md#upgrading).
 
+## Upgrading through migrations 0022 and 0023
+
+On the first startup, OrbitID builds indexes on `sessions` and `users` with `CREATE INDEX CONCURRENTLY`.
+Existing replicas can keep serving traffic. The upgrading replica holds the startup lock during the builds,
+so allow extra time for readiness on large databases.
+
+- The user list and count include expired lockouts in `locked=false` and verified second-factor phones
+  in `mfa=true`. Without a usable primary email, the oldest address wins, with ID breaking ties.
+- Lists break sort ties by ID. Unknown sort fields on organization invitations and memberships fall back
+  to newest first.
+- The Overview's recent sessions report `second_factor_skipped_by_trusted_device` as a boolean based
+  on the newest sign-in. Sessions without a matching sign-in report `false`.
+
 ## Version and update check
 
 The running version is printed at startup (`Version : …`) and returned by `GET /v1/instance` as

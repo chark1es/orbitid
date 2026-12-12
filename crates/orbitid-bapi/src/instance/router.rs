@@ -17,4 +17,6 @@ pub fn router() -> Router<AppState> {
         .route("/v1/testing_tokens", post(create_testing_token))
         .route("/v1/audit_logs", get(audit_logs))
         .route("/v1/stats", get(stats))
+        .route("/v1/stats/recent_users", get(super::recent::users))
+        .route("/v1/stats/recent_sessions", get(super::recent::sessions))
 }

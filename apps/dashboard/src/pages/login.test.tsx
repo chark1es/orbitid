@@ -106,7 +106,7 @@ function mockApi(options: MockOptions = {}) {
       return json({ object: "operator_status", operator_session: session(), user: account, setup_required: false, console_unclaimed: false }, 201);
     }
     if (url.endsWith("/health")) return json(options.health ?? { status: "ok", publishable_key: "pk_test_demo" });
-    if (url.includes("/v1/stats")) return json(STATS);
+    if (url.endsWith("/v1/stats")) return json(STATS);
     if (url.includes("/v1/instance")) return json(INSTANCE);
     if (url.includes("/v1/users")) return json({ data: [], total_count: 0 });
     return json({ data: [], total_count: 0 });

@@ -2,6 +2,7 @@
 //!
 //! Split into settings, delivery tests and operator/test tokens.
 
+mod recent;
 mod router;
 mod settings;
 mod test_actions;

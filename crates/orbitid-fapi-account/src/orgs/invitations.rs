@@ -6,14 +6,10 @@ use axum::http::Uri;
 use axum::response::Response;
 use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::{now, OrbitJson};
-use orbitid_core::models::OrganizationInvitationRow;
-use orbitid_core::resources::OrganizationInvitationJson;
 use orbitid_core::state::AppState;
 use orbitid_identity::org_domains::normalize_email;
-use orbitid_identity::org_serializers::{
-    serialize_organization_invitation, serialize_organization_invitations,
-};
-use orbitid_identity::org_shared::{invitation_url, page, sort_rows};
+use orbitid_identity::org_serializers::serialize_organization_invitation;
+use orbitid_identity::org_shared::invitation_url;
 use orbitid_identity::orgs::{create_organization_invitation_on, CreateInvitationInput};
 use orbitid_identity::rbac::{assert_organization_role, MEMBERSHIPS_MANAGE, MEMBERSHIPS_READ};
 use orbitid_platform::mail::{send_email, EmailTemplate, SendEmailInput};
@@ -74,49 +70,25 @@ pub async fn list(
 ) -> Result<Response> {
     let found = org_access_for(&state, &uri, &headers, &id, Some(MEMBERSHIPS_READ)).await?;
     let params = list_params(&uri);
-    let status = query_map(&uri).get("status").cloned();
-    let rows = sqlx::query_as::<_, OrganizationInvitationRow>(
-        "SELECT * FROM organization_invitations WHERE organization_id = $1",
+    let filters = query_map(&uri);
+    let (items, total) = orbitid_identity::org_lists::OrgList {
+        page: params.page,
+        search: params.query.as_deref(),
+        order_by: params.order_by.as_deref(),
+        backend: false,
+    }
+    .invitations(
+        &state,
+        &found.access.org,
+        filters.get("status").map(String::as_str),
     )
-    .bind(&found.access.org.id)
-    .fetch_all(&state.pool)
     .await?;
-    let mut serialized = serialize_organization_invitations(&state, &rows).await?;
-    if let Some(status) = status {
-        serialized.retain(|row| status_value(row.status) == status);
-    }
-    if let Some(query) = &params.query {
-        serialized.retain(|row| row.email_address.contains(query));
-    }
-    let order = params.order_by.as_deref().unwrap_or("-created_at");
-    sort_rows(&mut serialized, Some(order), invitation_column);
-    if params.page.paginated {
-        let (items, total) = page(&serialized, params.page);
-        return Ok(json_reply(
-            json!({ "data": items, "total_count": total }),
-            Vec::new(),
-        ));
-    }
-    Ok(json_reply(json!({ "response": serialized }), Vec::new()))
-}
-
-fn invitation_column(row: &OrganizationInvitationJson, field: &str) -> Option<Value> {
-    match field {
-        "created_at" => Some(json!(row.created_at)),
-        "updated_at" => Some(json!(row.updated_at)),
-        "email_address" => Some(json!(row.email_address)),
-        _ => None,
-    }
-}
-
-fn status_value(status: orbitid_core::resources::InvitationStatus) -> String {
-    match status {
-        orbitid_core::resources::InvitationStatus::Pending => "pending",
-        orbitid_core::resources::InvitationStatus::Accepted => "accepted",
-        orbitid_core::resources::InvitationStatus::Revoked => "revoked",
-        orbitid_core::resources::InvitationStatus::Expired => "expired",
-    }
-    .to_string()
+    let body = if params.page.paginated {
+        json!({ "data": items, "total_count": total })
+    } else {
+        json!({ "response": items })
+    };
+    Ok(json_reply(body, Vec::new()))
 }
 
 pub async fn create(

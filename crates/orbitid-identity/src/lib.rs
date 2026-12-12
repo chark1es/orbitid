@@ -29,6 +29,7 @@ pub mod lookups_bapi;
 pub mod machine_auth;
 pub mod operator_session;
 pub mod org_domains;
+pub mod org_lists;
 pub mod org_serializers;
 pub mod org_shared;
 pub mod orgs;

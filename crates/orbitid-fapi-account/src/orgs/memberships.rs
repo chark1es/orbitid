@@ -1,7 +1,5 @@
 //! Organization membership routes (`modules/org-client/memberships.ts`).
 
-use std::collections::HashMap;
-
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::http::Uri;
@@ -9,15 +7,11 @@ use axum::response::Response;
 use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::{now, OrbitJson};
 use orbitid_core::models::OrganizationMembershipRow;
-use orbitid_core::resources::OrganizationMembershipJson;
 use orbitid_core::state::AppState;
-use orbitid_identity::org_shared::{page, sort_rows};
-use orbitid_identity::rbac::{
-    assert_organization_role, role_by_key, MEMBERSHIPS_MANAGE, MEMBERSHIPS_READ,
-};
-use orbitid_identity::serializers::{serialize_membership, serialize_memberships};
+use orbitid_identity::rbac::{assert_organization_role, MEMBERSHIPS_MANAGE, MEMBERSHIPS_READ};
+use orbitid_identity::serializers::serialize_membership;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::reply::json_reply;
 use crate::util::deleted_object;
@@ -29,22 +23,6 @@ pub struct MembershipRoleBody {
     pub role: String,
 }
 
-async fn role_names(
-    state: &AppState,
-    rows: &[OrganizationMembershipRow],
-) -> Result<HashMap<String, String>> {
-    let mut keys: Vec<String> = rows.iter().map(|row| row.role_key.clone()).collect();
-    keys.sort();
-    keys.dedup();
-    let mut names = HashMap::new();
-    for key in keys {
-        if let Some(role) = role_by_key(state, &key).await? {
-            names.insert(key, role.name);
-        }
-    }
-    Ok(names)
-}
-
 pub async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -53,58 +31,26 @@ pub async fn list(
 ) -> Result<Response> {
     let found = org_access_for(&state, &uri, &headers, &id, Some(MEMBERSHIPS_READ)).await?;
     let params = list_params(&uri);
-    let role_filter = query_map(&uri).get("role").cloned();
-    let mut rows = sqlx::query_as::<_, OrganizationMembershipRow>(
-        "SELECT * FROM organization_memberships WHERE organization_id = $1",
+    let filters = query_map(&uri);
+    let (items, total) = orbitid_identity::org_lists::OrgList {
+        page: params.page,
+        search: params.query.as_deref(),
+        order_by: params.order_by.as_deref(),
+        backend: false,
+    }
+    .memberships(
+        &state,
+        &found.access.org,
+        filters.get("role").map(String::as_str),
+        &[],
     )
-    .bind(&found.access.org.id)
-    .fetch_all(&state.pool)
     .await?;
-    if let Some(role) = role_filter {
-        let names = role_names(&state, &rows).await?;
-        let lowered = role.to_lowercase();
-        rows.retain(|row| {
-            row.role_key == role
-                || names
-                    .get(&row.role_key)
-                    .map(|name| name.to_lowercase() == lowered)
-                    .unwrap_or(false)
-        });
-    }
-    let mut serialized = serialize_memberships(&state, &rows, false).await?;
-    if let Some(query) = &params.query {
-        serialized.retain(|membership| {
-            let user = &membership.public_user_data;
-            [
-                Some(user.identifier.as_str()),
-                user.first_name.as_deref(),
-                user.last_name.as_deref(),
-                Some(user.user_id.as_str()),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|value| value.to_lowercase().contains(query))
-        });
-    }
-    let order = params.order_by.as_deref().unwrap_or("-created_at");
-    sort_rows(&mut serialized, Some(order), membership_column);
-    if params.page.paginated {
-        let (items, total) = page(&serialized, params.page);
-        return Ok(json_reply(
-            json!({ "data": items, "total_count": total }),
-            Vec::new(),
-        ));
-    }
-    Ok(json_reply(json!({ "response": serialized }), Vec::new()))
-}
-
-fn membership_column(row: &OrganizationMembershipJson, field: &str) -> Option<Value> {
-    match field {
-        "created_at" => Some(json!(row.created_at)),
-        "updated_at" => Some(json!(row.updated_at)),
-        "role" => Some(json!(row.role)),
-        _ => None,
-    }
+    let body = if params.page.paginated {
+        json!({ "data": items, "total_count": total })
+    } else {
+        json!({ "response": items })
+    };
+    Ok(json_reply(body, Vec::new()))
 }
 
 pub async fn update(

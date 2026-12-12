@@ -126,7 +126,16 @@ pub fn order_clause(raw: Option<&str>, columns: &[(&str, &str)], fallback: &str)
         .find(|(name, _)| *name == field)
         .map(|(_, sql)| *sql)
         .unwrap_or("created_at");
-    format!("{column} {}", if descending { "DESC" } else { "ASC" })
+    let direction = if descending { "DESC" } else { "ASC" };
+    let id = match column.rsplit_once('.') {
+        Some((alias, _)) => format!("{alias}.id"),
+        None => "id".to_owned(),
+    };
+    if column == id {
+        format!("{column} {direction}")
+    } else {
+        format!("{column} {direction}, {id} {direction}")
+    }
 }
 
 /// `{ data, total_count }`.

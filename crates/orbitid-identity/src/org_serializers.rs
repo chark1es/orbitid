@@ -21,7 +21,11 @@ pub use crate::rbac::{serialize_permission, serialize_role};
 
 /// `pending` + past `expires_at` reads as `expired`.
 pub fn effective_invitation_status(row: &OrganizationInvitationRow) -> InvitationStatus {
-    if row.status == "pending" && row.expires_at.map(|at| at <= now()) == Some(true) {
+    invitation_status_at(row, now())
+}
+
+fn invitation_status_at(row: &OrganizationInvitationRow, at: i64) -> InvitationStatus {
+    if row.status == "pending" && row.expires_at.is_some_and(|expires| expires <= at) {
         return InvitationStatus::Expired;
     }
     match row.status.as_str() {
@@ -106,6 +110,16 @@ pub async fn serialize_organization_invitations(
     state: &AppState,
     rows: &[OrganizationInvitationRow],
 ) -> Result<Vec<OrganizationInvitationJson>> {
+    serialize_invitation_page(state, rows, None, false, now()).await
+}
+
+pub(crate) async fn serialize_invitation_page(
+    state: &AppState,
+    rows: &[OrganizationInvitationRow],
+    org: Option<&OrganizationRow>,
+    backend: bool,
+    at: i64,
+) -> Result<Vec<OrganizationInvitationJson>> {
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -117,8 +131,13 @@ pub async fn serialize_organization_invitations(
             .await?
             .into_iter()
             .collect();
-    let org_ids: Vec<String> = rows.iter().map(|row| row.organization_id.clone()).collect();
-    let orgs: std::collections::HashMap<String, (String, Option<String>)> =
+    let orgs = if let Some(org) = org {
+        std::collections::HashMap::from([(
+            org.id.clone(),
+            (org.name.clone(), org.image_url.clone()),
+        )])
+    } else {
+        let org_ids: Vec<String> = rows.iter().map(|row| row.organization_id.clone()).collect();
         sqlx::query_as::<_, (String, String, Option<String>)>(
             "SELECT id, name, image_url FROM organizations WHERE id = ANY($1)",
         )
@@ -127,7 +146,8 @@ pub async fn serialize_organization_invitations(
         .await?
         .into_iter()
         .map(|(id, name, image)| (id, (name, image)))
-        .collect();
+        .collect()
+    };
     Ok(rows
         .iter()
         .map(|row| {
@@ -144,9 +164,9 @@ pub async fn serialize_organization_invitations(
                     .get(&row.role_key)
                     .cloned()
                     .unwrap_or_else(|| row.role_key.clone()),
-                status: effective_invitation_status(row),
+                status: invitation_status_at(row, at),
                 public_metadata: row.public_metadata.0.clone(),
-                private_metadata: None,
+                private_metadata: backend.then(|| row.private_metadata.0.clone()),
                 url: None,
                 created_at: row.created_at,
                 updated_at: row.updated_at,

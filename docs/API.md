@@ -149,6 +149,12 @@ Backend API list endpoints take `limit` (1–500, default 10), `offset` (default
 `GET /v1/users` is the exception: without `?paginated=true` it returns a bare array with the total in the
 `x-total-count` header, which is what the SDK expects. Add `?paginated=true` to get `{ data, total_count }`.
 
+The Overview projections `GET /v1/stats/recent_users` and `GET /v1/stats/recent_sessions` return only `data`.
+They show up to five users and twenty sessions respectively, ordered by creation time and ID descending.
+
+On both `/v1/users` and `/v1/users/count`, `mfa=true` includes verified authenticator apps and verified
+phones reserved for a second factor. The `locked=true` filter excludes elapsed lockouts.
+
 Frontend API lists return `{ "response": [ ... ] }`, or `{ "data": [], "total_count": n }` when you send
 `?paginated=true`. They accept `limit`, `offset` and `order_by` too.
 

@@ -56,7 +56,7 @@ fn minutes_since(at: Option<i64>) -> i64 {
     }
 }
 
-fn activity(row: &SessionRow) -> SessionActivityJson {
+pub(super) fn activity(row: &SessionRow) -> SessionActivityJson {
     let user_agent = row.user_agent.as_deref().unwrap_or("");
     let last_word = user_agent.split(' ').next_back().unwrap_or("");
     let browser_name = last_word.split('/').next().unwrap_or("");
@@ -140,6 +140,7 @@ async fn user_json_for(
         claims.roles,
         claims.permissions,
         super::UserSerializeOptions::default(),
+        now(),
     )))
 }
 
@@ -193,6 +194,7 @@ async fn user_json_for_on(
         claims.roles,
         claims.permissions,
         super::UserSerializeOptions::default(),
+        now(),
     )))
 }
 
