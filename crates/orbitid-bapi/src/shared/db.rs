@@ -29,7 +29,7 @@ impl Where {
         Self::default()
     }
 
-    fn push(&mut self, bind: Bind) -> String {
+    pub(crate) fn push(&mut self, bind: Bind) -> String {
         self.binds.push(bind);
         format!("${}", self.binds.len())
     }

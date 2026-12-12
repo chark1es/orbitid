@@ -28,6 +28,17 @@ export interface ActivityRow {
   detail?: string;
 }
 
+/** The overview omits the nested account, actor details and session lifecycle data. */
+export type RecentSession = Pick<
+  SessionJSON,
+  "id" | "created_at" | "status" | "sign_in_method" | "second_factor_skipped_by_trusted_device" | "latest_activity"
+> & {
+  impersonated: boolean;
+  public_user_data: Pick<NonNullable<SessionJSON["public_user_data"]>, "first_name" | "last_name" | "identifier" | "user_id">;
+};
+
+type ActivitySession = SessionJSON | RecentSession;
+
 const STATUS_DETAIL: Record<string, string> = {
   active: "Active",
   pending: "First factor not finished",
@@ -39,14 +50,14 @@ const STATUS_DETAIL: Record<string, string> = {
   replaced: "Replaced",
 };
 
-function nameOf(session: SessionJSON): string {
+function nameOf(session: ActivitySession): string {
   const data = session.public_user_data;
   if (!data) return "Unknown user";
   const name = [data.first_name, data.last_name].filter(Boolean).join(" ");
   return name || data.identifier || data.user_id;
 }
 
-function whereOf(session: SessionJSON): string | undefined {
+function whereOf(session: ActivitySession): string | undefined {
   const activity = session.latest_activity;
   if (!activity) return undefined;
   const place = [activity.city, activity.country].filter(Boolean).join(", ");
@@ -58,8 +69,8 @@ function whereOf(session: SessionJSON): string | undefined {
 }
 
 /** Maps a session to a board row. The line code is the method the session was created with. */
-export function sessionActivityRow(session: SessionJSON): ActivityRow {
-  const impersonated = session.actor !== null && session.actor !== undefined;
+export function sessionActivityRow(session: ActivitySession): ActivityRow {
+  const impersonated = "impersonated" in session ? session.impersonated : session.actor != null;
   const trustedSkip = session.second_factor_skipped_by_trusted_device === true;
   return {
     id: session.id,
@@ -88,6 +99,6 @@ export function auditActivityRow(log: AuditLogJSON): ActivityRow {
   };
 }
 
-export function sessionActivityRows(sessions: SessionJSON[] | undefined): ActivityRow[] {
+export function sessionActivityRows(sessions: ActivitySession[] | undefined): ActivityRow[] {
   return (sessions ?? []).map(sessionActivityRow);
 }

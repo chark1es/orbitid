@@ -1,14 +1,13 @@
 //! User list filters, ported from `modules/admin/users/shared.ts`.
 
 use orbitid_core::db::helpers::contains_pattern;
-use orbitid_core::error::Result;
-use orbitid_core::state::AppState;
+use orbitid_platform::stats::{locked_at, HAS_MFA};
 
-use crate::shared::{normalize_email, parse_bool_query, QueryPairs, Where};
+use crate::shared::{normalize_email, parse_bool_query, Bind, QueryPairs, Where};
 
 /// Applies `query`, array filters, `banned`, `locked`, `is_anonymous`, `mfa`,
 /// `last_active_at_since` and date bounds. Array filters are intersected.
-pub async fn user_where(state: &AppState, query: &QueryPairs) -> Result<Where> {
+pub fn user_where(query: &QueryPairs, now: i64) -> Where {
     let mut filter = Where::new();
     if let Some(search) = query.raw("query").map(str::trim).filter(|q| !q.is_empty()) {
         let slot = filter.bind_text(contains_pattern(search));
@@ -27,86 +26,53 @@ pub async fn user_where(state: &AppState, query: &QueryPairs) -> Result<Where> {
         ));
     }
 
-    let mut allowed: Option<Vec<String>> = None;
-    let mut restrict = |ids: Vec<String>| match allowed.as_mut() {
-        None => allowed = Some(ids),
-        Some(current) => current.retain(|id| ids.contains(id)),
-    };
-
-    let emails: Vec<String> = query
-        .values("email_address")
-        .into_iter()
-        .map(|email| normalize_email(&email))
-        .collect();
-    if !emails.is_empty() {
-        let rows: Vec<Option<String>> = sqlx::query_scalar(
-            "SELECT DISTINCT user_id FROM email_addresses WHERE email = ANY($1)",
-        )
-        .bind(&emails)
-        .fetch_all(&state.pool)
-        .await?;
-        restrict(rows.into_iter().flatten().collect());
+    for (param, table, column) in [
+        ("email_address", "email_addresses", "email"),
+        ("phone_number", "phone_numbers", "phone"),
+        (
+            "organization_id",
+            "organization_memberships",
+            "organization_id",
+        ),
+    ] {
+        let mut values = query.values(param);
+        if values.is_empty() {
+            continue;
+        }
+        if param == "email_address" {
+            values = values.iter().map(|email| normalize_email(email)).collect();
+        }
+        let slot = filter.push(Bind::TextList(values));
+        filter.raw(format!(
+            "u.id IN (SELECT user_id FROM {table} WHERE {column} = ANY({slot}))"
+        ));
     }
-    let phones = query.values("phone_number");
-    if !phones.is_empty() {
-        let rows: Vec<Option<String>> =
-            sqlx::query_scalar("SELECT DISTINCT user_id FROM phone_numbers WHERE phone = ANY($1)")
-                .bind(&phones)
-                .fetch_all(&state.pool)
-                .await?;
-        restrict(rows.into_iter().flatten().collect());
-    }
-    let usernames: Vec<String> = query
-        .values("username")
-        .into_iter()
-        .map(|name| name.to_lowercase())
-        .collect();
-    if !usernames.is_empty() {
-        let ids: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM users WHERE username_lower = ANY($1)")
-                .bind(&usernames)
-                .fetch_all(&state.pool)
-                .await?;
-        restrict(ids);
-    }
-    let external_ids = query.values("external_id");
-    if !external_ids.is_empty() {
-        let ids: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM users WHERE external_id = ANY($1)")
-                .bind(&external_ids)
-                .fetch_all(&state.pool)
-                .await?;
-        restrict(ids);
-    }
-    let user_ids = query.values("user_id");
-    if !user_ids.is_empty() {
-        restrict(user_ids);
-    }
-    let org_ids = query.values("organization_id");
-    if !org_ids.is_empty() {
-        let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT user_id FROM organization_memberships WHERE organization_id = ANY($1)",
-        )
-        .bind(&org_ids)
-        .fetch_all(&state.pool)
-        .await?;
-        restrict(ids);
-    }
-    if let Some(ids) = allowed {
-        filter.one_of_text("u.id", &ids);
+    for (param, column) in [
+        ("username", "u.username_lower"),
+        ("external_id", "u.external_id"),
+        ("user_id", "u.id"),
+    ] {
+        let mut values = query.values(param);
+        if !values.is_empty() {
+            if param == "username" {
+                values = values.iter().map(|value| value.to_lowercase()).collect();
+            }
+            filter.one_of_text(column, &values);
+        }
     }
 
     if let Some(banned) = parse_bool_query(query.raw("banned")) {
         filter.equal_bool("u.banned", banned);
     }
     if let Some(locked) = parse_bool_query(query.raw("locked")) {
-        filter.equal_bool("u.locked", locked);
+        let time = filter.push(Bind::Int(now));
+        filter.equal_bool(&locked_at(&time), locked);
     }
     if let Some(anonymous) = parse_bool_query(query.raw("is_anonymous")) {
         filter.equal_bool("u.is_anonymous", anonymous);
     }
     if let Some(mfa) = parse_bool_query(query.raw("mfa")) {
-        filter.equal_bool("u.totp_verified", mfa);
+        filter.equal_bool(HAS_MFA, mfa);
     }
     if let Some(since) = query.raw("last_active_at_since").and_then(parse_int) {
         filter.at_least("u.last_active_at", since);
@@ -117,7 +83,7 @@ pub async fn user_where(state: &AppState, query: &QueryPairs) -> Result<Where> {
     if let Some(before) = query.raw("created_at_before").and_then(parse_int) {
         filter.before("u.created_at", before);
     }
-    Ok(filter)
+    filter
 }
 
 fn parse_int(raw: &str) -> Option<i64> {

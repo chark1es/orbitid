@@ -33,7 +33,7 @@ pub async fn list_emails_on(
     user_id: &str,
 ) -> Result<Vec<EmailAddressRow>> {
     Ok(
-        sqlx::query_as::<_, EmailAddressRow>("SELECT * FROM email_addresses WHERE user_id = $1")
+        sqlx::query_as::<_, EmailAddressRow>(crate::users::LIST_EMAILS)
             .bind(user_id)
             .fetch_all(&mut *conn)
             .await?,

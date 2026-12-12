@@ -84,10 +84,15 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           cache-key: lint
+      - name: Verify Rust dependency resolution
+        run: |
+          cargo metadata --locked --format-version 1 > /dev/null
+          echo "Cargo dependencies verified at $(date -u +%FT%TZ) for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum Cargo.lock >> "$GITHUB_STEP_SUMMARY"
       - name: Formatting
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   # Workspace tests against a real Postgres, one job per group of crates (SHARDS in
   # scripts/ci-plan.mjs) and only for crates the change can affect. Each shard runs its tests
@@ -156,6 +161,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/bun-setup
+      # bun-setup runs the frozen install before this step.
+      - name: Record frozen JavaScript dependencies
+        run: |
+          echo "Bun dependencies verified at $(date -u +%FT%TZ) for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum bun.lock >> "$GITHUB_STEP_SUMMARY"
       - run: bun run typecheck
       - name: Tests (except the Node SDK integration tests)
         run: bun run --filter '*' --filter '!@orbitid/node' test

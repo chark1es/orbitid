@@ -179,7 +179,7 @@ async fn migrate_locked(connection: &mut sqlx::PgConnection) -> Result<()> {
 /// file itself ([`index_statement`]), so there is one definition. A migration
 /// recorded as applied proves nothing about its index: an interrupted repair
 /// (drop, then rebuild) or an operator's `DROP INDEX` leaves the ledger intact.
-const REQUIRED_INDEXES: [(&str, &str); 4] = [
+const REQUIRED_INDEXES: [(&str, &str); 6] = [
     (
         "email_addresses_verified_domain_idx",
         include_str!("../../migrations/0010_email_domain_index.sql"),
@@ -195,6 +195,14 @@ const REQUIRED_INDEXES: [(&str, &str); 4] = [
     (
         "oauth_grants_application_idx",
         include_str!("../../migrations/0015_oauth_grants_application_idx.sql"),
+    ),
+    (
+        "sessions_created_id_idx",
+        include_str!("../../migrations/0022_sessions_created_id_idx.sql"),
+    ),
+    (
+        "users_created_id_idx",
+        include_str!("../../migrations/0023_users_created_id_idx.sql"),
     ),
 ];
 
@@ -238,15 +246,8 @@ async fn ensure_required_indexes(connection: &mut sqlx::PgConnection) -> Result<
 /// applied: startup always ends with the index present and valid. Runs under
 /// the startup lock, so an INVALID index here is a leftover, never another
 /// replica's build in progress.
-const CONCURRENT_INDEXES: [&str; 4] = [
-    "email_addresses_verified_domain_idx",
-    "oauth_grants_user_idx",
-    "oauth_grants_session_idx",
-    "oauth_grants_application_idx",
-];
-
 async fn drop_invalid_concurrent_indexes(connection: &mut sqlx::PgConnection) -> Result<()> {
-    for name in CONCURRENT_INDEXES {
+    for (name, _) in REQUIRED_INDEXES {
         let invalid: Option<String> = sqlx::query_scalar(
             "SELECT pg_get_indexdef(i.indexrelid) FROM pg_index i \
              JOIN pg_class c ON c.oid = i.indexrelid \
@@ -379,9 +380,6 @@ mod tests {
                 "exactly one statement: {statement}"
             );
         }
-        assert!(CONCURRENT_INDEXES.iter().all(|name| REQUIRED_INDEXES
-            .iter()
-            .any(|(required, _)| required == name)));
     }
 
     #[test]

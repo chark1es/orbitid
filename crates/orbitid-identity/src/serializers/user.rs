@@ -135,6 +135,11 @@ pub fn serialize_trusted_device(row: &TrustedDeviceRow) -> TrustedDeviceJson {
     }
 }
 
+/// Match the primary address selected by UserRelations, with a stable fallback.
+pub(crate) const PRIMARY_EMAIL: &str =
+    "(SELECT email FROM email_addresses e WHERE e.user_id = u.id \
+    ORDER BY (e.id = u.primary_email_address_id) DESC, e.created_at, e.id LIMIT 1)";
+
 /// Everything `serialize_user` needs from the other tables.
 #[derive(Clone)]
 pub(crate) struct UserRelations {
@@ -154,11 +159,7 @@ impl UserRelations {
 }
 
 pub(crate) async fn load_user_relations(state: &AppState, user: &UserRow) -> Result<UserRelations> {
-    let emails =
-        sqlx::query_as::<_, EmailAddressRow>("SELECT * FROM email_addresses WHERE user_id = $1")
-            .bind(&user.id)
-            .fetch_all(&state.pool)
-            .await?;
+    let emails = crate::users::list_emails(state, &user.id).await?;
     let phones =
         sqlx::query_as::<_, PhoneNumberRow>("SELECT * FROM phone_numbers WHERE user_id = $1")
             .bind(&user.id)
@@ -189,11 +190,7 @@ pub(crate) async fn load_user_relations_on(
     conn: &mut sqlx::PgConnection,
     user: &UserRow,
 ) -> Result<UserRelations> {
-    let emails =
-        sqlx::query_as::<_, EmailAddressRow>("SELECT * FROM email_addresses WHERE user_id = $1")
-            .bind(&user.id)
-            .fetch_all(&mut *conn)
-            .await?;
+    let emails = crate::users_fapi::list_emails_on(conn, &user.id).await?;
     let phones =
         sqlx::query_as::<_, PhoneNumberRow>("SELECT * FROM phone_numbers WHERE user_id = $1")
             .bind(&user.id)
@@ -240,7 +237,7 @@ pub(crate) async fn load_relations_for_users(
         return Ok(map);
     }
     let emails = sqlx::query_as::<_, EmailAddressRow>(
-        "SELECT * FROM email_addresses WHERE user_id = ANY($1)",
+        "SELECT * FROM email_addresses WHERE user_id = ANY($1) ORDER BY created_at, id",
     )
     .bind(user_ids)
     .fetch_all(&state.pool)
@@ -297,9 +294,9 @@ pub(crate) fn user_json(
     roles: Vec<String>,
     permissions: Vec<String>,
     opts: UserSerializeOptions,
+    now_ms: i64,
 ) -> UserJson {
     let settings = state.settings.get();
-    let now_ms = now();
     let locked_now = user.locked
         && user
             .lockout_expires_at
@@ -386,6 +383,7 @@ pub async fn serialize_user(
         claims.roles,
         claims.permissions,
         opts,
+        now(),
     ))
 }
 
@@ -406,6 +404,7 @@ pub async fn serialize_user_on(
         claims.roles,
         claims.permissions,
         opts,
+        now(),
     ))
 }
 
@@ -416,6 +415,16 @@ pub async fn serialize_users(
     state: &AppState,
     users: &[UserRow],
     opts: UserSerializeOptions,
+) -> Result<Vec<UserJson>> {
+    serialize_users_at(state, users, opts, now()).await
+}
+
+/// Use the same reference time for the list filter and displayed lockout.
+pub async fn serialize_users_at(
+    state: &AppState,
+    users: &[UserRow],
+    opts: UserSerializeOptions,
+    now_ms: i64,
 ) -> Result<Vec<UserJson>> {
     let ids: Vec<String> = users.iter().map(|user| user.id.clone()).collect();
     let mut relations = load_relations_for_users(state, &ids).await?;
@@ -436,6 +445,7 @@ pub async fn serialize_users(
             claims.roles,
             claims.permissions,
             opts,
+            now_ms,
         ));
     }
     Ok(out)

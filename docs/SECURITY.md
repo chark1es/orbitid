@@ -368,13 +368,12 @@ Administrator roles do); the first account on a fresh instance is created as the
 Backend API changes made from the console are still audited with the generic operator actor; recording the account
 behind each console request is the next step for this surface.
 
-## Dependency status
+## Dependency verification
 
-`cargo audit` and `bun audit` report no advisory for a production dependency. The Rust server validates with
-typed `serde` structs, so the zod memory advisory (very large arrays carrying a length constraint) does not
-apply to request handling. The shared TypeScript contract and the OpenAPI tooling still use zod 4, where that
-advisory is fixed. A separate 1 MB request-body cap remains in place. Development tooling (vitest, vite,
-esbuild, postcss) is kept on patched versions through `overrides` in the root `package.json`.
+The [CI run summaries](https://github.com/chark1es/orbitid/actions/workflows/ci.yml?query=branch%3Amain)
+record the UTC date, commit and SHA-256 of each lockfile after Cargo resolves the locked graph and Bun completes
+a frozen install. Pull requests run the checks for affected workspaces. Main runs both. These checks establish
+reproducibility only. Advisory status changes over time and needs a separate dated assessment.
 
 ## Reporting a vulnerability
 

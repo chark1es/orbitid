@@ -6,6 +6,7 @@
 //! related rows or derived claims.
 
 mod org;
+pub mod overview;
 mod session;
 mod user;
 
@@ -17,10 +18,11 @@ pub use org::{
 pub use session::{
     serialize_session, serialize_session_on, serialize_sessions, SessionSerializeOptions,
 };
+pub(crate) use user::PRIMARY_EMAIL;
 pub use user::{
     serialize_email, serialize_external_account, serialize_passkey, serialize_phone,
     serialize_trusted_device, serialize_user, serialize_user_on, serialize_users,
-    UserSerializeOptions,
+    serialize_users_at, UserSerializeOptions,
 };
 
 use orbitid_core::resources::{VerificationJson, VerificationStatus};

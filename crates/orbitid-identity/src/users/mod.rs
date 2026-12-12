@@ -262,13 +262,15 @@ pub async fn find_phone(state: &AppState, phone: &str) -> Result<Option<PhoneNum
     )
 }
 
+// The oldest address is the fallback when a primary address is unavailable.
+pub(crate) const LIST_EMAILS: &str =
+    "SELECT * FROM email_addresses WHERE user_id = $1 ORDER BY created_at, id";
+
 pub async fn list_emails(state: &AppState, user_id: &str) -> Result<Vec<EmailAddressRow>> {
-    Ok(
-        sqlx::query_as::<_, EmailAddressRow>("SELECT * FROM email_addresses WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_all(&state.pool)
-            .await?,
-    )
+    Ok(sqlx::query_as::<_, EmailAddressRow>(LIST_EMAILS)
+        .bind(user_id)
+        .fetch_all(&state.pool)
+        .await?)
 }
 
 pub async fn list_phones(state: &AppState, user_id: &str) -> Result<Vec<PhoneNumberRow>> {

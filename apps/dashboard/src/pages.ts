@@ -31,16 +31,20 @@ export const EnterpriseSsoPage = lazyPage(() => import("./pages/enterprise-sso")
 export const RolesPage = lazyPage(() => import("./pages/roles-permissions"));
 export const AuditLogsPage = lazyPage(() => import("./pages/audit-logs"));
 
-/** Route pattern → page, in the same shape as the `<Routes>` in `App.tsx`. */
-const ROUTES: [string, LazyPage][] = [
+type PageRoute = [path: string, page: LazyPage, organizationTitle?: string];
+
+export const PUBLIC_ROUTES: PageRoute[] = [
   ["/login", LoginPage],
   ["/sign-in", HostedSignInPage],
   ["/oauth-consent", OAuthConsentPage],
+];
+
+export const CONSOLE_ROUTES: PageRoute[] = [
   ["/", OverviewPage],
   ["/users", UsersPage],
   ["/users/:id", UserDetailPage],
-  ["/organizations", OrganizationsPage],
-  ["/organizations/:id", OrganizationDetailPage],
+  ["/organizations", OrganizationsPage, "Organizations"],
+  ["/organizations/:id", OrganizationDetailPage, "Organization"],
   ["/sessions", SessionsPage],
   ["/invitations", InvitationsPage],
   ["/waitlist", WaitlistPage],
@@ -64,8 +68,10 @@ const ROUTES: [string, LazyPage][] = [
 
 /** Pages anyone can open, signed in to the console or not. */
 export function isPublicRoute(pathname: string): boolean {
-  return ["/login", "/sign-in", "/oauth-consent"].some((pattern) => matchPath(pattern, pathname));
+  return PUBLIC_ROUTES.some(([pattern]) => matchPath(pattern, pathname));
 }
+
+const ROUTES = [...PUBLIC_ROUTES, ...CONSOLE_ROUTES];
 
 /** Starts downloading the page a path renders, if it is one of the dashboard's pages. */
 export function preloadRoute(pathname: string): void {

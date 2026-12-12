@@ -9,8 +9,7 @@ use orbitid_core::http::{now, OrbitJson};
 use orbitid_core::models::OrganizationMembershipRow;
 use orbitid_core::resources::Metadata;
 use orbitid_core::state::AppState;
-use orbitid_identity::org_shared::{merge_metadata, page, sort_rows, ListParams};
-use orbitid_identity::serializers::serialize_memberships;
+use orbitid_identity::org_shared::{merge_metadata, ListParams};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -37,55 +36,20 @@ async fn list(
 ) -> Result<Response> {
     let org = require_organization(&state, &id).await?;
     let list = query.list()?;
-    let role = query.raw("role").map(str::to_string);
     let mut user_ids = query.values("user_id");
     user_ids.extend(query.values("user_id[]"));
-    let mut rows: Vec<OrganizationMembershipRow> =
-        sqlx::query_as("SELECT * FROM organization_memberships WHERE organization_id = $1")
-            .bind(&org.id)
-            .fetch_all(&state.pool)
-            .await?;
-    if !user_ids.is_empty() {
-        rows.retain(|row| user_ids.contains(&row.user_id));
-    }
-    if let Some(role) = &role {
-        rows.retain(|row| &row.role_key == role);
-    }
-    let mut serialized = serialize_memberships(&state, &rows, true).await?;
-    if let Some(search) = query.raw("query").map(str::trim).filter(|q| !q.is_empty()) {
-        let needle = search.to_lowercase();
-        serialized.retain(|membership| {
-            [
-                Some(membership.public_user_data.identifier.clone()),
-                membership.public_user_data.first_name.clone(),
-                membership.public_user_data.last_name.clone(),
-                Some(membership.public_user_data.user_id.clone()),
-                Some(membership.role.clone()),
-                Some(membership.role_name.clone()),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|value| value.to_lowercase().contains(&needle))
-        });
-    }
-    sort_rows(
-        &mut serialized,
-        list.order_by.as_deref().or(Some("-created_at")),
-        |membership, field| match field {
-            "created_at" => Some(json!(membership.created_at)),
-            "updated_at" => Some(json!(membership.updated_at)),
-            "role" => Some(json!(membership.role)),
-            _ => None,
-        },
-    );
-    let (items, total) = page(
-        &serialized,
-        ListParams {
+    let (items, total) = orbitid_identity::org_lists::OrgList {
+        page: ListParams {
             limit: list.limit,
             offset: list.offset,
             paginated: true,
         },
-    );
+        search: query.raw("query").map(str::trim).filter(|q| !q.is_empty()),
+        order_by: list.order_by.as_deref(),
+        backend: true,
+    }
+    .memberships(&state, &org, query.raw("role"), &user_ids)
+    .await?;
     Ok(json_response(list_response(to_value(items)?, total)))
 }
 

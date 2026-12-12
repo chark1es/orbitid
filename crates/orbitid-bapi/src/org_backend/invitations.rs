@@ -13,7 +13,7 @@ use orbitid_identity::org_domains::normalize_email;
 use orbitid_identity::org_serializers::{
     effective_invitation_status, serialize_organization_invitation,
 };
-use orbitid_identity::org_shared::{invitation_url, page, sort_rows, ListParams};
+use orbitid_identity::org_shared::{invitation_url, ListParams};
 use orbitid_identity::orgs::{create_organization_invitation, CreateInvitationInput};
 use serde::Deserialize;
 use serde_json::json;
@@ -45,40 +45,18 @@ async fn list(
 ) -> Result<Response> {
     let org = require_organization(&state, &id).await?;
     let list = query.list()?;
-    let status = query.raw("status").map(str::to_string);
-    let rows: Vec<OrganizationInvitationRow> =
-        sqlx::query_as("SELECT * FROM organization_invitations WHERE organization_id = $1")
-            .bind(&org.id)
-            .fetch_all(&state.pool)
-            .await?;
-    let mut serialized = Vec::with_capacity(rows.len());
-    for row in &rows {
-        serialized.push(serialize_organization_invitation(&state, row, true, None).await?);
-    }
-    if let Some(status) = &status {
-        serialized.retain(|invitation| status_name(invitation.status) == status);
-    }
-    if let Some(search) = query.raw("query").filter(|q| !q.is_empty()) {
-        serialized.retain(|invitation| invitation.email_address.contains(search));
-    }
-    sort_rows(
-        &mut serialized,
-        list.order_by.as_deref().or(Some("-created_at")),
-        |invitation, field| match field {
-            "created_at" => Some(json!(invitation.created_at)),
-            "updated_at" => Some(json!(invitation.updated_at)),
-            "email_address" => Some(json!(invitation.email_address)),
-            _ => None,
-        },
-    );
-    let (items, total) = page(
-        &serialized,
-        ListParams {
+    let (items, total) = orbitid_identity::org_lists::OrgList {
+        page: ListParams {
             limit: list.limit,
             offset: list.offset,
             paginated: true,
         },
-    );
+        search: query.raw("query").filter(|q| !q.is_empty()),
+        order_by: list.order_by.as_deref(),
+        backend: true,
+    }
+    .invitations(&state, &org, query.raw("status"))
+    .await?;
     Ok(json_response(list_response(to_value(items)?, total)))
 }
 

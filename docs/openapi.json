@@ -4,7 +4,7 @@
     "title": "OrbitID API",
     "version": "0.1.0",
     "summary": "Authentication, users, organizations, webhooks and OIDC for a self-hosted OrbitID instance.",
-    "description": "OrbitID exposes three surfaces on one origin.\n\n- **Frontend API** (`/v1/client/*`): for browsers. Authenticated by the httpOnly `__client` cookie, which is\n  created on first use. Never call it with a secret key.\n- **Backend API** (`/v1/*`): for your servers. Every request needs `Authorization: Bearer sk_...` with the\n  instance secret key. Responses include `private_metadata`.\n- **OAuth/OIDC provider** (`/oauth/*`, `/.well-known/*`): standard endpoints for third-party clients.\n\nAll JSON is snake_case, all timestamps are Unix epoch **milliseconds**, and every id is prefixed with its\nobject type (`user_...`, `sess_...`, `org_...`). Errors use the envelope described by the `ApiError` schema,\nexcept on the OAuth protocol endpoints, which answer with the standard `{ error, error_description }` shape.\nList endpoints on the Backend API return `{ data, total_count }` and accept `limit`, `offset` and `order_by`.\n\nRate-limited endpoints answer `429` with a `Retry-After` header in seconds. Sensitive flows (sign-in,\nsign-up, code verification, session-token minting) are limited per IP and per identifier.",
+    "description": "OrbitID exposes three surfaces on one origin.\n\n- **Frontend API** (`/v1/client/*`): for browsers. Authenticated by the httpOnly `__client` cookie, which is\n  created on first use. Never call it with a secret key.\n- **Backend API** (`/v1/*`): for your servers. Every request needs `Authorization: Bearer sk_...` with the\n  instance secret key. Responses include `private_metadata`.\n- **OAuth/OIDC provider** (`/oauth/*`, `/.well-known/*`): standard endpoints for third-party clients.\n\nAll JSON is snake_case, all timestamps are Unix epoch **milliseconds**, and every id is prefixed with its\nobject type (`user_...`, `sess_...`, `org_...`). Errors use the envelope described by the `ApiError` schema,\nexcept on the OAuth protocol endpoints, which answer with the standard `{ error, error_description }` shape.\nThe two recent activity projections under `/v1/stats/` return only `data`. Paginated Backend API lists return `{ data, total_count }` and accept `limit`, `offset` and `order_by`.\n\nRate-limited endpoints answer `429` with a `Retry-After` header in seconds. Sensitive flows (sign-in,\nsign-up, code verification, session-token minting) are limited per IP and per identifier.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -11403,6 +11403,7 @@
             "name": "locked",
             "in": "query",
             "required": false,
+            "description": "Filter by current lock status, excluding elapsed lockouts from locked=true.",
             "schema": {
               "type": "boolean"
             }
@@ -11411,7 +11412,7 @@
             "name": "mfa",
             "in": "query",
             "required": false,
-            "description": "Only users with (or without) an authenticator app.",
+            "description": "Filter by whether the user has a verified authenticator app or a verified phone reserved for a second factor.",
             "schema": {
               "type": "boolean"
             }
@@ -11689,6 +11690,7 @@
             "name": "locked",
             "in": "query",
             "required": false,
+            "description": "Filter by current lock status, excluding elapsed lockouts from locked=true.",
             "schema": {
               "type": "boolean"
             }
@@ -11697,6 +11699,7 @@
             "name": "mfa",
             "in": "query",
             "required": false,
+            "description": "Filter by whether the user has a verified authenticator app or a verified phone reserved for a second factor.",
             "schema": {
               "type": "boolean"
             }
@@ -16122,6 +16125,238 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/InstanceStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/v1/stats/recent_users": {
+      "get": {
+        "tags": [
+          "Instance"
+        ],
+        "summary": "Read the 5 newest users",
+        "operationId": "getRecentUsers",
+        "description": "Overview projection, newest first with ID as the tie-breaker. Returns up to 5 rows without pagination or an exact total.",
+        "security": [
+          {
+            "SecretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "maxItems": 5,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "image_url": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "label",
+                          "email",
+                          "image_url",
+                          "created_at"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/v1/stats/recent_sessions": {
+      "get": {
+        "tags": [
+          "Instance"
+        ],
+        "summary": "Read the 20 newest sessions",
+        "operationId": "getRecentSessions",
+        "description": "Overview projection, newest first with ID as the tie-breaker. Returns up to 20 rows without pagination or an exact total.",
+        "security": [
+          {
+            "SecretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "created_at": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "sign_in_method": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "impersonated": {
+                            "type": "boolean"
+                          },
+                          "second_factor_skipped_by_trusted_device": {
+                            "type": "boolean"
+                          },
+                          "public_user_data": {
+                            "type": "object",
+                            "properties": {
+                              "user_id": {
+                                "type": "string"
+                              },
+                              "first_name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "last_name": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "identifier": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "user_id",
+                              "first_name",
+                              "last_name",
+                              "identifier"
+                            ]
+                          },
+                          "latest_activity": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "is_mobile": {
+                                "type": "boolean"
+                              },
+                              "ip_address": {
+                                "type": "string"
+                              },
+                              "city": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "country": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "browser_name": {
+                                "type": "string"
+                              },
+                              "browser_version": {
+                                "type": "string"
+                              },
+                              "device_type": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "is_mobile",
+                              "ip_address",
+                              "city",
+                              "country",
+                              "browser_name",
+                              "browser_version",
+                              "device_type"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "created_at",
+                          "status",
+                          "sign_in_method",
+                          "impersonated",
+                          "second_factor_skipped_by_trusted_device",
+                          "public_user_data",
+                          "latest_activity"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
                 }
               }
             }
