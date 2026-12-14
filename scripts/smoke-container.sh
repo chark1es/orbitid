@@ -361,18 +361,12 @@ compose_logs() { compose logs --no-color orbitid 2>&1; }
 
 compose config >/dev/null && ok "docker-compose.yml resolves" || bad "docker-compose.yml does not resolve"
 scaled config >/dev/null && ok "docker-compose.scale.yml resolves" || bad "docker-compose.scale.yml does not resolve"
-# The image was built above; compose only has to start it.
-compose up -d >/dev/null
+compose up -d >/dev/null # The OrbitID image was built above; compose builds only the gosu-free Postgres.
 if wait_health 180; then ok "compose stack is healthy"; else bad "compose stack never became healthy"; compose logs >&2; exit 1; fi
 if wait_ready 90; then ok "compose stack is ready (database reached)"; else bad "compose /ready never answered"; compose logs >&2; fi
 assert_eq "$(compose ps --status running --format json 2>/dev/null | grep -c '"Service"')" "2" "compose runs both services"
 assert_eq "$(compose exec -T orbitid id -u)" "10001" "the compose server runs unprivileged"
-assert_eq "$(compose exec -T postgres id -un)" "postgres" "the compose Postgres runs as postgres, not root"
-if compose exec -T postgres test -e /usr/local/bin/gosu; then
-  bad "the compose Postgres image still ships gosu"
-else
-  ok "the compose Postgres image ships no gosu"
-fi
+assert_eq "$(compose exec -T postgres sh -c 'id -un; test -e /usr/local/bin/gosu || echo no-gosu' | xargs)" "postgres no-gosu" "the compose Postgres runs as postgres and ships no gosu"
 assert_eq "$(compose exec -T orbitid orbitid keys | awk -F': ' '/Secret key/ {print $2}' | xargs)" "$SECRET" "the CLI reports the configured secret key (documented docker exec command)"
 
 smoke_instance "$PG_BASE" compose_logs "$SECRET" "postgres"
