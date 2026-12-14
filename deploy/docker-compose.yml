@@ -1,4 +1,5 @@
-# OrbitID with Postgres, from the prebuilt image on GitHub Container Registry. Nothing is built here.
+# OrbitID with Postgres, from the prebuilt image on GitHub Container Registry. The only build here is a
+# two-line Postgres image derived from the official one (see the postgres service); OrbitID itself is pulled.
 #
 #   curl -fsSL https://raw.githubusercontent.com/chark1es/orbitid/main/scripts/install.sh | sh
 #
@@ -15,7 +16,17 @@
 # users, settings, signing keys and uploads all live in Postgres.
 services:
   postgres:
-    image: postgres:17-alpine
+    # The official image with gosu removed. The entrypoint uses gosu only to drop from root, and running as
+    # `postgres` from the start makes that unnecessary. gosu is built on an old Go release that scanners flag
+    # for stdlib CVEs gosu never reaches. Pinned to an exact tag so a stale local `17-alpine` is never reused.
+    build:
+      dockerfile_inline: |
+        FROM postgres:17.12-alpine3.25
+        RUN rm /usr/local/bin/gosu
+        USER postgres
+    # Built (from cache) on every `up`, so an updated FROM tag above takes effect without `--build`.
+    # `docker compose pull` skips this service; the build pulls the base image.
+    pull_policy: build
     restart: unless-stopped
     environment:
       POSTGRES_USER: orbitid

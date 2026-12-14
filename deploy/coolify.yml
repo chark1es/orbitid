@@ -1,6 +1,6 @@
 # OrbitID for Coolify, as a "Docker Compose" resource: paste this file into a "Docker Compose Empty"
 # resource, or point a Git-based Docker Compose resource at /deploy/coolify.yml. It pulls the prebuilt image
-# from GitHub Container Registry; nothing is built.
+# from GitHub Container Registry; the only build is a two-line Postgres image derived from the official one.
 #
 # Coolify fills in the magic variables below on the first deploy and keeps them across redeploys
 # (https://coolify.io/docs/knowledge-base/docker/compose):
@@ -17,7 +17,15 @@
 # exactly one proxy hop for the client address and scheme.
 services:
   postgres:
-    image: postgres:17-alpine
+    # The official image with gosu removed. The entrypoint uses gosu only to drop from root, and running as
+    # `postgres` from the start makes that unnecessary. gosu is built on an old Go release that scanners flag
+    # for stdlib CVEs gosu never reaches. Pinned to an exact tag so a stale cached `17-alpine` is never reused.
+    build:
+      dockerfile_inline: |
+        FROM postgres:17.12-alpine3.25
+        RUN rm /usr/local/bin/gosu
+        USER postgres
+    pull_policy: build
     restart: unless-stopped
     environment:
       POSTGRES_USER: orbitid

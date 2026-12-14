@@ -361,12 +361,12 @@ compose_logs() { compose logs --no-color orbitid 2>&1; }
 
 compose config >/dev/null && ok "docker-compose.yml resolves" || bad "docker-compose.yml does not resolve"
 scaled config >/dev/null && ok "docker-compose.scale.yml resolves" || bad "docker-compose.scale.yml does not resolve"
-# The image was built above; compose only has to start it.
-compose up -d >/dev/null
+compose up -d >/dev/null # The OrbitID image was built above; compose builds only the gosu-free Postgres.
 if wait_health 180; then ok "compose stack is healthy"; else bad "compose stack never became healthy"; compose logs >&2; exit 1; fi
 if wait_ready 90; then ok "compose stack is ready (database reached)"; else bad "compose /ready never answered"; compose logs >&2; fi
 assert_eq "$(compose ps --status running --format json 2>/dev/null | grep -c '"Service"')" "2" "compose runs both services"
 assert_eq "$(compose exec -T orbitid id -u)" "10001" "the compose server runs unprivileged"
+assert_eq "$(compose exec -T postgres sh -c 'id -un; test -e /usr/local/bin/gosu || echo no-gosu' | xargs)" "postgres no-gosu" "the compose Postgres runs as postgres and ships no gosu"
 assert_eq "$(compose exec -T orbitid orbitid keys | awk -F': ' '/Secret key/ {print $2}' | xargs)" "$SECRET" "the CLI reports the configured secret key (documented docker exec command)"
 
 smoke_instance "$PG_BASE" compose_logs "$SECRET" "postgres"
@@ -444,7 +444,7 @@ fi
 # ORBITID_TRUST_PROXY=1 is set by the scale file.
 say "scaled replicas: trusted proxy headers"
 direct_id="$(printf '%s\n' "$replica_ids" | head -1)"
-if "$DOCKER" run --rm --network "container:$direct_id" --entrypoint wget postgres:17-alpine \
+if "$DOCKER" run --rm --network "container:$direct_id" --entrypoint wget postgres:17.12-alpine3.25 \
   -S -O /dev/null \
   --header='content-type: application/json' \
   --header='x-forwarded-for: 198.51.100.7' \
@@ -476,7 +476,7 @@ cookie="$(awk '
 ' "$WORKDIR/scaled.jar")"
 if [[ -n "$cookie" ]]; then
   for id in $replica_ids; do
-    if "$DOCKER" run --rm --network "container:$id" --entrypoint wget postgres:17-alpine \
+    if "$DOCKER" run --rm --network "container:$id" --entrypoint wget postgres:17.12-alpine3.25 \
       -q -O /dev/null --header="cookie: $cookie" http://127.0.0.1:4000/v1/client/me; then
       ok "the session created through the load balancer is valid on replica ${id:0:12}"
     else

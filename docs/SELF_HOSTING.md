@@ -16,7 +16,11 @@ which carries no instance data and which `ORBITID_UPDATE_CHECK=false` turns off
 
 ## Deploy the prebuilt image
 
-These run the published image (`ghcr.io/chark1es/orbitid`) and build nothing. The repository's own
+These run the published image (`ghcr.io/chark1es/orbitid`). The only thing they build is the Postgres
+service: the official `postgres` image, pinned to an exact tag, with `gosu` removed and running as the
+`postgres` user from the start. gosu only drops root, but it is built on an old Go release that image
+scanners flag for many stdlib CVEs. To pick up a newer Postgres image, update the `FROM` tag and run
+`docker compose up -d`. The repository's own
 `docker-compose.yml`, described in the next section, builds the checkout instead and is meant for development.
 
 ### One-line install
