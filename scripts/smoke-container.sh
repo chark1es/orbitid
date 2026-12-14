@@ -367,6 +367,12 @@ if wait_health 180; then ok "compose stack is healthy"; else bad "compose stack 
 if wait_ready 90; then ok "compose stack is ready (database reached)"; else bad "compose /ready never answered"; compose logs >&2; fi
 assert_eq "$(compose ps --status running --format json 2>/dev/null | grep -c '"Service"')" "2" "compose runs both services"
 assert_eq "$(compose exec -T orbitid id -u)" "10001" "the compose server runs unprivileged"
+assert_eq "$(compose exec -T postgres id -un)" "postgres" "the compose Postgres runs as postgres, not root"
+if compose exec -T postgres test -e /usr/local/bin/gosu; then
+  bad "the compose Postgres image still ships gosu"
+else
+  ok "the compose Postgres image ships no gosu"
+fi
 assert_eq "$(compose exec -T orbitid orbitid keys | awk -F': ' '/Secret key/ {print $2}' | xargs)" "$SECRET" "the CLI reports the configured secret key (documented docker exec command)"
 
 smoke_instance "$PG_BASE" compose_logs "$SECRET" "postgres"
@@ -444,7 +450,7 @@ fi
 # ORBITID_TRUST_PROXY=1 is set by the scale file.
 say "scaled replicas: trusted proxy headers"
 direct_id="$(printf '%s\n' "$replica_ids" | head -1)"
-if "$DOCKER" run --rm --network "container:$direct_id" --entrypoint wget postgres:17-alpine \
+if "$DOCKER" run --rm --network "container:$direct_id" --entrypoint wget postgres:17.12-alpine3.25 \
   -S -O /dev/null \
   --header='content-type: application/json' \
   --header='x-forwarded-for: 198.51.100.7' \
@@ -476,7 +482,7 @@ cookie="$(awk '
 ' "$WORKDIR/scaled.jar")"
 if [[ -n "$cookie" ]]; then
   for id in $replica_ids; do
-    if "$DOCKER" run --rm --network "container:$id" --entrypoint wget postgres:17-alpine \
+    if "$DOCKER" run --rm --network "container:$id" --entrypoint wget postgres:17.12-alpine3.25 \
       -q -O /dev/null --header="cookie: $cookie" http://127.0.0.1:4000/v1/client/me; then
       ok "the session created through the load balancer is valid on replica ${id:0:12}"
     else

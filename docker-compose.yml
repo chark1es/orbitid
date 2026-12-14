@@ -7,7 +7,18 @@
 # which is what makes several replicas possible (see docker-compose.scale.yml).
 services:
   postgres:
-    image: postgres:17-alpine
+    # The official image with gosu removed. The entrypoint uses gosu only to drop from root, and running as
+    # `postgres` from the start makes that unnecessary. gosu is built on an old Go release that scanners flag
+    # for stdlib CVEs gosu never reaches. Pinned to an exact tag so a stale local `17-alpine` is never reused;
+    # bump it for OS security fixes.
+    build:
+      dockerfile_inline: |
+        FROM postgres:17.12-alpine3.25
+        RUN rm /usr/local/bin/gosu
+        USER postgres
+    # Built (from cache) on every `up`, so a new FROM tag above takes effect without `--build`.
+    # `docker compose pull` skips this service; the build pulls the base image.
+    pull_policy: build
     restart: unless-stopped
     environment:
       POSTGRES_USER: orbitid
