@@ -58,14 +58,13 @@ pub fn backend_router() -> Router<AppState> {
 }
 
 /// Paths whose CORS is answered by the OIDC policy instead of the Frontend API.
-const CORS_PUBLIC: [&str; 8] = [
+const CORS_PUBLIC: [&str; 7] = [
     "/oauth/jwks",
     "/oauth/token",
     "/oauth/userinfo",
     "/oauth/revoke",
     "/oauth/introspect",
     "/oauth/device_authorization",
-    "/oauth/end_session",
     "/.well-known/jwks.json",
 ];
 

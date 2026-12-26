@@ -372,3 +372,35 @@ async fn discovery_reports_a_complete_document() {
         .is_some_and(|scopes| scopes.iter().any(|scope| scope == "openid")));
     server.close().await;
 }
+
+#[tokio::test]
+async fn requires_id_token_and_subject_binding_and_handles_key_rollover() {
+    let ctx = test_state().await;
+    let server = start_oidc_server(OidcServerOptions::default())
+        .await
+        .unwrap();
+    let mut cfg = custom_oidc(&server);
+    cfg["issuer"] = json!("https://other.example");
+    configure(&ctx.state, "custom_acme", cfg).await;
+    assert!(get_oauth_adapter(&ctx.state, "custom_acme").await.is_err());
+    cfg = custom_oidc(&server);
+    cfg["issuer"] = json!(server.issuer);
+    configure(&ctx.state, "custom_acme", cfg).await;
+    let (adapter, stored) = drive(&ctx.state, "custom_acme").await;
+    let exchange = || {
+        adapter.exchange_code(ExchangeInput {
+            code: "test-code",
+            code_verifier: &stored.code_verifier,
+            nonce: stored.nonce.as_deref(),
+        })
+    };
+    server.set_raw_id_token(Some(String::new()));
+    assert!(exchange().await.is_err());
+    server.set_raw_id_token(None);
+    let tokens = exchange().await.unwrap();
+    server.set_userinfo(Some(json!({"sub":"other"})));
+    assert!(adapter.fetch_profile(&tokens).await.is_err());
+    server.rotate_key(orbitid_federation::test_support::make_key_pair("rotated").unwrap());
+    assert!(exchange().await.is_ok());
+    server.close().await;
+}

@@ -1,7 +1,6 @@
 //! RP-initiated logout (`end_session_endpoint`), ported from
 //! `services/oidc/logout.ts`.
 
-use orbitid_core::models::SessionRow;
 use orbitid_core::state::AppState;
 use serde_json::Value;
 
@@ -9,7 +8,6 @@ use orbitid_credentials::jwt::{
     decode_jwt_payload, verify_jws, Jwk, JwkError, JwkSet, JwsAlgorithm, VerifyOptions,
 };
 use orbitid_credentials::keys::get_jwks;
-use orbitid_identity::sessions::end_session;
 
 use super::applications::{
     assert_post_logout_redirect_uri, get_application_by_client_id, ApplicationRow,
@@ -30,6 +28,7 @@ pub struct LogoutResult {
     pub redirect_to: String,
     pub application: Option<ApplicationRow>,
     pub session_id: Option<String>,
+    pub subject: Option<String>,
 }
 
 struct HintClaims {
@@ -95,7 +94,7 @@ async fn verify_hint(
     match verified {
         Ok(_) => {}
         // An expired-but-correctly-signed hint is deliberately accepted.
-        Err(JwkError::Expired) | Err(JwkError::NotYetValid) => {}
+        Err(JwkError::Expired) => {}
         Err(_) => {
             return Err(OAuthError::invalid_request(
                 "id_token_hint is not a token signed by this instance",
@@ -110,11 +109,20 @@ async fn verify_hint(
             "id_token_hint was issued by another issuer",
         ));
     }
+    // OrbitID emits at_hash on every ID token, never on access or session tokens.
+    if !payload["at_hash"].is_string()
+        || !payload["aud"].is_string()
+        || !payload["sub"].is_string()
+        || !payload["iat"].is_number()
+        || !payload["exp"].is_number()
+    {
+        return Err(OAuthError::invalid_request("Expected an OrbitID ID token"));
+    }
     Ok(claims_of(&payload))
 }
 
 /// `GET/POST /oauth/end_session`.
-pub async fn end_session_at_provider(
+pub(crate) async fn prepare_logout(
     state: &AppState,
     input: LogoutInput,
 ) -> std::result::Result<LogoutResult, OAuthError> {
@@ -183,23 +191,6 @@ pub async fn end_session_at_provider(
         .and_then(|claims| claims.sid.clone())
         .filter(|value| !value.is_empty());
     let subject = claims.as_ref().and_then(|claims| claims.sub.clone());
-    if let (Some(session_id), Some(subject)) = (session_id.as_deref(), subject.as_deref()) {
-        let session = sqlx::query_as::<_, SessionRow>("SELECT * FROM sessions WHERE id = $1")
-            .bind(session_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(orbitid_core::OrbitError::from)
-            .map_err(map_error)?;
-        // Only end a session the hint actually describes.
-        if let Some(session) = session.filter(|session| session.user_id == subject) {
-            // `end_session` already revokes the session's grants in the same
-            // transaction (status, grants, client pointer and event).
-            end_session(state, &session, "ended")
-                .await
-                .map_err(map_error)?;
-        }
-    }
-
     if input
         .post_logout_redirect_uri
         .as_deref()
@@ -212,7 +203,8 @@ pub async fn end_session_at_provider(
     Ok(LogoutResult {
         redirect_to,
         application,
-        session_id: session_id.clone(),
+        session_id,
+        subject,
     })
 }
 

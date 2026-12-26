@@ -72,7 +72,10 @@ impl std::fmt::Debug for BasicAuthorization {
 pub fn parse_basic_authorization(header: Option<&str>) -> Option<BasicAuthorization> {
     use base64::Engine;
     let header = header?;
-    let encoded = header.strip_prefix("Basic ")?;
+    let (scheme, encoded) = header.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("Basic") {
+        return None;
+    }
     let decoded = base64::engine::general_purpose::STANDARD
         .decode(encoded.trim())
         .ok()?;
@@ -109,6 +112,16 @@ pub async fn authenticate_client(
     client_secret: Option<&str>,
 ) -> std::result::Result<ApplicationRow, OAuthError> {
     let basic = parse_basic_authorization(authorization);
+    if authorization.is_some() && basic.is_none() {
+        return Err(OAuthError::invalid_client("Invalid client authorization"));
+    }
+    if let Some(basic) = &basic {
+        if client_secret.is_some() || client_id.is_some_and(|id| id != basic.client_id) {
+            return Err(OAuthError::invalid_request(
+                "Conflicting client credentials",
+            ));
+        }
+    }
     let id = match (&basic, client_id) {
         (Some(basic), _) => Some(basic.client_id.clone()),
         (None, Some(id)) if !id.is_empty() => Some(id.to_string()),
@@ -160,10 +173,13 @@ pub fn assert_redirect_uri(
         return Err(OAuthError::invalid_request("redirect_uri is required"));
     };
     let registered = &app.redirect_uris.0;
+    // Native registrations opt into a dynamic port with a portless
+    // loopback URI and mandatory PKCE. A registered port stays exact.
     if registered.iter().any(|uri| uri == redirect_uri)
-        || registered
-            .iter()
-            .any(|uri| loopback_redirect_match(uri, redirect_uri))
+        || ((app.is_public || app.pkce_required)
+            && registered
+                .iter()
+                .any(|uri| loopback_redirect_match(uri, redirect_uri)))
     {
         return Ok(redirect_uri.to_string());
     }
@@ -177,11 +193,7 @@ pub fn assert_post_logout_redirect_uri(
     redirect_uri: &str,
 ) -> std::result::Result<String, OAuthError> {
     let registered = &app.post_logout_redirect_uris.0;
-    if registered.iter().any(|uri| uri == redirect_uri)
-        || registered
-            .iter()
-            .any(|uri| loopback_redirect_match(uri, redirect_uri))
-    {
+    if registered.iter().any(|uri| uri == redirect_uri) {
         return Ok(redirect_uri.to_string());
     }
     Err(OAuthError::invalid_request(

@@ -25,6 +25,8 @@ pub(super) struct EnterpriseFlow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) action_complete_redirect_url: Option<String>,
     pub(super) connection_id: String,
+    pub(super) issuer: Option<String>,
+    pub(super) require_iss: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) browser_hash: Option<String>,
 }
@@ -196,6 +198,8 @@ pub(super) async fn flow_from_query(
             redirect_url: redirect,
             action_complete_redirect_url: action_complete,
             connection_id: connection.id.clone(),
+            issuer: None,
+            require_iss: false,
             browser_hash: Some(browser_hash),
         },
         nonce,

@@ -9,7 +9,8 @@ use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
-use jsonwebtoken::jwk::{Jwk, JwkSet};
+use jsonwebtoken::errors::ErrorKind;
+use jsonwebtoken::jwk::{Jwk, JwkSet, KeyOperations, PublicKeyUse};
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Header, Validation};
 use orbitid_core::error::{error_codes, OrbitError};
 use orbitid_core::safe_fetch::{safe_fetch, SafeFetchOptions};
@@ -27,6 +28,14 @@ pub const ACCEPTED_ALGORITHMS: [Algorithm; 4] = [
     Algorithm::PS256,
     Algorithm::EdDSA,
 ];
+
+/// Metadata may narrow the local allowlist but cannot add algorithms.
+pub(crate) fn advertised_algorithms(methods: Option<&[String]>) -> Vec<Algorithm> {
+    ACCEPTED_ALGORITHMS
+        .into_iter()
+        .filter(|alg| methods.is_none_or(|list| list.contains(&format!("{alg:?}"))))
+        .collect()
+}
 
 /// `jose`'s `decodeJwt`: base64url payload decoded without verifying anything.
 pub fn decode_claims(token: &str) -> Result<Value, OrbitError> {
@@ -65,6 +74,14 @@ fn cache_ttl() -> Duration {
     Duration::from_secs(5 * 60)
 }
 
+fn cached_jwks(uri: &str) -> Option<JwkSet> {
+    let guard = cache().read().ok()?;
+    guard
+        .get(uri)
+        .filter(|entry| entry.expires_at > Instant::now())
+        .map(|entry| entry.set.clone())
+}
+
 /// Loads a provider's JWKS through the SSRF guard. `force_refresh` bypasses the
 /// cache once, which is what the adapters do after a signature failure to survive
 /// a normal key rotation.
@@ -74,12 +91,8 @@ pub async fn remote_jwks(
     force_refresh: bool,
 ) -> Result<JwkSet, OrbitError> {
     if !force_refresh {
-        if let Ok(guard) = cache().read() {
-            if let Some(cached) = guard.get(uri) {
-                if cached.expires_at > Instant::now() {
-                    return Ok(cached.set.clone());
-                }
-            }
+        if let Some(cached) = cached_jwks(uri) {
+            return Ok(cached);
         }
     }
     let host = Url::parse(uri)
@@ -106,12 +119,20 @@ pub async fn remote_jwks(
             ),
         ));
     }
-    let set: JwkSet = serde_json::from_str(&response.body).map_err(|_| {
-        OrbitError::bad_request(
-            error_codes::FORM_PARAM_FORMAT_INVALID,
-            format!("The key set at {host} has no keys"),
-        )
-    })?;
+    // RFC 7517 §5: an unrelated key type must not disable usable keys.
+    #[derive(serde::Deserialize)]
+    struct Document {
+        keys: Vec<Value>,
+    }
+    let doc: Document = serde_json::from_str(&response.body)
+        .map_err(|_| callback_error("Invalid identity provider key set"))?;
+    let set = JwkSet {
+        keys: doc
+            .keys
+            .into_iter()
+            .filter_map(|v| serde_json::from_value(v).ok())
+            .collect(),
+    };
     if set.keys.is_empty() {
         return Err(OrbitError::bad_request(
             error_codes::FORM_PARAM_FORMAT_INVALID,
@@ -136,70 +157,147 @@ fn header_of(token: &str) -> Result<Header, OrbitError> {
     })
 }
 
-/// Claim checks matching `jose`'s `jwtVerify` (`jwt_claims_set.js`): `jsonwebtoken`
-/// silently skips unparseable optional time claims and accepts an `iss` array.
-fn claims_are_valid(
-    claims: &Value,
-    issuer: Option<&str>,
-    audience: &str,
-    leeway_seconds: u64,
-) -> bool {
-    let Some(map) = claims.as_object() else {
-        return false;
-    };
-    if let Some(issuer) = issuer {
-        if map.get("iss").and_then(Value::as_str) != Some(issuer) {
-            return false;
-        }
-    }
-    let audience_ok = match map.get("aud") {
-        Some(Value::String(value)) => value == audience,
-        Some(Value::Array(values)) => values.iter().any(|value| value.as_str() == Some(audience)),
-        _ => false,
-    };
-    if !audience_ok {
-        return false;
-    }
-    let now = (crate::http::now_ms() / 1000) as f64;
-    let tolerance = leeway_seconds as f64;
-    // `iat`, when present, must be a number (no age check without `maxTokenAge`).
-    if matches!(map.get("iat"), Some(value) if !value.is_number()) {
-        return false;
-    }
-    if let Some(nbf) = map.get("nbf") {
-        match nbf.as_f64() {
-            Some(nbf) if nbf <= now + tolerance => {}
-            _ => return false,
-        }
-    }
-    if let Some(exp) = map.get("exp") {
-        match exp.as_f64() {
-            Some(exp) if exp > now - tolerance => {}
-            _ => return false,
-        }
-    }
-    true
+/// OIDC Core §3.1.3.7. No additional audience is trusted by the client
+/// configuration. A one-element array and a string are equivalent.
+pub(crate) struct IdTokenPolicy<'a> {
+    pub issuer: &'a str,
+    pub audience: &'a str,
+    pub leeway: u64,
+    pub nonce: Option<&'a str>,
 }
 
-fn key_candidates<'a>(set: &'a JwkSet, header: &Header) -> Vec<&'a Jwk> {
-    set.keys
-        .iter()
-        .filter(|jwk| match (&header.kid, &jwk.common.key_id) {
-            (Some(kid), Some(candidate)) => kid == candidate,
-            (Some(_), None) => false,
-            (None, _) => true,
-        })
-        .filter(|jwk| match jwk.common.key_algorithm {
-            Some(algorithm) => algorithm.to_string() == format!("{:?}", header.alg),
-            None => true,
-        })
-        .collect()
+enum Failure {
+    Key,
+    Claims,
+    Nonce,
 }
 
-/// Verifies an ID token against a JWKS. When `nonce` is set the token must repeat it.
-///
-/// A failed signature check is final here; callers that want the key-rotation
-/// retry call this twice with a fresh key set.
+impl Failure {
+    fn error(self) -> OrbitError {
+        callback_error(match self {
+            Self::Nonce => "The identity provider returned an ID token whose nonce did not match",
+            _ => "The identity provider returned an ID token that could not be verified",
+        })
+    }
+}
+
+impl IdTokenPolicy<'_> {
+    fn decode(&self, token: &str, key: &DecodingKey, alg: Algorithm) -> Result<Value, Failure> {
+        let mut validation = Validation::new(alg);
+        validation.set_required_spec_claims(&["iss", "aud", "sub", "exp"]);
+        validation.set_issuer(&[self.issuer]);
+        validation.set_audience(&[self.audience]);
+        validation.leeway = self.leeway;
+        validation.validate_nbf = true;
+        let claims = decode::<Value>(token, key, &validation)
+            .map_err(|e| match e.kind() {
+                ErrorKind::InvalidSignature | ErrorKind::InvalidAlgorithm => Failure::Key,
+                _ => Failure::Claims,
+            })?
+            .claims;
+
+        // jsonwebtoken accepts issuer arrays and any matching audience. OIDC
+        // also requires iat, a nonempty subject and a strict expiration bound.
+        let now = (crate::http::now_ms() / 1000) as f64;
+        let skew = self.leeway as f64;
+        let aud = match &claims["aud"] {
+            Value::Array(values) if values.len() == 1 => values[0].as_str(),
+            value => value.as_str(),
+        };
+        if self.issuer.is_empty()
+            || self.audience.is_empty()
+            || claims["iss"].as_str() != Some(self.issuer)
+            || claims["sub"]
+                .as_str()
+                .is_none_or(|s| s.is_empty() || s.len() > 255 || !s.is_ascii())
+            || aud != Some(self.audience)
+            || claims
+                .get("azp")
+                .is_some_and(|v| v.as_str() != Some(self.audience))
+            || claims["iat"].as_f64().is_none_or(|iat| iat > now + skew)
+            || claims["exp"].as_f64().is_none_or(|exp| exp <= now - skew)
+            || claims.get("nbf").is_some_and(|v| !v.is_number())
+        {
+            return Err(Failure::Claims);
+        }
+        if self
+            .nonce
+            .is_some_and(|nonce| nonce.is_empty() || claims["nonce"].as_str() != Some(nonce))
+        {
+            return Err(Failure::Nonce);
+        }
+        Ok(claims)
+    }
+
+    fn verify(&self, set: &JwkSet, token: &str, header: &Header) -> Result<Value, Failure> {
+        for jwk in set.keys.iter().filter(|key| signing_key(key, header)) {
+            let Ok(key) = DecodingKey::from_jwk(jwk) else {
+                continue;
+            };
+            match self.decode(token, &key, header.alg) {
+                Err(Failure::Key) => continue,
+                result => return result,
+            }
+        }
+        Err(Failure::Key)
+    }
+
+    /// Retry once on a key miss or signature mismatch with a cached set.
+    /// Claim failures never cause a second network request.
+    pub(crate) async fn remote(
+        &self,
+        state: Option<&AppState>,
+        uri: &str,
+        token: &str,
+        algorithms: &[Algorithm],
+    ) -> Result<Value, OrbitError> {
+        let header = header_of(token)?;
+        if !ACCEPTED_ALGORITHMS.contains(&header.alg) || !algorithms.contains(&header.alg) {
+            return Err(Failure::Claims.error());
+        }
+        if let Some(set) = cached_jwks(uri) {
+            match self.verify(&set, token, &header) {
+                Err(Failure::Key) => (),
+                result => return result.map_err(Failure::error),
+            }
+        }
+        let set = remote_jwks(state, uri, true)
+            .await
+            .map_err(|_| Failure::Key.error())?;
+        self.verify(&set, token, &header).map_err(Failure::error)
+    }
+
+    /// LINE web login uses a client-specific symmetric key, never a JWKS key.
+    pub(crate) fn line_web(&self, token: &str, secret: &str) -> Result<Value, OrbitError> {
+        if secret.is_empty() {
+            return Err(Failure::Key.error());
+        }
+        self.decode(
+            token,
+            &DecodingKey::from_secret(secret.as_bytes()),
+            Algorithm::HS256,
+        )
+        .map_err(Failure::error)
+    }
+}
+
+fn signing_key(jwk: &Jwk, header: &Header) -> bool {
+    let common = &jwk.common;
+    header
+        .kid
+        .as_ref()
+        .is_none_or(|kid| common.key_id.as_ref() == Some(kid))
+        && matches!(common.public_key_use, None | Some(PublicKeyUse::Signature))
+        && common
+            .key_operations
+            .as_ref()
+            .is_none_or(|ops| ops.contains(&KeyOperations::Verify))
+        && common
+            .key_algorithm
+            .is_none_or(|alg| alg.to_string() == format!("{:?}", header.alg))
+}
+
+/// Verify against a caller-supplied set, without fetching keys.
 pub fn verify_id_token(
     set: &JwkSet,
     token: &str,
@@ -210,50 +308,16 @@ pub fn verify_id_token(
 ) -> Result<Value, OrbitError> {
     let header = header_of(token)?;
     if !ACCEPTED_ALGORITHMS.contains(&header.alg) {
-        return Err(callback_error(
-            "The identity provider returned an ID token that could not be verified",
-        ));
+        return Err(Failure::Claims.error());
     }
-    let candidates = key_candidates(set, &header);
-    if candidates.is_empty() {
-        return Err(callback_error(
-            "The identity provider returned an ID token that could not be verified",
-        ));
+    IdTokenPolicy {
+        issuer: issuer.unwrap_or_default(),
+        audience,
+        leeway: leeway_seconds,
+        nonce,
     }
-
-    // Signature and algorithm are checked by `jsonwebtoken`; every claim is checked by
-    // `claims_are_valid` below.
-    let mut validation = Validation::new(header.alg);
-    validation.required_spec_claims.clear();
-    validation.validate_exp = false;
-    validation.validate_nbf = false;
-    validation.validate_aud = false;
-
-    let issuer = issuer.filter(|value| !value.is_empty());
-    for jwk in candidates {
-        let Ok(key) = DecodingKey::from_jwk(jwk) else {
-            continue;
-        };
-        let Ok(decoded) = decode::<Value>(token, &key, &validation) else {
-            continue;
-        };
-        if !claims_are_valid(&decoded.claims, issuer, audience, leeway_seconds) {
-            return Err(callback_error(
-                "The identity provider returned an ID token that could not be verified",
-            ));
-        }
-        if let Some(nonce) = nonce {
-            if decoded.claims.get("nonce").and_then(Value::as_str) != Some(nonce) {
-                return Err(callback_error(
-                    "The identity provider returned an ID token whose nonce did not match",
-                ));
-            }
-        }
-        return Ok(decoded.claims);
-    }
-    Err(callback_error(
-        "The identity provider returned an ID token that could not be verified",
-    ))
+    .verify(set, token, &header)
+    .map_err(Failure::error)
 }
 
 /// Signs an ES256 JWT with a PKCS#8 (`.p8`) private key. Used for Apple's client secret.

@@ -173,7 +173,10 @@ pub(super) fn url_shape(raw: &str, param: &str) -> Result<(), OrbitError> {
     Ok(())
 }
 
-pub(super) fn assert_social_providers(settings: &InstanceSettings) -> Result<(), OrbitError> {
+pub(super) fn assert_social_providers(
+    settings: &InstanceSettings,
+    previous: Option<&InstanceSettings>,
+) -> Result<(), OrbitError> {
     for (key, provider) in &settings.social {
         if !provider.enabled {
             continue;
@@ -244,14 +247,20 @@ pub(super) fn assert_social_providers(settings: &InstanceSettings) -> Result<(),
                     format!("{param} is an OAuth 2.0 provider and needs a userinfoUrl to read the profile."),
                 ));
             }
+            // Legacy manual providers must be repaired before use or edit,
+            // but must not block changes to unrelated settings.
             if discovery.is_empty()
+                && previous.and_then(|old| old.social.get(key)) != Some(provider)
                 && provider.protocol != Some(crate::settings::types::SocialProtocol::Oauth2)
-                && !userinfo
-                && !jwks
+                && (!jwks
+                    || provider
+                        .issuer
+                        .as_deref()
+                        .is_none_or(|v| v.trim().is_empty()))
             {
                 return Err(invalid(
                     &param,
-                    format!("{param} needs a userinfoUrl or a jwksUrl to identify the user."),
+                    format!("{param} needs both issuer and jwksUrl for manual OIDC."),
                 ));
             }
         }

@@ -106,6 +106,14 @@ fn redirect_uri_problem(value: &str) -> Option<&'static str> {
     let Ok(url) = url::Url::parse(value) else {
         return Some("must be a valid absolute URL");
     };
+    if !url.username().is_empty() || url.password().is_some() {
+        return Some("must not contain user credentials");
+    }
+    if url.scheme() == "http"
+        && !matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    {
+        return Some("must use HTTPS outside loopback");
+    }
     if UNSAFE_REDIRECT_SCHEMES.contains(&url.scheme()) {
         return Some("must not use a javascript:, data:, vbscript:, file:, blob: or about: URL");
     }
@@ -496,6 +504,8 @@ mod tests {
             "data:text/html,hi",
             "file:///etc/passwd",
             "https://app.example.com/callback#done",
+            "http://app.example.com/callback",
+            "https://user@app.example.com/callback",
         ] {
             assert!(redirect_uri_problem(bad).is_some(), "{bad}");
         }

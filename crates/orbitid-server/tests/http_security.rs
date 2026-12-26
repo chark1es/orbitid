@@ -155,3 +155,26 @@ async fn oversized_streamed_bodies_are_refused() {
         .expect("router");
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
 }
+
+#[tokio::test]
+async fn navigation_endpoints_disallow_cors_even_from_a_frontend_origin() {
+    let app = test_app_state_with(EnvOverrides::default()).await;
+    let router = orbitid_server::build_app(app.app_state());
+    for path in ["/oauth/authorize", "/oauth/end_session"] {
+        for method in ["GET", "POST", "OPTIONS"] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("origin", "http://localhost:3000")
+                .body(Body::empty())
+                .unwrap();
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert!(!response
+                .headers()
+                .contains_key("access-control-allow-origin"));
+            assert!(!response
+                .headers()
+                .contains_key("access-control-allow-credentials"));
+        }
+    }
+}

@@ -309,6 +309,7 @@ pub async fn poll_device_code_with_hooks(
             application,
             user: &user,
             scopes: &scopes,
+            refresh_scopes: &scopes,
             family: &family,
             nonce: None,
             session_id: None,

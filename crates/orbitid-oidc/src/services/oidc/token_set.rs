@@ -73,6 +73,8 @@ pub struct TokenSetInput<'a> {
     pub application: &'a ApplicationRow,
     pub user: &'a UserRow,
     pub scopes: &'a [String],
+    /// RFC 6749 §6: a narrowed access token does not narrow the refresh grant.
+    pub refresh_scopes: &'a [String],
     pub family: &'a str,
     pub nonce: Option<&'a str>,
     pub session_id: Option<&'a str>,
@@ -221,7 +223,11 @@ pub async fn plan_token_set(
     };
 
     let mut refresh = None;
-    if input.scopes.iter().any(|value| value == "offline_access") {
+    if input
+        .refresh_scopes
+        .iter()
+        .any(|value| value == "offline_access")
+    {
         if let Some(existing) = input.reuse_refresh_token {
             set.refresh_token = Some(existing.to_string());
         } else {
@@ -238,7 +244,7 @@ pub async fn plan_token_set(
                 application_id: input.application.id.clone(),
                 user_id: input.user.id.clone(),
                 token_hash: sha256(&refresh_token),
-                scopes: scope.clone(),
+                scopes: input.refresh_scopes.join(" "),
                 redirect_uri: None,
                 code_challenge: None,
                 code_challenge_method: None,
@@ -257,6 +263,7 @@ pub async fn plan_token_set(
         let claims = build_id_token_claims(
             state,
             super::claims::IdTokenInput {
+                is_refresh: input.refresh.is_some() || input.reuse_refresh_token.is_some(),
                 user: input.user,
                 application: input.application,
                 scopes: input.scopes,

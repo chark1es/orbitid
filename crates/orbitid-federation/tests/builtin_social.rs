@@ -90,6 +90,22 @@ async fn social_adapters_match_arctic_wire_shapes() {
     let _guard = SEAM.lock().await;
     let ctx = test_state().await;
     let mut routes = HashMap::new();
+    let key = orbitid_federation::test_support::make_key_pair("google").unwrap();
+    let (n, e) = orbitid_federation::test_support::rsa_jwk_parts(&key.key).unwrap();
+    let now = orbitid_federation::http::now_ms() / 1000;
+    let id_token = jsonwebtoken::encode(
+        &jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256),
+        &json!({"iss":"https://accounts.google.com", "aud":"google-id", "iat":now, "exp":now+600, "sub":"g-1", "nonce":"n-google"}),
+        &jsonwebtoken::EncodingKey::from_rsa_pem(key.private_key_pem.as_bytes()).unwrap()
+    ).unwrap();
+    routes.insert(
+        "https://www.googleapis.com/oauth2/v3/certs".into(),
+        (
+            200,
+            json!({"keys":[{"kty":"unknown"}, {"kty":"RSA","n":n,"e":e,"alg":"RS256"}]})
+                .to_string(),
+        ),
+    );
     routes.insert(
         "https://oauth2.googleapis.com/token".to_string(),
         (
@@ -98,7 +114,7 @@ async fn social_adapters_match_arctic_wire_shapes() {
                 "access_token": "google-access",
                 "expires_in": 3600,
                 "scope": "openid email",
-                "id_token": "unused-for-google-profile",
+                "id_token": id_token,
                 "token_type": "Bearer",
             })
             .to_string(),
@@ -202,7 +218,7 @@ async fn social_adapters_match_arctic_wire_shapes() {
             state: "state-g",
             code_verifier: "verifier-verifier-verifier-verifier-123",
             scopes: &["openid".into(), "email".into(), "profile".into()],
-            nonce: None,
+            nonce: Some("n-google"),
         })
         .await
         .expect("url");
@@ -227,11 +243,12 @@ async fn social_adapters_match_arctic_wire_shapes() {
         params.get("redirect_uri").map(String::as_str),
         Some("http://localhost:4000/v1/oauth_callback/google")
     );
+    assert_eq!(params["nonce"], "n-google");
     let tokens = google
         .exchange_code(ExchangeInput {
             code: "google-code",
             code_verifier: "verifier-verifier-verifier-verifier-123",
-            nonce: None,
+            nonce: Some("n-google"),
         })
         .await
         .expect("exchange");
@@ -242,7 +259,21 @@ async fn social_adapters_match_arctic_wire_shapes() {
     assert_eq!(profile.email_verified, Some(true));
     assert_eq!(profile.username.as_deref(), Some("ada"));
 
-    // GitHub: no PKCE, Basic token auth, verified primary email preferred.
+    for nonce in [None, Some("other-nonce")] {
+        assert!(google
+            .exchange_code(ExchangeInput {
+                code: "google-code",
+                code_verifier: "verifier-verifier-verifier-verifier-123",
+                nonce,
+            })
+            .await
+            .is_err());
+    }
+    let mut different = tokens.clone();
+    different.id_token_claims = Some(json!({"sub":"other"}));
+    assert!(google.fetch_profile(&different).await.is_err());
+
+    // GitHub: S256, Basic token auth, verified primary email preferred.
     let github = get_oauth_adapter(&ctx.state, "github")
         .await
         .expect("adapter")
@@ -256,7 +287,9 @@ async fn social_adapters_match_arctic_wire_shapes() {
         })
         .await
         .expect("url");
-    assert!(url.query_pairs().all(|(name, _)| name != "code_challenge"));
+    assert!(url
+        .query_pairs()
+        .any(|(name, value)| name == "code_challenge_method" && value == "S256"));
     let tokens = github
         .exchange_code(ExchangeInput {
             code: "github-code",
@@ -324,7 +357,7 @@ async fn social_adapters_match_arctic_wire_shapes() {
         .find(|(url, _, _)| url == "https://github.com/login/oauth/access_token")
         .expect("github token request");
     let form = parse_form(github_token.1.as_deref().unwrap_or(""));
-    assert!(!form.contains_key("code_verifier"));
+    assert_eq!(form.get("code_verifier").map(String::as_str), Some("v"));
     assert!(github_token
         .2
         .get("authorization")

@@ -4,12 +4,11 @@ OrbitID can act as the identity provider for your own applications. Users sign i
 enterprise SSO, second factor…) and your application receives standard OIDC tokens. No extra process or service
 is needed: the provider is part of the server and lives under `/oauth` and `/.well-known`.
 
-Everything below is standard OIDC/OAuth 2.0, so any conforming client library works.
+See the [authentication review and upgrade notes](OIDC-REVIEW.md) before updating existing clients.
 
 ## Stable contract
 
-These values are part of the compatibility promise. A client that works today keeps working across OrbitID
-releases:
+The provider exposes the following client contract.
 
 | Item | Value |
 |---|---|
@@ -77,7 +76,7 @@ secret immediately. The dashboard shows the same response and keeps the secret w
 
 | Field | Meaning |
 |---|---|
-| `redirect_uris` | Exact match only. A request for any other URI is rejected before the user sees anything. Any absolute URL is accepted: `https://`, plain `http://`, or a custom scheme such as `myapp://callback` for native apps (RFC 8252 §7.1). `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` and `about:` URLs and URIs with a `#fragment` are refused. Loopback (`http://localhost`, `http://127.0.0.1`, `http://[::1]`) accepts any port for native apps, as RFC 8252 §7.3 requires, but the scheme, host and path must still match. |
+| `redirect_uris` | Exact match only. A request for any other URI is rejected before the user sees anything. Register HTTPS URLs or a custom scheme such as `myapp://callback` for native apps (RFC 8252 §7.1). New registrations and changes reject embedded credentials and restrict HTTP to loopback. Migrate existing non-loopback HTTP entries to HTTPS. `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` and `about:` URLs and URIs with a `#fragment` are refused. Loopback (`http://localhost`, `http://127.0.0.1`, `http://[::1]`) supports dynamic ports for native clients. Register a portless URI and require PKCE to opt in. A registered port stays fixed, and all other URI components must match exactly. |
 | `post_logout_redirect_uris` | Exact match for RP-initiated logout. An unregistered value is refused, not redirected. |
 | `scopes` | The **allowlist** this application may request (space separated). `openid` is always allowed; every other scope — including the standard `profile`, `email`, `phone`, `groups`, `organizations` and `offline_access` — must be listed here or it is refused with `invalid_scope`. New applications default to `openid profile email`; add `groups`/`organizations`/`offline_access` only when the integration needs them. |
 | `public` | A browser/mobile client without a secret. PKCE is then mandatory. |
@@ -86,8 +85,9 @@ secret immediately. The dashboard shows the same response and keeps the secret w
 | `groups_claim` | `none`, `organizations` (org slugs), `roles` (org and instance role keys) or `all` (the union). New applications default to `none` (no claim); applications created before this release keep `all`, and the upgrade migration records the base scopes they already used. |
 | `*_token_lifetime_seconds` | Per-application lifetimes. Access/ID: 60–86400; refresh: 60–31536000. Access tokens default to **300 s** (5 minutes) for new applications; set a longer value explicitly. |
 
-Only `code_challenge_method=S256` is accepted; `plain` is refused, and a request with no challenge is refused for
-public clients and for clients with `pkce_required`.
+Public clients and clients with `pkce_required` must use PKCE. Send a 43-character base64url SHA-256 challenge
+and an explicit `code_challenge_method=S256` together. Use a 43–128 character unreserved verifier at exchange.
+For confidential clients that omit PKCE, omit the verifier too.
 
 ## Endpoints
 
@@ -97,9 +97,9 @@ public clients and for clients with `pkce_required`.
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 authorization-server metadata (same values) |
 | `GET <issuer-path>/.well-known/…` | Path-based discovery for issuers with a path prefix |
 | `GET /oauth/jwks` | Public signing keys (RS256, `kid`, `use: sig`) |
-| `GET /oauth/authorize` | Authorization code flow (login + consent); `response_mode=query` or `form_post` |
+| `GET`/`POST /oauth/authorize` | Authorization code flow (login + consent); `response_mode=query` or `form_post` |
 | `POST /oauth/token` | `authorization_code`, `refresh_token`, and `urn:ietf:params:oauth:grant-type:device_code` |
-| `GET`/`POST /oauth/userinfo` | Claims for an access token (Bearer header, `access_token` form field, or `?access_token=`) |
+| `GET`/`POST /oauth/userinfo` | Claims for an access token (Bearer header or POST form field `access_token`) |
 | `POST /oauth/introspect` | RFC 7662 token introspection (confidential clients) |
 | `POST /oauth/revoke` | RFC 7009 token revocation |
 | `GET`/`POST /oauth/end_session` | RP-initiated logout (`id_token_hint`, `post_logout_redirect_uri`, `state`) |
@@ -109,14 +109,14 @@ public clients and for clients with `pkce_required`.
 Client authentication is `client_secret_basic` or `client_secret_post` (or `none` for public clients). Basic
 credentials are accepted both form-urlencoded (RFC 6749 §2.3.1) and raw, because real clients do both.
 
-Discovery, JWKS, token, userinfo, revocation, introspection and end-session answer CORS preflights and send
-`Access-Control-Allow-Origin: *`: they are bearer-token endpoints and never rely on a cookie, so browser SPAs can
-call them directly.
+Discovery, JWKS, token, userinfo, revocation and introspection support anonymous CORS requests.
+Use browser navigation for authorization and end-session. Send client credentials using one method per request.
+Authorization responses include `iss` on both success and redirected errors. Compare it exactly to the expected issuer
+before exchanging a code. Signed request objects and request URIs are unsupported.
 
 The authorization code is single-use, lives 10 minutes, and is bound to the `redirect_uri` and PKCE verifier of the
-request. Presenting it twice — or with the wrong redirect URI or verifier — returns `invalid_grant`. `redirect_uri`
-may be omitted at the token endpoint when the code is unambiguous; if it is sent it must match the authorization
-request exactly.
+request. Presenting it twice — or with the wrong redirect URI or verifier — returns `invalid_grant`. Send the same
+`redirect_uri` at the token endpoint, including the exact loopback port used at authorization.
 
 Presenting an **already consumed** code also revokes every access and refresh token the first exchange issued from
 it, as RFC 6749 §4.1.2 and OIDC Core §3.1.3.2 recommend: a code offered twice may have leaked. The code row records
@@ -143,7 +143,8 @@ minted from that session, and `/oauth/userinfo`, `/oauth/introspect` and the ref
 again. The device authorization grant has no browser session, so its tokens keep their own lifecycle.
 
 `scope` on a refresh must be a subset of the original grant. Asking for a scope that was never granted returns
-`invalid_scope`; omitting it keeps the original scope.
+`invalid_scope`. Narrowing applies to the tokens issued for that request. The rotated refresh token keeps the
+original grant even when the requested scope omits `offline_access`. Omitting `scope` uses the original grant.
 
 ## JWT or opaque access tokens
 
@@ -211,7 +212,8 @@ The value changes when the user sets or changes a username or a primary address,
 to store; do not use `preferred_username` as a primary key. `updated_at` is seconds since the epoch.
 
 `auth_time` is the first-factor time of the OrbitID session that authorized the grant. `sid` is that session's
-id. Both are absent for the device grant, which has no browser session.
+id. Both are absent for the device grant, which has no browser session. Refreshed ID tokens omit `auth_time`
+because the session's latest verification time can change after the original grant.
 
 ### Groups
 
@@ -284,9 +286,11 @@ Send the browser to `/oauth/end_session` with:
 | `post_logout_redirect_uri` | Must be one of the application's `post_logout_redirect_uris`. An unregistered value is refused with `invalid_request` rather than redirected. |
 | `state` | Returned on the post-logout URI unchanged. |
 
-When the hint carries a `sid`, OrbitID ends that browser session and revokes the access and refresh tokens
-minted from it. Without a hint the endpoint validates the client and redirects, but does not end a session.
-Both `GET` and `POST` are accepted; the dashboard's endpoint panel prints the exact URL.
+A signed OrbitID ID token identifying the current session and user ends that session and revokes its grants.
+If the browser is signed in and the hint is absent or identifies another session, OrbitID asks the user to
+confirm sign-out of the current session. Cancel keeps the session active and stays on OrbitID. Expired confirmations also stay local. A request without a browser session
+can still end the session identified by a valid signed hint. The logout redirect must match exactly, even on
+loopback. Prefer POST to keep hints out of URL logs.
 
 ## Device authorization grant (CLI, TV, kiosk)
 
@@ -419,8 +423,9 @@ Step-by-step fields for common self-hosted apps:
 ## Compatibility notes
 
 - `response_mode=form_post` is supported on the authorization endpoint and returns a self-submitting form with
-  a CSP that allows only the relying party's origin. When the application shows the interactive consent screen,
-  the consent page returns a normal query response after approval.
+  a CSP that allows only the relying party's origin. The React consent page preserves form POST on approval and
+  denial. Custom consent pages must handle `{form_post: {action, fields}}` by checking the action against the
+  registered web callback and submitting the fields there by POST. Query mode continues to use `redirect_url`.
 - `prompt=none`, `prompt=login`, `prompt=consent` and `prompt=select_account` are supported. `login` and
   `select_account` send the browser to the sign-in screen; the return URL has those prompt values and
   `max_age` removed so the authorized request does not loop.

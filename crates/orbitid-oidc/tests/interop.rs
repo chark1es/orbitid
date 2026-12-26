@@ -37,6 +37,7 @@ async fn form_post_response_mode() {
     )
     .await;
     assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.headers["content-type"], "text/html; charset=utf-8");
     let csp = response
         .headers
         .get("content-security-policy")
@@ -345,6 +346,20 @@ async fn login_hint_for_another_account_does_not_loop_after_sign_in() {
 async fn loopback_ports_are_tolerated_but_host_and_path_are_not() {
     let h = harness().await;
     let browser = insert_user(&h, "user@example.com").await;
+    let web = h
+        .create_app(json!({"redirect_uris":["http://127.0.0.1/callback"]}))
+        .await;
+    let changed = h
+        .client
+        .get(
+            &format!(
+                "/oauth/authorize?client_id={}&redirect_uri=http://127.0.0.1:53121/callback&response_type=code",
+                web["client_id"].as_str().unwrap()
+            ),
+            &[("cookie", &browser.cookie)],
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::BAD_REQUEST);
     let app = h
         .create_app(json!({
             "name": "Native",
@@ -362,6 +377,7 @@ async fn loopback_ports_are_tolerated_but_host_and_path_are_not() {
             ("response_type", "code"),
             ("scope", "openid"),
             ("code_challenge", &challenge_for(&verifier)),
+            ("code_challenge_method", "S256"),
         ],
     )
     .await;
@@ -451,6 +467,11 @@ async fn jwt_access_tokens_are_signed_recorded_and_revocable() {
     let flow = code_flow(&h, &browser, &app, "openid email offline_access").await;
     let access = flow.tokens["access_token"].as_str().unwrap();
     assert!(!access.starts_with("oat_"));
+    let invalid_hint = browser
+        .client
+        .get(&format!("/oauth/end_session?id_token_hint={access}"), &[])
+        .await;
+    assert_eq!(invalid_hint.status, StatusCode::BAD_REQUEST);
 
     let claims = decode_claims(access);
     assert_eq!(claims["iss"], common::BASE_URL);
@@ -622,4 +643,218 @@ async fn concurrent_refreshes_do_not_destroy_the_grant() {
         )
         .await;
     assert_eq!(survivor.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn authorization_post_and_errors_preserve_state_and_issuer() {
+    let h = harness().await;
+    let browser = insert_user(&h, "post@example.com").await;
+    let app = h.create_app(json!({})).await;
+    let base = [
+        ("client_id", app["client_id"].as_str().unwrap()),
+        ("redirect_uri", REDIRECT_URI),
+        ("response_type", "code"),
+        ("state", "posted"),
+    ];
+    for (name, expected) in [
+        ("scope", None),
+        ("request", Some("request_not_supported")),
+        ("request_uri", Some("request_uri_not_supported")),
+        ("code_challenge", Some("invalid_request")),
+        ("code_challenge_method", Some("invalid_request")),
+    ] {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(base)
+            .append_pair(name, "openid")
+            .finish();
+        let response = send(
+            &h.router,
+            Method::POST,
+            "/oauth/authorize",
+            Body::from(body),
+            &[
+                ("content-type", "application/x-www-form-urlencoded"),
+                ("cookie", &browser.cookie),
+            ],
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::FOUND, "{}", response.text());
+        let result = common::query_of(&location(&response));
+        assert_eq!(result["state"], "posted");
+        assert_eq!(result["iss"], common::BASE_URL);
+        assert_eq!(result.get("error").map(String::as_str), expected);
+        assert_eq!(result.contains_key("code"), expected.is_none());
+    }
+    let duplicate = h
+        .form(
+            "/oauth/authorize",
+            &[("client_id", "one"), ("client_id", "two")],
+        )
+        .await;
+    assert_eq!(duplicate.value()["error"], "invalid_request");
+}
+
+#[tokio::test]
+async fn code_exchange_requires_matching_redirect_pkce_and_one_auth_method() {
+    let h = harness().await;
+    let browser = insert_user(&h, "code@example.com").await;
+    let app = h.create_app(json!({})).await;
+    let id = app["client_id"].as_str().unwrap();
+    let secret = app["client_secret"].as_str().unwrap();
+    let response = authorize(
+        &h,
+        &browser,
+        &[
+            ("client_id", id),
+            ("redirect_uri", REDIRECT_URI),
+            ("response_type", "code"),
+        ],
+    )
+    .await;
+    let auth = basic(id, secret).replacen("Basic", "basic", 1);
+    let mut params = vec![
+        ("grant_type", "authorization_code"),
+        ("code", response["code"].as_str()),
+    ];
+    let missing = h.form_with_auth("/oauth/token", &params, &auth).await;
+    assert_eq!(missing.value()["error"], "invalid_request");
+    params.push(("redirect_uri", REDIRECT_URI));
+    let verifier = pkce_verifier();
+    for (name, value, error) in [
+        ("code_verifier", verifier.as_str(), "invalid_grant"),
+        ("client_secret", secret, "invalid_request"),
+        ("client_id", "different", "invalid_request"),
+        ("code", "duplicate", "invalid_request"),
+    ] {
+        let mut invalid = params.clone();
+        invalid.push((name, value));
+        let result = h.form_with_auth("/oauth/token", &invalid, &auth).await;
+        assert_eq!(result.value()["error"], error, "{name}");
+    }
+    let success = h.form_with_auth("/oauth/token", &params, &auth).await;
+    assert_eq!(success.status, StatusCode::OK, "{}", success.text());
+    assert_eq!(success.headers["cache-control"], "no-store");
+    assert_eq!(success.headers["pragma"], "no-cache");
+    let malformed = h.form("/oauth/token", &[("client_id", id)]).await;
+    assert_eq!(malformed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(malformed.value()["error"], "invalid_request");
+    let revoke = h
+        .form_with_auth(
+            "/oauth/revoke",
+            &[("token", "unknown"), ("token_type_hint", "extension")],
+            &auth,
+        )
+        .await;
+    assert_eq!(revoke.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn consent_enforces_public_client_pkce_before_issuance() {
+    let h = harness().await;
+    let browser = insert_user(&h, "consent@example.com").await;
+    let app = h.create_app(json!({"public":true})).await;
+    for (challenge, method) in [
+        (None, None),
+        (Some("abc"), Some("plain")),
+        (Some("abc"), Some("S256")),
+    ] {
+        let response = send(
+            &h.router,
+            Method::POST,
+            "/oauth/consent",
+            Body::from(
+                json!({"client_id":app["client_id"], "redirect_uri":REDIRECT_URI,
+                "approve":true, "code_challenge":challenge, "code_challenge_method":method})
+                .to_string(),
+            ),
+            &[
+                ("content-type", "application/json"),
+                ("cookie", &browser.cookie),
+            ],
+        )
+        .await;
+        assert_eq!(response.value()["error"], "invalid_request");
+    }
+}
+
+#[tokio::test]
+async fn consent_form_post_keeps_the_code_out_of_the_url() {
+    let h = harness().await;
+    let browser = insert_user(&h, "form@example.com").await;
+    let app = h.create_app(json!({"consent_screen_enabled":true})).await;
+    for approve in [true, false] {
+        let response = send(
+            &h.router,
+            Method::POST,
+            "/oauth/consent",
+            Body::from(
+                json!({"client_id":app["client_id"], "redirect_uri":REDIRECT_URI,
+                "approve":approve, "response_mode":"form_post", "state":"s1"})
+                .to_string(),
+            ),
+            &[
+                ("content-type", "application/json"),
+                ("cookie", &browser.cookie),
+            ],
+        )
+        .await;
+        let body = response.value();
+        assert!(body.get("redirect_url").is_none());
+        assert_eq!(body["form_post"]["action"], REDIRECT_URI);
+        let fields = &body["form_post"]["fields"];
+        assert_eq!(fields["iss"], common::BASE_URL);
+        assert_eq!(fields["state"], "s1");
+        assert_eq!(fields["code"].is_string(), approve);
+        assert_eq!(fields["error"].is_string(), !approve);
+    }
+}
+
+#[tokio::test]
+async fn hosted_consent_form_action_is_only_the_registered_web_origin() {
+    use orbitid_oidc::routes::consent::form_post_origin;
+    let h = harness().await;
+    let app = h.create_app(json!({})).await;
+    let id = app["client_id"].as_str().unwrap();
+    for (mode, callback, expected) in [
+        ("form_post", REDIRECT_URI, Some("http://localhost:3000")),
+        ("form_post", "https://other.example/cb", None),
+        ("query", REDIRECT_URI, None),
+    ] {
+        let request = format!(
+            "https://issuer.example/oauth/authorize?client_id={id}&response_mode={mode}&redirect_uri={callback}"
+        );
+        let page = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("client_id", id)
+            .append_pair("redirect_url", &request)
+            .finish();
+        let actual = form_post_origin(h.state(), Some(&page)).await;
+        assert_eq!(actual.as_deref(), expected);
+    }
+}
+
+#[tokio::test]
+async fn unsupported_response_modes_are_rejected_before_issuing_codes() {
+    let h = harness().await;
+    let browser = insert_user(&h, "mode@example.com").await;
+    let app = h
+        .create_app(json!({"redirect_uris":["myapp://callback"]}))
+        .await;
+    let id = app["client_id"].as_str().unwrap();
+    for mode in ["fragment", "form_post"] {
+        let request = format!(
+            "/oauth/authorize?response_type=code&client_id={id}&redirect_uri=myapp://callback&response_mode={mode}"
+        );
+        let result = browser.client.get(&request, &[]).await;
+        assert_eq!(result.value()["error"], "unsupported_response_mode");
+        let result = browser
+            .client
+            .post(
+                "/oauth/consent",
+                Some(json!({"client_id":id, "redirect_uri":"myapp://callback",
+                "response_mode":mode, "approve":true})),
+                &[],
+            )
+            .await;
+        assert_eq!(result.value()["error"], "unsupported_response_mode");
+    }
 }

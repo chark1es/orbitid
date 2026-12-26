@@ -153,6 +153,7 @@ pub async fn saml_acs(
                 action_complete_redirect_url: None,
                 connection_id: connection.id.clone(),
                 browser_hash: None,
+                ..Default::default()
             }
         }
         None => {

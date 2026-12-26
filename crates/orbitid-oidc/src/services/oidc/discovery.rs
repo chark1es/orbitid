@@ -48,6 +48,10 @@ pub fn discovery_document(state: &AppState, issuer: &str) -> Value {
     let mut doc = Map::new();
     doc.insert("issuer".into(), json!(base));
     doc.insert(
+        "authorization_response_iss_parameter_supported".into(),
+        json!(true),
+    );
+    doc.insert(
         "authorization_endpoint".into(),
         json!(format!("{base}/oauth/authorize")),
     );

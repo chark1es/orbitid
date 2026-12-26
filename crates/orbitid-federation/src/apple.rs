@@ -16,7 +16,7 @@ use crate::config::{
 };
 use crate::error::{callback_error, provider_not_enabled};
 use crate::http::{form_body, now_ms, request_json};
-use crate::jwt::{remote_jwks, sign_es256_pem, verify_id_token};
+use crate::jwt::{sign_es256_pem, IdTokenPolicy};
 use crate::oauth::{AuthorizationInput, ExchangeInput, OAuthAdapter, OAuthTokenSet};
 use crate::profile::{build_profile, ExternalProfile};
 use crate::profiles::{bool_or_undefined, rec, str_opt};
@@ -128,12 +128,29 @@ pub async fn verify_apple_id_token(
     id_token: &str,
     client_id: &str,
 ) -> Result<Value, orbitid_core::OrbitError> {
-    let result = async {
-        let jwks = remote_jwks(state, APPLE_JWKS_URL, false).await?;
-        verify_id_token(&jwks, id_token, Some(APPLE_ISSUER), client_id, 0, None)
+    verify_apple_token(state, id_token, client_id, None).await
+}
+
+async fn verify_apple_token(
+    state: Option<&orbitid_core::AppState>,
+    id_token: &str,
+    client_id: &str,
+    nonce: Option<&str>,
+) -> Result<Value, orbitid_core::OrbitError> {
+    IdTokenPolicy {
+        issuer: APPLE_ISSUER,
+        audience: client_id,
+        nonce,
+        leeway: 60,
     }
-    .await;
-    result.map_err(|_| callback_error("Apple returned an ID token that could not be verified"))
+    .remote(
+        state,
+        APPLE_JWKS_URL,
+        id_token,
+        &[jsonwebtoken::Algorithm::RS256],
+    )
+    .await
+    .map_err(|_| callback_error("Apple returned an ID token that could not be verified"))
 }
 
 /// Apple's first-authorization `user` form field carries the name; it is absent
@@ -202,6 +219,14 @@ impl OAuthAdapter for AppleAdapter {
         &self.cfg.key
     }
 
+    fn authorization_issuer(&self) -> Option<(&str, bool)> {
+        Some((APPLE_ISSUER, false))
+    }
+
+    fn uses_nonce(&self) -> bool {
+        true
+    }
+
     async fn create_authorization_url(
         &self,
         input: AuthorizationInput<'_>,
@@ -216,6 +241,9 @@ impl OAuthAdapter for AppleAdapter {
             query.append_pair("response_mode", "form_post");
             query.append_pair("scope", &input.scopes.join(" "));
             query.append_pair("state", input.state);
+            if let Some(nonce) = input.nonce {
+                query.append_pair("nonce", nonce);
+            }
         }
         Ok(url)
     }
@@ -246,12 +274,21 @@ impl OAuthAdapter for AppleAdapter {
             Some(body),
         )
         .await?;
+        crate::oidc::require_bearer(&data)?;
+        if input.nonce.is_none() {
+            return Err(callback_error("Missing OIDC nonce"));
+        }
         let access_token = str_opt(&data["access_token"])
             .ok_or_else(|| callback_error("Apple did not return tokens"))?;
         let id_token = str_opt(&data["id_token"])
             .ok_or_else(|| callback_error("Apple did not return tokens"))?;
-        let id_token_claims =
-            verify_apple_id_token(self.state.as_ref(), &id_token, &self.cfg.client_id).await?;
+        let id_token_claims = verify_apple_token(
+            self.state.as_ref(),
+            &id_token,
+            &self.cfg.client_id,
+            input.nonce,
+        )
+        .await?;
         Ok(OAuthTokenSet {
             access_token,
             refresh_token: str_opt(&data["refresh_token"]),

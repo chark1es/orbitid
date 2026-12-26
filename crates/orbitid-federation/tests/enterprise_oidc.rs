@@ -73,6 +73,20 @@ async fn discovery_is_loaded_persisted_and_used_for_the_flow() {
     .await
     .expect("row");
     assert!(reloaded.config.0.get("discovery").is_some());
+    assert!(reloaded.config.0["discoveryFetchedAt"].is_number());
+    let mut legacy = reloaded.clone();
+    legacy
+        .config
+        .0
+        .as_object_mut()
+        .unwrap()
+        .remove("discoveryFetchedAt");
+    legacy.config.0["discovery"]
+        .as_object_mut()
+        .unwrap()
+        .remove("token_endpoint_auth_methods_supported");
+    let updated = get_oidc_discovery(&ctx.state, &legacy).await.unwrap();
+    assert_eq!(updated, discovery);
 
     let secret = decrypt_client_secret(&ctx.state.env.encryption_key, &reloaded).expect("decrypt");
     assert_eq!(secret, server.client_secret);

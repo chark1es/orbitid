@@ -38,8 +38,8 @@ impl std::fmt::Debug for OAuthTokenSet {
             .field("expires_at", &self.expires_at)
             .field("scopes", &self.scopes)
             .field("id_token", &"<redacted>")
-            .field("id_token_claims", &self.id_token_claims)
-            .field("raw", &self.raw)
+            .field("id_token_claims", &"<redacted>")
+            .field("raw", &"<redacted>")
             .finish()
     }
 }
@@ -71,6 +71,11 @@ pub trait OAuthAdapter: Send + Sync {
     /// nonce and the ID token must repeat it.
     fn uses_nonce(&self) -> bool {
         false
+    }
+
+    /// Issuer and RFC 9207 support for the current authorization server.
+    fn authorization_issuer(&self) -> Option<(&str, bool)> {
+        None
     }
 
     async fn create_authorization_url(
@@ -166,12 +171,22 @@ impl std::fmt::Debug for OAuthFlow {
 }
 
 /// The consumed state plus the secrets the callback needs.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct StoredOAuthFlow {
     pub flow: OAuthFlow,
     pub provider: String,
     pub code_verifier: String,
     pub nonce: Option<String>,
+    pub issuer: Option<String>,
+    pub require_iss: bool,
+}
+
+impl std::fmt::Debug for StoredOAuthFlow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredOAuthFlow")
+            .field("provider", &self.provider)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How long a started flow stays valid.
@@ -259,7 +274,11 @@ pub async fn create_oauth_authorization(
     let mut stored = flow;
     stored.additional_scopes = stored.additional_scopes.clone();
     stored.browser_hash = browser_hash.clone();
-    let flow_json = serde_json::to_value(&stored).unwrap_or(Value::Null);
+    let mut flow_json = serde_json::to_value(&stored).unwrap_or(Value::Null);
+    if let Some((issuer, required)) = adapter.authorization_issuer() {
+        flow_json["issuer"] = Value::String(issuer.to_owned());
+        flow_json["requireIss"] = Value::Bool(required);
+    }
     sqlx::query(
         "INSERT INTO oauth_states (state, provider, code_verifier, nonce, flow, expires_at) \
          VALUES ($1, $2, $3, $4, $5, $6)",
@@ -335,6 +354,8 @@ pub async fn take_oauth_state(
             "The OAuth state is invalid or has expired",
         ));
     };
+    let issuer = consumed.flow.0["issuer"].as_str().map(str::to_owned);
+    let require_iss = consumed.flow.0["requireIss"] == true;
     let flow: OAuthFlow = serde_json::from_value(consumed.flow.0)
         .map_err(|_| callback_invalid("The OAuth state is invalid or has expired"))?;
     Ok(StoredOAuthFlow {
@@ -342,6 +363,8 @@ pub async fn take_oauth_state(
         provider: consumed.provider,
         code_verifier: consumed.code_verifier.unwrap_or_default(),
         nonce: consumed.nonce,
+        issuer,
+        require_iss,
     })
 }
 
@@ -385,6 +408,15 @@ mod tests {
         assert_eq!(value["actionCompleteRedirectUrl"], Value::Null);
         let back: OAuthFlow = serde_json::from_value(value).expect("round trip");
         assert_eq!(back.kind, "sign_in");
+    }
+
+    #[test]
+    fn debug_does_not_include_raw_tokens() {
+        let set = OAuthTokenSet {
+            raw: serde_json::json!({"access_token":"do-not-print"}),
+            ..Default::default()
+        };
+        assert!(!format!("{set:?}").contains("do-not-print"));
     }
 
     #[test]

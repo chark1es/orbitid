@@ -202,12 +202,12 @@ pub async fn fetch_profile_for(
         "line" => {
             let data = get_json(state, "https://api.line.me/v2/profile", bearer).await?;
             let mut profile = normalize_profile(key, &data, tokens);
-            if let Some(id_token) = tokens.id_token.as_deref() {
-                if let Ok(claims) = crate::jwt::decode_claims(id_token) {
-                    profile.email = str_opt(&claims["email"]);
-                    profile.email_verified =
-                        Some(bool_or_undefined(&claims["email_verified"]).unwrap_or(false));
+            if let Some(claims) = &tokens.id_token_claims {
+                if claims["sub"].as_str() != Some(&profile.provider_user_id) {
+                    return Err(callback_error("LINE profile subject did not match"));
                 }
+                profile.email = str_opt(&claims["email"]);
+                profile.email_verified = bool_or_undefined(&claims["email_verified"]);
             }
             Ok(profile)
         }
@@ -230,7 +230,7 @@ pub async fn fetch_profile_for(
         "xero" => id_token_profile(key, tokens),
         _ => {
             let Some(url) = userinfo_url(key) else {
-                if tokens.id_token.is_some() {
+                if tokens.id_token_claims.is_some() {
                     return id_token_profile(key, tokens);
                 }
                 return Err(callback_error(format!(
@@ -238,6 +238,11 @@ pub async fn fetch_profile_for(
                 )));
             };
             let data = get_json(state, url, bearer).await?;
+            if let Some(id) = &tokens.id_token_claims {
+                if data["sub"] != id["sub"] {
+                    return Err(callback_error("OIDC UserInfo subject did not match"));
+                }
+            }
             Ok(normalize_profile(key, &data, tokens))
         }
     }

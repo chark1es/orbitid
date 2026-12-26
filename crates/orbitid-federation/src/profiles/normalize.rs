@@ -298,12 +298,20 @@ pub fn normalize_profile(key: &str, data: &Value, tokens: &OAuthTokenSet) -> Ext
             p
         }
         "huggingface" => {
-            let mut p = build_profile(key, str_or_empty(&field("id")), Some(tokens));
+            let subject = match &tokens.id_token_claims {
+                Some(claims) => str_or_empty(&claims["sub"]),
+                None => str_opt(&field("id")).unwrap_or_else(|| str_or_empty(&field("sub"))),
+            };
+            let mut p = build_profile(key, subject, Some(tokens));
             p.email = str_opt(&field("email"));
-            p.email_verified = Some(bool_or_undefined(&field("emailVerified")).unwrap_or(false));
+            p.email_verified = Some(
+                bool_or_undefined(&field("email_verified"))
+                    .or_else(|| bool_or_undefined(&field("emailVerified")))
+                    .unwrap_or(false),
+            );
             p.first_name = str_opt(&field("fullname")).or_else(|| str_opt(&field("name")));
-            p.username = str_opt(&field("name"));
-            p.image_url = str_opt(&field("avatarUrl"));
+            p.username = str_opt(&field("preferred_username")).or_else(|| str_opt(&field("name")));
+            p.image_url = str_opt(&field("picture")).or_else(|| str_opt(&field("avatarUrl")));
             p
         }
         "box" => {

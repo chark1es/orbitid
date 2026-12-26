@@ -27,6 +27,17 @@ pub fn form_body(pairs: &[(&str, &str)]) -> String {
     serializer.finish()
 }
 
+/// RFC 6749 §2.3.1 encodes each credential before joining them.
+pub(crate) fn basic_auth(id: &str, secret: &str) -> String {
+    use base64::Engine;
+    let encode = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
+    let pair = format!("{}:{}", encode(id), encode(secret));
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(pair)
+    )
+}
+
 /// `requestJson()` from `profiles.ts`.
 ///
 /// A URL the SSRF guard refuses is reported as such; every other transport
@@ -106,6 +117,16 @@ pub fn headers(pairs: &[(&str, &str)]) -> axum::http::HeaderMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn basic_encodes_credentials_separately() {
+        use base64::Engine;
+        let encoded = basic_auth("a:b", "x+y z%");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&encoded[6..])
+            .unwrap();
+        assert_eq!(bytes, b"a%3Ab:x%2By+z%25");
+    }
 
     #[test]
     fn form_body_percent_encodes() {

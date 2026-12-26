@@ -210,7 +210,7 @@ async fn fallback(State(state): State<AppState>, request: Request) -> Response {
         .get(axum::http::header::ACCEPT_ENCODING)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    crate::dashboard::serve(&state, &path, accept_encoding).await
+    crate::dashboard::serve(&state, &path, request.uri().query(), accept_encoding).await
 }
 
 /// Hono has no 405 response: a path whose method does not match falls through

@@ -204,6 +204,12 @@ async fn resolve_external_identity(
     flow: &ExternalIdentityFlow,
     profile: &ExternalProfile,
 ) -> Result<ExternalIdentityResult> {
+    if profile.provider_user_id.trim().is_empty() {
+        return Err(OrbitError::bad_request(
+            error_codes::OAUTH_CALLBACK_ERROR,
+            "The identity provider returned an empty subject",
+        ));
+    }
     let account =
         find_external_account(state, &profile.provider, &profile.provider_user_id).await?;
 

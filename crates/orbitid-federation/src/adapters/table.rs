@@ -40,7 +40,7 @@ impl BuiltInProvider {
             "github" => Self {
                 auth_url: "https://github.com/login/oauth/authorize",
                 token_url: "https://github.com/login/oauth/access_token",
-                pkce: false,
+                pkce: true,
                 client_auth: ClientAuth::Basic,
                 include_scope: true,
                 include_redirect_uri: true,

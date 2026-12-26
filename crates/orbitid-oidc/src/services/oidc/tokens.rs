@@ -25,6 +25,28 @@ use super::token_set::{
     GrantInsert, TokenSet, TokenSetInput,
 };
 
+/// Apply the same S256 policy before direct and consent-based issuance.
+pub(crate) fn validate_pkce(
+    app: &ApplicationRow,
+    challenge: Option<&str>,
+    method: Option<&str>,
+) -> std::result::Result<(), OAuthError> {
+    match (challenge, method) {
+        (None, None) if !app.is_public && !app.pkce_required => Ok(()),
+        (Some(value), Some("S256"))
+            if value.len() == 43
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+        {
+            Ok(())
+        }
+        _ => Err(OAuthError::invalid_request(
+            "A valid code_challenge and code_challenge_method=S256 are required",
+        )),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct IssueCodeInput<'a> {
     pub application: &'a ApplicationRow,
@@ -141,12 +163,16 @@ pub async fn exchange_authorization_code_with_hooks(
             "Authorization code is invalid or expired",
         ));
     }
-    if let Some(redirect_uri) = input.redirect_uri {
-        if row.redirect_uri.as_deref() != Some(redirect_uri) {
-            return Err(OAuthError::invalid_grant(
-                "redirect_uri does not match the authorization request",
-            ));
-        }
+    if input.redirect_uri.is_none_or(str::is_empty) {
+        return Err(OAuthError::invalid_request("redirect_uri is required"));
+    }
+    if row.redirect_uri.as_deref() != input.redirect_uri {
+        return Err(OAuthError::invalid_grant(
+            "redirect_uri does not match the authorization request",
+        ));
+    }
+    if row.code_challenge.is_none() && input.code_verifier.is_some() {
+        return Err(OAuthError::invalid_grant("Unexpected PKCE verifier"));
     }
     if let Some(challenge) = row.code_challenge.as_deref() {
         let method = row.code_challenge_method.as_deref().unwrap_or("S256");
@@ -157,6 +183,11 @@ pub async fn exchange_authorization_code_with_hooks(
         }
         let verified = input
             .code_verifier
+            .filter(|v| {
+                (43..=128).contains(&v.len())
+                    && v.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+            })
             .map(|verifier| safe_equal(&pkce_challenge_for(verifier), challenge))
             .unwrap_or(false);
         if !verified {
@@ -196,6 +227,7 @@ pub async fn exchange_authorization_code_with_hooks(
             application: input.application,
             user: &user,
             scopes: &scopes,
+            refresh_scopes: &scopes,
             family: &family,
             nonce: row.nonce.as_deref(),
             session_id: row.session_id.as_deref(),

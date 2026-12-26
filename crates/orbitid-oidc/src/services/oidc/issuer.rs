@@ -76,20 +76,29 @@ pub fn issuer_url(
 /// True when the loopback redirect URI matches on scheme/host/path and only the
 /// port differs (RFC 8252 §7.3).
 pub fn loopback_redirect_match(registered: &str, requested: &str) -> bool {
-    let is_loopback = |host: &str| host == "localhost" || host == "127.0.0.1" || host == "[::1]";
-    let (Ok(a), Ok(b)) = (Url::parse(registered), Url::parse(requested)) else {
-        return false;
-    };
-    if a.scheme() != "http" || b.scheme() != "http" {
-        return false;
+    // Compare raw strings except for a decimal port. URL normalization
+    // would also erase differences such as dot segments and escaped hosts.
+    fn parts(uri: &str, allow_port: bool) -> Option<(&str, &str)> {
+        let rest = uri.strip_prefix("http://")?;
+        let host = ["localhost", "127.0.0.1", "[::1]"]
+            .into_iter()
+            .find(|h| rest.starts_with(h))?;
+        let suffix = &rest[host.len()..];
+        let boundary = suffix.find(['/', '?']).unwrap_or(suffix.len());
+        let (port, path) = suffix.split_at(boundary);
+        if !port.is_empty() {
+            if !allow_port {
+                return None;
+            }
+            let digits = port.strip_prefix(':')?;
+            if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            digits.parse::<u16>().ok()?;
+        }
+        (!path.contains('#')).then_some((host, path))
     }
-    let (Some(a_host), Some(b_host)) = (a.host_str(), b.host_str()) else {
-        return false;
-    };
-    if !is_loopback(a_host) || a_host != b_host {
-        return false;
-    }
-    a.path() == b.path() && a.query() == b.query()
+    parts(registered, false).is_some_and(|expected| parts(requested, true) == Some(expected))
 }
 
 #[cfg(test)]
@@ -98,6 +107,18 @@ mod tests {
 
     #[test]
     fn loopback_accepts_another_port_only() {
+        assert!(!loopback_redirect_match(
+            "http://127.0.0.1:8000/callback",
+            "http://127.0.0.1:8001/callback"
+        ));
+        for uri in [
+            "http://127.0.0.1:77/callback#x",
+            "http://user@127.0.0.1/callback",
+            "http://127.0.0.1:88/a/../callback",
+            "http://127.1/callback",
+        ] {
+            assert!(!loopback_redirect_match("http://127.0.0.1/callback", uri));
+        }
         assert!(loopback_redirect_match(
             "http://127.0.0.1/callback",
             "http://127.0.0.1:53121/callback"

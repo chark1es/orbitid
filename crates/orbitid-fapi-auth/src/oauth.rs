@@ -22,6 +22,7 @@ use crate::util::{clear_oauth_browser_cookie, query_map, with_query, Reply};
 struct CallbackParams {
     state: String,
     code: Option<String>,
+    issuer: Option<String>,
     error: Option<String>,
     user_json: Option<String>,
 }
@@ -51,6 +52,7 @@ async fn read_callback(
             return CallbackParams {
                 state: text_field(parsed.get("state")).unwrap_or_default(),
                 code: text_field(parsed.get("code")),
+                issuer: text_field(parsed.get("iss")),
                 error: text_field(parsed.get("error")),
                 user_json: text_field(parsed.get("user")),
             };
@@ -62,6 +64,7 @@ async fn read_callback(
         return CallbackParams {
             state: map.get("state").cloned().unwrap_or_default(),
             code: map.get("code").cloned(),
+            issuer: map.get("iss").cloned(),
             error: map.get("error").cloned(),
             user_json: map.get("user").cloned(),
         };
@@ -69,6 +72,7 @@ async fn read_callback(
     CallbackParams {
         state: query.get("state").cloned().unwrap_or_default(),
         code: query.get("code").cloned(),
+        issuer: query.get("iss").cloned(),
         error: query.get("error").cloned(),
         user_json: None,
     }
@@ -136,7 +140,25 @@ pub async fn callback(
                 .cookie(Some(clear)),
         );
     }
+    if !orbitid_federation::oidc::valid_response_issuer(
+        flow.issuer.as_deref(),
+        flow.require_iss,
+        params.issuer.as_deref(),
+    ) {
+        return Ok(error_redirect(
+            &target,
+            error_codes::OAUTH_CALLBACK_ERROR,
+            Some("Invalid authorization issuer"),
+        )
+        .cookie(Some(clear)));
+    }
     if let Some(error) = &params.error {
+        let error = match error.as_str() {
+            "access_denied" | "login_required" | "consent_required" | "interaction_required" => {
+                error.as_str()
+            }
+            _ => "Authorization failed",
+        };
         return Ok(
             error_redirect(&target, error_codes::OAUTH_CALLBACK_ERROR, Some(error))
                 .cookie(Some(clear)),
@@ -156,6 +178,18 @@ pub async fn callback(
                 .cookie(Some(clear)),
         );
     };
+    if flow
+        .issuer
+        .as_deref()
+        .is_some_and(|expected| adapter.authorization_issuer().map(|v| v.0) != Some(expected))
+    {
+        return Ok(error_redirect(
+            &target,
+            error_codes::OAUTH_CALLBACK_ERROR,
+            Some("Authorization issuer changed"),
+        )
+        .cookie(Some(clear)));
+    }
     let tokens = match adapter
         .exchange_code(ExchangeInput {
             code,
@@ -213,6 +247,17 @@ pub async fn callback(
             error_redirect(&target, error_codes::CLIENT_STATE_INVALID, None).cookie(Some(clear)),
         );
     };
+    if flow.flow.kind == "connect" {
+        let session = orbitid_identity::client_auth::active_client_session(&state, &client).await?;
+        if !session
+            .is_some_and(|s| s.status == "active" && Some(&s.user_id) == flow.flow.user_id.as_ref())
+        {
+            return Ok(
+                error_redirect(&target, error_codes::CLIENT_STATE_INVALID, None)
+                    .cookie(Some(clear)),
+            );
+        }
+    }
     let (_, cookie) = regenerate_client_token(&state, &headers, &client.id).await?;
     let mut cookies = vec![cookie, clear];
     let identity_flow = ExternalIdentityFlow {

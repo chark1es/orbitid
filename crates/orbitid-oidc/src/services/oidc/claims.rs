@@ -396,6 +396,7 @@ pub async fn profile_claims(
 
 #[derive(Debug, Clone)]
 pub struct IdTokenInput<'a> {
+    pub is_refresh: bool,
     pub user: &'a UserRow,
     pub application: &'a ApplicationRow,
     pub scopes: &'a [String],
@@ -422,8 +423,12 @@ pub async fn build_id_token_claims(
     );
     if let Some(session_id) = input.session_id.filter(|value| !value.is_empty()) {
         claims.insert("sid".into(), Value::String(session_id.to_string()));
-        if let Some(auth_time) = session_auth_time(state, session_id).await? {
-            claims.insert("auth_time".into(), Value::from(auth_time));
+        // Core §12.2: on refresh the session may have been reverified.
+        // Omit optional auth_time instead of replacing the original value.
+        if !input.is_refresh {
+            if let Some(auth_time) = session_auth_time(state, session_id).await? {
+                claims.insert("auth_time".into(), Value::from(auth_time));
+            }
         }
     }
     if let Some(nonce) = input.nonce.filter(|value| !value.is_empty()) {

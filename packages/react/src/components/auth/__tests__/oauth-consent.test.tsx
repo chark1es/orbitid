@@ -249,7 +249,7 @@ describe("OAuthConsent", () => {
   });
 
   it("reads the authorize request from redirect_url, which is all the server sends", async () => {
-    const authorize = "/oauth/authorize?client_id=oa_1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&response_type=code&state=xyz&code_challenge=abc&code_challenge_method=S256&scope=openid";
+    const authorize = "/oauth/authorize?client_id=oa_1&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&response_type=code&state=xyz&code_challenge=abc&code_challenge_method=S256&scope=openid&response_mode=form_post";
     window.history.pushState({}, "", `/oauth-consent?client_id=oa_1&client_name=Acme&scope=openid&redirect_url=${encodeURIComponent(authorize)}`);
     try {
       const posted: unknown[] = [];
@@ -267,10 +267,49 @@ describe("OAuthConsent", () => {
       await waitFor(() => expect(posted).toHaveLength(1));
       expect(posted[0]).toMatchObject({
         client_id: "oa_1", approve: true, redirect_uri: "https://app.example.com/callback", state: "xyz",
-        code_challenge: "abc", code_challenge_method: "S256", response_type: "code",
+        code_challenge: "abc", code_challenge_method: "S256", response_type: "code", response_mode: "form_post",
       });
     } finally {
       window.history.pushState({}, "", "/");
+    }
+  });
+
+  it.each(["Allow", "Cancel"] as const)("posts the %s response to the registered callback", async (decision) => {
+    const action = "https://app.example.com/callback";
+    const result = decision === "Allow" ? { code: "one-use" } : { error: "access_denied" };
+    const fields = { ...result, iss: "https://auth.example.com", state: "xyz" };
+    const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
+    try {
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+        jsonResponse(String(input).includes("/oauth/consent_info")
+          ? { client: { client_id: "oa_1", name: "Acme" }, scopes: ["openid"] }
+          : { form_post: { action, fields } })));
+      renderAuth(<OAuthConsent clientId="oa_1" redirectUri={action} frontendApiUrl="https://auth.example.com" />, setupAuth());
+      await clickDecision(decision);
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+      const form = submit.mock.contexts[0] as HTMLFormElement;
+      expect(form.action).toBe(action);
+      expect(form.method).toBe("post");
+      expect(Object.fromEntries(new FormData(form))).toEqual(fields);
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
+  it("refuses to submit form_post to a different origin", async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
+    try {
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
+        jsonResponse(String(input).includes("/oauth/consent_info")
+          ? { client: { client_id: "oa_1", name: "Acme" }, scopes: ["openid"] }
+          : { form_post: { action: "https://other.example/", fields: { code: "one-use" } } })));
+      renderAuth(<OAuthConsent clientId="oa_1" redirectUri="https://app.example.com/callback" frontendApiUrl="https://auth.example.com" />, setupAuth());
+      expect(await screen.findByRole("button", { name: "Allow" })).toBeTruthy();
+      await clickDecision("Allow");
+      expect(await screen.findByRole("alert")).toBeTruthy();
+      expect(submit).not.toHaveBeenCalled();
+    } finally {
+      submit.mockRestore();
     }
   });
 

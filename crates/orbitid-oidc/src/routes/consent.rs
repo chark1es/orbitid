@@ -24,6 +24,23 @@ use crate::web::{query_map, url_with};
 
 use super::discovery::query_value;
 
+/// Give only the hosted consent page permission to POST to its registered RP.
+/// Resolve the nested authorization request again rather than copying an
+/// untrusted URL directly into a Content-Security-Policy directive.
+pub async fn form_post_origin(state: &AppState, query: Option<&str>) -> Option<String> {
+    let page = query_map(query);
+    let request = url::Url::parse(page.get("redirect_url")?).ok()?;
+    let params = query_map(request.query());
+    let client = params.get("client_id")?;
+    if params.get("response_mode")?.as_str() != "form_post" || page.get("client_id")? != client {
+        return None;
+    }
+    let app = get_application_by_client_id(state, client).await.ok()??;
+    let callback = assert_redirect_uri(&app, Some(params.get("redirect_uri")?)).ok()?;
+    let url = url::Url::parse(&callback).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
+}
+
 fn application_json(app_row: &ApplicationRow) -> serde_json::Value {
     json!({
         "id": app_row.id,
@@ -48,18 +65,20 @@ fn application_not_found() -> OrbitError {
     )
 }
 
-fn access_denied_redirect(redirect_uri: &str, state_param: Option<&str>) -> Response {
-    axum::Json(json!({
-        "redirect_url": url_with(
-            redirect_uri,
-            &[
-                ("error", Some("access_denied")),
-                ("error_description", Some("The user is not allowed to use this application")),
-                ("state", state_param),
-            ],
-        )
-    }))
-    .into_response()
+fn consent_response(
+    redirect_uri: &str,
+    form_post: bool,
+    params: &[(&str, Option<&str>)],
+) -> Response {
+    if form_post {
+        let fields: serde_json::Map<String, serde_json::Value> = params
+            .iter()
+            .filter_map(|(key, value)| value.map(|v| (key.to_string(), json!(v))))
+            .collect();
+        return axum::Json(json!({"form_post": {"action": redirect_uri, "fields": fields}}))
+            .into_response();
+    }
+    axum::Json(json!({"redirect_url": url_with(redirect_uri, params)})).into_response()
 }
 
 fn authentication_required() -> OrbitError {
@@ -115,6 +134,7 @@ pub(crate) async fn consent_info(
 pub(crate) struct ConsentBody {
     client_id: String,
     approve: bool,
+    response_mode: Option<String>,
     #[serde(default)]
     scopes: Option<Vec<String>>,
     #[serde(default)]
@@ -151,7 +171,22 @@ pub(crate) async fn consent(
         }
     };
     let redirect_uri = assert_redirect_uri(&app_row, body.redirect_uri.as_deref())?;
+    let issuer = issuer_for(&state, &headers);
     let state_param = body.state.as_deref().filter(|value| !value.is_empty());
+    let mode = super::ResponseMode::parse(body.response_mode.as_deref(), &redirect_uri)?;
+    let form_post = mode == super::ResponseMode::FormPost;
+    let failure = |error: &str, description: &str| {
+        consent_response(
+            &redirect_uri,
+            form_post,
+            &[
+                ("error", Some(error)),
+                ("error_description", Some(description)),
+                ("state", state_param),
+                ("iss", Some(&issuer)),
+            ],
+        )
+    };
     // Refuse a non-member before the scopes are validated, so the answer never
     // reveals the application's configuration. Re-checked under locks below.
     if !orbitid_identity::app_access::user_may_use_application(
@@ -162,7 +197,10 @@ pub(crate) async fn consent(
     )
     .await?
     {
-        return Ok(access_denied_redirect(&redirect_uri, state_param));
+        return Ok(failure(
+            "access_denied",
+            "The user is not allowed to use this application",
+        ));
     }
 
     let scopes = match assert_scopes_allowed(
@@ -173,34 +211,18 @@ pub(crate) async fn consent(
             .unwrap_or_else(|| parse_scopes(body.scope.as_deref().unwrap_or("openid"))),
     ) {
         Ok(scopes) => scopes,
-        Err(error) => {
-            return Ok(axum::Json(json!({
-                "redirect_url": url_with(
-                    &redirect_uri,
-                    &[
-                        ("error", Some("invalid_scope")),
-                        ("error_description", Some(&error.description)),
-                        ("state", state_param),
-                    ],
-                )
-            }))
-            .into_response())
-        }
+        Err(error) => return Ok(failure("invalid_scope", &error.description)),
     };
-
     if !body.approve {
-        return Ok(axum::Json(json!({
-            "redirect_url": url_with(
-                &redirect_uri,
-                &[
-                    ("error", Some("access_denied")),
-                    ("error_description", Some("The user denied the request")),
-                    ("state", state_param),
-                ],
-            )
-        }))
-        .into_response());
+        return Ok(failure("access_denied", "The user denied the request"));
     }
+    crate::services::oidc::tokens::validate_pkce(
+        &app_row,
+        body.code_challenge.as_deref().filter(|s| !s.is_empty()),
+        body.code_challenge_method
+            .as_deref()
+            .filter(|s| !s.is_empty()),
+    )?;
     // The consent record and the authorization code it authorizes commit
     // together: a failure can never store consent without issuing a code (or
     // issue a code whose consent was not persisted).
@@ -215,7 +237,10 @@ pub(crate) async fn consent(
         .await?
     {
         tx.rollback().await.ok();
-        return Ok(access_denied_redirect(&redirect_uri, state_param));
+        return Ok(failure(
+            "access_denied",
+            "The user is not allowed to use this application",
+        ));
     }
     // `record_consent_on` re-checks the user under its key-share before the
     // consent row, and the code insert below references the same user.
@@ -242,16 +267,14 @@ pub(crate) async fn consent(
     )
     .await?;
     tx.commit().await?;
-    let issuer = issuer_for(&state, &headers);
-    Ok(axum::Json(json!({
-        "redirect_url": url_with(
-            &redirect_uri,
-            &[
-                ("code", Some(&code)),
-                ("state", state_param),
-                ("iss", Some(&issuer)),
-            ],
-        )
-    }))
-    .into_response())
+
+    Ok(consent_response(
+        &redirect_uri,
+        form_post,
+        &[
+            ("code", Some(&code)),
+            ("state", state_param),
+            ("iss", Some(&issuer)),
+        ],
+    ))
 }
