@@ -253,3 +253,111 @@ async fn a_hint_only_ends_the_session_it_describes() {
         .unwrap();
     assert_eq!(first_status, "active");
 }
+
+#[tokio::test]
+async fn logout_confirmation_is_same_origin_and_bound_to_the_current_session() {
+    let h = harness().await;
+    let browser = insert_user(&h, "confirm@example.com").await;
+    let other = insert_user(&h, "other@example.com").await;
+    let app = h
+        .create_app(json!({"post_logout_redirect_uris":[POST_LOGOUT]}))
+        .await;
+    let flow = code_flow(&h, &other, &app, "openid").await;
+    let hint = flow.tokens["id_token"].as_str().unwrap();
+    for path in [
+        "/oauth/end_session".to_owned(),
+        format!("/oauth/end_session?id_token_hint={hint}"),
+    ] {
+        let prompt = browser.client.get(&path, &[]).await;
+        assert_eq!(prompt.status, StatusCode::OK);
+        assert_eq!(prompt.headers["content-type"], "text/html; charset=utf-8");
+        assert!(prompt.text().contains("Sign out of OrbitID?"));
+        assert!(!prompt.text().contains(hint));
+        assert_eq!(prompt.headers["referrer-policy"], "strict-origin");
+    }
+    let client_id = app["client_id"].as_str().unwrap();
+    let target = format!("client_id={client_id}&post_logout_redirect_uri={POST_LOGOUT}");
+    let page = browser
+        .client
+        .get(&format!("/oauth/end_session?{target}"), &[])
+        .await;
+    assert!(page.headers["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("form-action 'self' http://localhost:3000"));
+    let wrong_port = target.replace(":3000", ":3900");
+    let rejected = browser
+        .client
+        .get(&format!("/oauth/end_session?{wrong_port}"), &[])
+        .await;
+    assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
+    for (origin, session, decision, expected) in [
+        (
+            "https://other.example",
+            &browser.session_id,
+            "logout",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            common::BASE_URL,
+            &other.session_id,
+            "logout",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            common::BASE_URL,
+            &browser.session_id,
+            "invalid",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            common::BASE_URL,
+            &browser.session_id,
+            "cancel",
+            StatusCode::OK,
+        ),
+        (
+            common::BASE_URL,
+            &browser.session_id,
+            "logout",
+            StatusCode::FOUND,
+        ),
+        // The session has ended. A stale confirmation must stay local.
+        (
+            common::BASE_URL,
+            &browser.session_id,
+            "cancel",
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let response = send(
+            &h.router,
+            Method::POST,
+            "/oauth/end_session",
+            Body::from(format!(
+                "{target}&confirm_session={session}&decision={decision}"
+            )),
+            &[
+                ("cookie", &browser.cookie),
+                ("origin", origin),
+                ("content-type", "application/x-www-form-urlencoded"),
+            ],
+        )
+        .await;
+        assert_eq!(response.status, expected);
+        if decision == "cancel" {
+            assert!(!response.headers.contains_key("location"));
+        }
+    }
+    for (id, status) in [
+        (&browser.session_id, "ended"),
+        (&other.session_id, "active"),
+    ] {
+        let actual: String = sqlx::query_scalar("SELECT status FROM sessions WHERE id=$1")
+            .bind(id)
+            .fetch_one(&h.state().pool)
+            .await
+            .unwrap();
+        assert_eq!(actual, status);
+    }
+}

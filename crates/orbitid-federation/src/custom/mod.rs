@@ -2,7 +2,7 @@
 //!
 //! Ported from the retired TypeScript server: a custom
 //! provider is discovered through a `.well-known` document or configured with
-//! manual endpoints. OIDC providers may return a signed ID token; OAuth 2.0
+//! manual endpoints. OIDC providers must return a signed ID token; OAuth 2.0
 //! providers return a profile from userinfo. Dotted `claimMapping` paths map
 //! wrapped payloads without code changes.
 
@@ -23,7 +23,7 @@ use crate::error::{callback_error, provider_not_enabled};
 use crate::http::{form_body, now_ms, request_json};
 use crate::oauth::{AuthorizationInput, ExchangeInput, OAuthAdapter, OAuthTokenSet};
 use crate::profile::ExternalProfile;
-use crate::profiles::{rec, str_opt};
+use crate::profiles::str_opt;
 
 mod mapped;
 mod verify;
@@ -35,6 +35,10 @@ pub use verify::verify_custom_id_token;
 pub struct OidcDiscovery {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issuer: Option<String>,
+    #[serde(default)]
+    pub authorization_response_iss_parameter_supported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_token_signing_alg_values_supported: Option<Vec<String>>,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,6 +83,7 @@ pub async fn load_discovery(
     state: &AppState,
     url: &str,
 ) -> Result<OidcDiscovery, orbitid_core::OrbitError> {
+    crate::oidc::check_url(state, url)?;
     if let Ok(guard) = discovery_cache().lock() {
         if let Some((cached, expires)) = guard.get(url) {
             if *expires > Instant::now() {
@@ -94,9 +99,17 @@ pub async fn load_discovery(
         None,
     )
     .await?;
-    let raw = rec(&raw);
     let discovery = OidcDiscovery {
         issuer: str_opt(&raw["issuer"]),
+        id_token_signing_alg_values_supported: raw
+            .get("id_token_signing_alg_values_supported")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()
+            .map_err(|_| provider_not_enabled("Invalid ID token signing algorithms"))?,
+        authorization_response_iss_parameter_supported: raw
+            .get("authorization_response_iss_parameter_supported")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         authorization_endpoint: str_opt(&raw["authorization_endpoint"]).unwrap_or_default(),
         token_endpoint: str_opt(&raw["token_endpoint"]).unwrap_or_default(),
         userinfo_endpoint: str_opt(&raw["userinfo_endpoint"]),
@@ -115,6 +128,11 @@ pub async fn load_discovery(
             "The OIDC discovery document is missing its issuer or endpoints",
         ));
     }
+    crate::oidc::check_issuer(
+        state,
+        discovery.issuer.as_deref().unwrap_or_default(),
+        Some(url),
+    )?;
     for endpoint in [
         Some(discovery.authorization_endpoint.as_str()),
         Some(discovery.token_endpoint.as_str()),
@@ -124,6 +142,7 @@ pub async fn load_discovery(
     .into_iter()
     .flatten()
     {
+        crate::oidc::check_url(state, endpoint)?;
         if assert_public_url(Some(state), endpoint, "discoveryUrl")
             .await
             .is_err()
@@ -156,7 +175,19 @@ pub async fn custom_endpoints(
         .map(str::trim)
         .filter(|v| !v.is_empty())
     {
-        return load_discovery(state, discovery_url).await;
+        let doc = load_discovery(state, discovery_url).await?;
+        if cfg
+            .issuer
+            .as_deref()
+            .map(str::trim)
+            .filter(|i| !i.is_empty())
+            .is_some_and(|i| Some(i) != doc.issuer.as_deref())
+        {
+            return Err(provider_not_enabled(
+                "Discovered issuer differs from configured issuer",
+            ));
+        }
+        return Ok(doc);
     }
     let authorization = cfg.authorization_url.as_deref().map(str::trim);
     let token = cfg.token_url.as_deref().map(str::trim);
@@ -172,10 +203,15 @@ pub async fn custom_endpoints(
         (cfg.jwks_url.as_deref().map(str::trim), "jwksUrl"),
     ] {
         if let Some(url) = url.filter(|value| !value.is_empty()) {
+            if !is_oauth2_provider(cfg) {
+                crate::oidc::check_url(state, url)?;
+            }
             assert_public_url(Some(state), url, field).await?;
         }
     }
     Ok(OidcDiscovery {
+        authorization_response_iss_parameter_supported: false,
+        id_token_signing_alg_values_supported: None,
         issuer: cfg
             .issuer
             .as_deref()
@@ -202,48 +238,24 @@ pub async fn custom_endpoints(
     })
 }
 
-async fn custom_profile(
-    state: &AppState,
-    cfg: &OAuthProviderConfig,
-    tokens: &OAuthTokenSet,
-) -> Result<ExternalProfile, orbitid_core::OrbitError> {
-    let endpoints = custom_endpoints(state, cfg).await?;
-    if let Some(claims) = &tokens.id_token_claims {
-        return mapped_profile(cfg, claims, tokens);
+fn use_basic_auth(
+    configured: Option<ClientAuthMethod>,
+    methods: Option<&[String]>,
+) -> Result<bool, orbitid_core::OrbitError> {
+    let basic = methods.is_none_or(|m| m.iter().any(|s| s == "client_secret_basic"));
+    let post = methods.is_none_or(|m| m.iter().any(|s| s == "client_secret_post"));
+    match configured {
+        Some(ClientAuthMethod::ClientSecretBasic) | None if basic => Ok(true),
+        Some(ClientAuthMethod::ClientSecretPost) | None if post => Ok(false),
+        _ => Err(callback_error(
+            "Unsupported OIDC client authentication method",
+        )),
     }
-    if let (Some(id_token), Some(_jwks)) =
-        (tokens.id_token.as_deref(), endpoints.jwks_uri.as_deref())
-    {
-        let claims = verify_custom_id_token(state, cfg, &endpoints, id_token, None).await?;
-        return mapped_profile(cfg, &claims, tokens);
-    }
-    if let Some(userinfo) = endpoints.userinfo_endpoint.as_deref() {
-        let data = request_json(
-            Some(state),
-            userinfo,
-            "GET",
-            &crate::profiles::bearer_headers(tokens),
-            None,
-        )
-        .await?;
-        return mapped_profile(cfg, &data, tokens);
-    }
-    Err(callback_error(
-        "The identity provider did not return a usable profile",
-    ))
 }
 
 /// True when the provider is configured for plain OAuth 2.0 (no ID token).
 pub fn is_oauth2_provider(cfg: &OAuthProviderConfig) -> bool {
     cfg.protocol == Some(SocialProtocol::Oauth2)
-}
-
-fn basic_auth(cfg: &OAuthProviderConfig) -> String {
-    let encoded = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        format!("{}:{}", cfg.client_id, cfg.client_secret),
-    );
-    format!("Basic {encoded}")
 }
 
 /// The adapter for a `custom_<key>` provider, discovered or manually configured.
@@ -265,7 +277,20 @@ impl CustomAdapter {
     ) -> Result<Self, orbitid_core::OrbitError> {
         let endpoints = custom_endpoints(state, &cfg).await?;
         let uses_pkce = cfg.pkce != Some(false);
-        let verifies_id_token = !is_oauth2_provider(&cfg) && endpoints.jwks_uri.is_some();
+        let verifies_id_token = !is_oauth2_provider(&cfg);
+        if !uses_pkce && cfg.client_secret.is_empty() {
+            return Err(provider_not_enabled("Public clients require PKCE"));
+        }
+        if verifies_id_token {
+            let Some(issuer) = endpoints
+                .issuer
+                .as_deref()
+                .filter(|_| endpoints.jwks_uri.is_some())
+            else {
+                return Err(provider_not_enabled("OIDC requires an issuer and JWKS URI"));
+            };
+            crate::oidc::check_issuer(state, issuer, None)?;
+        }
         Ok(Self {
             cfg,
             redirect_uri,
@@ -283,6 +308,14 @@ impl OAuthAdapter for CustomAdapter {
         &self.cfg.key
     }
 
+    fn authorization_issuer(&self) -> Option<(&str, bool)> {
+        Some((
+            self.endpoints.issuer.as_deref()?,
+            self.endpoints
+                .authorization_response_iss_parameter_supported,
+        ))
+    }
+
     fn uses_nonce(&self) -> bool {
         self.verifies_id_token
     }
@@ -298,7 +331,12 @@ impl OAuthAdapter for CustomAdapter {
             query.append_pair("response_type", "code");
             query.append_pair("client_id", &self.cfg.client_id);
             query.append_pair("redirect_uri", &self.redirect_uri);
-            if !input.scopes.is_empty() {
+            if self.verifies_id_token && !input.scopes.iter().any(|s| s == "openid") {
+                query.append_pair(
+                    "scope",
+                    format!("openid {}", input.scopes.join(" ")).trim_end(),
+                );
+            } else if !input.scopes.is_empty() {
                 query.append_pair("scope", &input.scopes.join(" "));
             }
             query.append_pair("state", input.state);
@@ -328,8 +366,12 @@ impl OAuthAdapter for CustomAdapter {
         if self.uses_pkce && !input.code_verifier.is_empty() {
             pairs.push(("code_verifier", input.code_verifier));
         }
-        let basic = self.cfg.client_auth_method != Some(ClientAuthMethod::ClientSecretPost)
-            && !self.cfg.client_secret.is_empty();
+        let methods = self
+            .endpoints
+            .token_endpoint_auth_methods_supported
+            .as_deref();
+        let basic = !self.cfg.client_secret.is_empty()
+            && use_basic_auth(self.cfg.client_auth_method, methods)?;
         let mut headers = vec![
             (
                 "content-type".to_string(),
@@ -338,7 +380,10 @@ impl OAuthAdapter for CustomAdapter {
             ("accept".to_string(), "application/json".to_string()),
         ];
         if basic {
-            headers.push(("authorization".to_string(), basic_auth(&self.cfg)));
+            headers.push((
+                "authorization".to_string(),
+                crate::http::basic_auth(&self.cfg.client_id, &self.cfg.client_secret),
+            ));
         } else {
             pairs.push(("client_id", self.cfg.client_id.as_str()));
             if !self.cfg.client_secret.is_empty() {
@@ -353,6 +398,9 @@ impl OAuthAdapter for CustomAdapter {
             Some(form_body(&pairs)),
         )
         .await?;
+        if self.verifies_id_token {
+            crate::oidc::require_bearer(&raw)?;
+        }
         let access_token = str_opt(&raw["access_token"])
             .ok_or_else(|| callback_error("Identity provider did not return an access token"))?;
         let id_token = str_opt(&raw["id_token"]);
@@ -368,7 +416,13 @@ impl OAuthAdapter for CustomAdapter {
             id_token_claims: None,
             raw,
         };
-        if let (Some(id_token), true) = (id_token.as_deref(), self.verifies_id_token) {
+        if self.verifies_id_token {
+            let id_token = id_token
+                .as_deref()
+                .ok_or_else(|| callback_error("Missing OIDC ID token"))?;
+            if input.nonce.is_none() {
+                return Err(callback_error("Missing OIDC nonce"));
+            }
             tokens.id_token_claims = Some(
                 verify_custom_id_token(
                     &self.state,
@@ -387,8 +441,60 @@ impl OAuthAdapter for CustomAdapter {
         &self,
         tokens: &OAuthTokenSet,
     ) -> Result<ExternalProfile, orbitid_core::OrbitError> {
-        custom_profile(&self.state, &self.cfg, tokens).await
+        let mut claims = if self.verifies_id_token {
+            Some(
+                tokens
+                    .id_token_claims
+                    .clone()
+                    .ok_or_else(|| callback_error("Missing verified ID token"))?,
+            )
+        } else {
+            None
+        };
+        if let Some(uri) = self.endpoints.userinfo_endpoint.as_deref() {
+            let info = request_json(
+                Some(&self.state),
+                uri,
+                "GET",
+                &crate::profiles::bearer_headers(tokens),
+                None,
+            )
+            .await;
+            claims = match (claims, info) {
+                (Some(id), Ok(info)) => return oidc_profile(&self.cfg, id, info, tokens),
+                (Some(id), Err(_)) => Some(id),
+                (None, info) => Some(info?),
+            };
+        }
+        let claims = claims.ok_or_else(|| {
+            callback_error("The identity provider did not return a usable profile")
+        })?;
+        mapped_profile(&self.cfg, &claims, tokens)
     }
+}
+
+fn oidc_profile(
+    cfg: &OAuthProviderConfig,
+    id: Value,
+    info: Value,
+    tokens: &OAuthTokenSet,
+) -> Result<ExternalProfile, orbitid_core::OrbitError> {
+    // Map each document separately so custom aliases cannot pair an address
+    // with another document's verification flag or replace the signed subject.
+    let signed = mapped_profile(cfg, &id, tokens)?;
+    let user = mapped_profile(cfg, &info, tokens)?;
+    let use_user_email = signed.email.is_none()
+        || (signed.email == user.email && mapped::verification_value(cfg, &id).is_null());
+    let merged = crate::oidc::merge_userinfo(id, info)?;
+    let mut profile = mapped_profile(cfg, &merged, tokens)?;
+    profile.provider_user_id = signed.provider_user_id;
+    let email = if use_user_email {
+        (user.email, user.email_verified)
+    } else {
+        (signed.email, signed.email_verified)
+    };
+    (profile.email, profile.email_verified) = email;
+    Ok(profile)
 }
 
 /// Reads a claim by dotted path (exported for mappings and tests).

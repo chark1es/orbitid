@@ -24,6 +24,7 @@ async fn discovery_and_jwks_are_public_and_correct() {
     );
     let doc = response.value();
     assert_eq!(doc["issuer"], common::BASE_URL);
+    assert_eq!(doc["authorization_response_iss_parameter_supported"], true);
     assert_eq!(
         doc["authorization_endpoint"],
         format!("{}/oauth/authorize", common::BASE_URL)
@@ -111,6 +112,7 @@ async fn authorize_requires_a_session_and_returns_to_sign_in() {
             ("response_type", "code"),
             ("scope", "openid"),
             ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
         ])
         .finish();
     let response = h
@@ -139,6 +141,7 @@ async fn authorize_requires_a_session_and_returns_to_sign_in() {
             ("scope", "openid"),
             ("prompt", "none"),
             ("code_challenge", &challenge),
+            ("code_challenge_method", "S256"),
         ],
     )
     .await;
@@ -156,6 +159,7 @@ async fn authorize_requires_a_session_and_returns_to_sign_in() {
                     ("scope", "openid"),
                     ("prompt", "none"),
                     ("code_challenge", &challenge),
+                    ("code_challenge_method", "S256"),
                 ])
                 .finish()
         }),
@@ -255,6 +259,7 @@ async fn authorize_validates_client_redirect_pkce_and_scope() {
             ("response_type", "code"),
             ("scope", "openid admin"),
             ("code_challenge", &challenge_for(&pkce)),
+            ("code_challenge_method", "S256"),
         ],
     )
     .await;
@@ -390,7 +395,7 @@ async fn token_lifecycle_userinfo_replay_and_claims() {
             &[],
         )
         .await;
-    assert_eq!(via_query.status, StatusCode::OK);
+    assert_eq!(via_query.status, StatusCode::UNAUTHORIZED);
 
     let missing = h.client.get("/oauth/userinfo", &[]).await;
     assert_eq!(missing.status, StatusCode::UNAUTHORIZED);
@@ -556,6 +561,38 @@ async fn refresh_scope_escalation_is_refused_and_narrowing_works() {
         .await;
     assert_eq!(narrowed.status, StatusCode::OK);
     assert_eq!(narrowed.value()["scope"], "openid email");
+    let refreshed_id = decode_claims(narrowed.value()["id_token"].as_str().unwrap());
+    assert!(refreshed_id.get("auth_time").is_none());
+    assert!(refreshed_id.get("nonce").is_none());
+    let next = narrowed.value()["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let retry = h
+        .form(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh),
+                ("scope", "openid email"),
+                ("client_id", client_id),
+                ("client_secret", secret),
+            ],
+        )
+        .await;
+    assert_eq!(retry.value()["refresh_token"], next);
+    let full = h
+        .form(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", &next),
+                ("client_id", client_id),
+                ("client_secret", secret),
+            ],
+        )
+        .await;
+    assert_eq!(full.value()["scope"], "openid email offline_access");
     let info = h
         .client
         .get(
@@ -590,6 +627,7 @@ async fn token_endpoint_hardening() {
             ("response_type", "code"),
             ("scope", "openid email"),
             ("code_challenge", &challenge_for(&verifier)),
+            ("code_challenge_method", "S256"),
         ],
     )
     .await;
@@ -870,6 +908,7 @@ async fn public_clients_and_client_secret_rotation() {
             ("response_type", "code"),
             ("scope", "openid"),
             ("code_challenge", &challenge_for(&verifier)),
+            ("code_challenge_method", "S256"),
         ],
     )
     .await;
@@ -1172,6 +1211,7 @@ async fn consent_flow_stores_consent_and_denies_cleanly() {
     assert_eq!(redirect["error"], "access_denied");
     assert!(!redirect.contains_key("code"));
     assert_eq!(redirect["state"], "s9");
+    assert_eq!(redirect["iss"], common::BASE_URL);
 
     let no_session = h
         .client

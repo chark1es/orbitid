@@ -16,6 +16,12 @@ pub struct EnterpriseDiscovery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub userinfo_endpoint: Option<String>,
     pub jwks_uri: String,
+    #[serde(default)]
+    pub token_endpoint_auth_methods_supported: Option<Vec<String>>,
+    #[serde(default)]
+    pub authorization_response_iss_parameter_supported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_token_signing_alg_values_supported: Option<Vec<String>>,
 }
 
 /// The OIDC half of an enterprise connection's `config` JSON.
@@ -65,7 +71,15 @@ pub async fn get_oidc_discovery(
     conn: &EnterpriseConnectionRow,
 ) -> Result<EnterpriseDiscovery, orbitid_core::OrbitError> {
     let cfg = oidc_config(conn)?;
-    if let Some(discovery) = cfg.discovery {
+    crate::oidc::check_url(state, &cfg.discovery_url)?;
+    // Refresh legacy documents once so the provider's auth methods and
+    // issuer-response support are available before the next authorization.
+    let now = crate::http::now_ms();
+    let fresh = conn.config.0["discoveryFetchedAt"]
+        .as_i64()
+        .is_some_and(|at| (0..3_600_000).contains(&now.saturating_sub(at)));
+    if let Some(discovery) = cfg.discovery.filter(|_| fresh) {
+        validate_metadata(state, &cfg.discovery_url, &discovery).await?;
         return Ok(discovery);
     }
     let response = orbitid_core::safe_fetch::safe_fetch(
@@ -94,32 +108,29 @@ pub async fn get_oidc_discovery(
     let doc: Value = serde_json::from_str(&response.body).map_err(|_| {
         callback_error("Could not load OIDC discovery document: response was not JSON")
     })?;
-    let discovery = EnterpriseDiscovery {
-        issuer: doc
-            .get("issuer")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        authorization_endpoint: doc
-            .get("authorization_endpoint")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        token_endpoint: doc
-            .get("token_endpoint")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-        userinfo_endpoint: doc
-            .get("userinfo_endpoint")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        jwks_uri: doc
-            .get("jwks_uri")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
-    };
+    let discovery: EnterpriseDiscovery = serde_json::from_value(doc)
+        .map_err(|_| callback_invalid("OIDC discovery document is incomplete"))?;
+    validate_metadata(state, &cfg.discovery_url, &discovery).await?;
+    // Only write the cache fields. Do not overwrite concurrent credential
+    // changes or save metadata for a subsequently edited discovery URL.
+    let metadata = serde_json::json!({"discovery": &discovery, "discoveryFetchedAt": now});
+    sqlx::query(
+        "UPDATE enterprise_connections SET config = config || $1::jsonb \
+         WHERE id = $2 AND config->>'discoveryUrl' = $3",
+    )
+    .bind(sqlx::types::Json(metadata))
+    .bind(&conn.id)
+    .bind(&cfg.discovery_url)
+    .execute(&state.pool)
+    .await?;
+    Ok(discovery)
+}
+
+async fn validate_metadata(
+    state: &orbitid_core::AppState,
+    url: &str,
+    discovery: &EnterpriseDiscovery,
+) -> Result<(), orbitid_core::OrbitError> {
     if discovery.issuer.is_empty()
         || discovery.authorization_endpoint.is_empty()
         || discovery.token_endpoint.is_empty()
@@ -127,6 +138,7 @@ pub async fn get_oidc_discovery(
     {
         return Err(callback_invalid("OIDC discovery document is incomplete"));
     }
+    crate::oidc::check_issuer(state, &discovery.issuer, Some(url))?;
     for endpoint in [
         Some(discovery.authorization_endpoint.as_str()),
         Some(discovery.token_endpoint.as_str()),
@@ -136,6 +148,7 @@ pub async fn get_oidc_discovery(
     .into_iter()
     .flatten()
     {
+        crate::oidc::check_url(state, endpoint)?;
         if orbitid_core::safe_fetch::assert_public_url(Some(state), endpoint, "discovery_url")
             .await
             .is_err()
@@ -145,18 +158,7 @@ pub async fn get_oidc_discovery(
             ));
         }
     }
-    let mut config = config_object(conn);
-    config.insert(
-        "discovery".to_string(),
-        serde_json::to_value(&discovery).unwrap_or(Value::Null),
-    );
-    sqlx::query("UPDATE enterprise_connections SET config = $1, updated_at = $2 WHERE id = $3")
-        .bind(sqlx::types::Json(Value::Object(config)))
-        .bind(crate::http::now_ms())
-        .bind(&conn.id)
-        .execute(&state.pool)
-        .await?;
-    Ok(discovery)
+    Ok(())
 }
 
 /// Parameters of an enterprise OIDC authorization request.
@@ -236,9 +238,28 @@ pub async fn exchange_enterprise_oidc_code(
         ("grant_type", "authorization_code"),
         ("code", code),
         ("redirect_uri", redirect_uri),
-        ("client_id", cfg.client_id.as_str()),
-        ("client_secret", secret.as_str()),
     ];
+    let mut headers = orbitid_core::safe_fetch::headers(&[
+        ("content-type", "application/x-www-form-urlencoded"),
+        ("accept", "application/json"),
+    ]);
+    let methods = discovery.token_endpoint_auth_methods_supported.as_deref();
+    if methods.is_some_and(|m| m.iter().any(|s| s == "client_secret_post")) {
+        pairs.push(("client_id", cfg.client_id.as_str()));
+        pairs.push(("client_secret", secret.as_str()));
+    } else if methods.is_none_or(|m| m.iter().any(|s| s == "client_secret_basic")) {
+        let basic = crate::http::basic_auth(&cfg.client_id, &secret);
+        headers.insert(
+            "authorization",
+            basic
+                .parse()
+                .map_err(|_| callback_invalid("Invalid client credentials"))?,
+        );
+    } else {
+        return Err(callback_invalid(
+            "Unsupported OIDC client authentication method",
+        ));
+    }
     if let Some(verifier) = code_verifier.filter(|value| !value.is_empty()) {
         pairs.push(("code_verifier", verifier));
     }
@@ -247,10 +268,7 @@ pub async fn exchange_enterprise_oidc_code(
         &discovery.token_endpoint,
         orbitid_core::safe_fetch::SafeFetchOptions {
             method: Some("POST".to_string()),
-            headers: orbitid_core::safe_fetch::headers(&[
-                ("content-type", "application/x-www-form-urlencoded"),
-                ("accept", "application/json"),
-            ]),
+            headers,
             body: Some(crate::http::form_body(&pairs).into_bytes()),
             timeout_ms: Some(10_000),
             max_bytes: Some(256 * 1024),
@@ -260,22 +278,24 @@ pub async fn exchange_enterprise_oidc_code(
     .await?;
     if !response.ok() {
         return Err(callback_invalid(format!(
-            "OIDC token exchange failed ({}): {}",
-            response.status,
-            response.body.chars().take(200).collect::<String>()
+            "OIDC token exchange failed ({})",
+            response.status
         )));
     }
     let json: Value = response.json().unwrap_or(Value::Null);
+    crate::oidc::require_bearer(&json)?;
     let access_token = json
         .get("access_token")
         .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| callback_invalid("OIDC token response has no access_token"))?;
+    let id_token = json["id_token"]
+        .as_str()
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| callback_invalid("OIDC token response has no id_token"))?;
     Ok(EnterpriseTokenResponse {
         access_token: access_token.to_string(),
-        id_token: json
-            .get("id_token")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        id_token: Some(id_token.to_string()),
         token_type: json
             .get("token_type")
             .and_then(Value::as_str)
@@ -297,24 +317,22 @@ pub async fn verify_enterprise_id_token(
     nonce: Option<&str>,
 ) -> Result<Value, orbitid_core::OrbitError> {
     let cfg = oidc_config(conn)?;
-    let result = async {
-        let jwks = crate::jwt::remote_jwks(Some(state), &discovery.jwks_uri, false).await?;
-        crate::jwt::verify_id_token(
-            &jwks,
-            id_token,
-            Some(&discovery.issuer),
-            &cfg.client_id,
-            0,
-            nonce,
-        )
+    crate::jwt::IdTokenPolicy {
+        issuer: &discovery.issuer,
+        audience: &cfg.client_id,
+        leeway: 60,
+        nonce,
     }
-    .await;
-    result.map_err(|error| {
-        callback_invalid(format!(
-            "OIDC id_token verification failed: {}",
-            error.message
-        ))
-    })
+    .remote(
+        Some(state),
+        &discovery.jwks_uri,
+        id_token,
+        &crate::jwt::advertised_algorithms(
+            discovery.id_token_signing_alg_values_supported.as_deref(),
+        ),
+    )
+    .await
+    .map_err(|error| callback_invalid(error.message))
 }
 
 /// Fetches the IdP's userinfo document (empty object when it publishes none).

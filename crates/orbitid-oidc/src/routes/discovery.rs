@@ -28,7 +28,7 @@ use super::{
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/oauth/authorize", get(authorize))
+        .route("/oauth/authorize", get(authorize).post(authorize_post))
         .route("/oauth/consent_info", get(super::consent::consent_info))
         .route(
             "/oauth/consent",
@@ -96,6 +96,7 @@ fn authorize_failure(
     description: &str,
     state: Option<&str>,
     mode: ResponseMode,
+    issuer: &str,
 ) -> Response {
     authorize_response(
         redirect_uri,
@@ -103,6 +104,7 @@ fn authorize_failure(
             ("error", Some(error)),
             ("error_description", Some(description)),
             ("state", state),
+            ("iss", Some(issuer)),
         ],
         mode,
     )
@@ -115,12 +117,41 @@ fn invalid_request_response(description: &str) -> Response {
     )
 }
 
+/// Carry POST parameters through the same login and consent return paths
+/// as a GET. Only form-encoded requests are defined by OIDC Core §3.1.2.1.
+async fn authorize_post(
+    state: State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+    axum::Form(params): axum::Form<Vec<(String, String)>>,
+) -> HandlerResult<Response> {
+    let encoded = {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        query.extend_pairs(url::form_urlencoded::parse(
+            uri.query().unwrap_or_default().as_bytes(),
+        ));
+        query.extend_pairs(params);
+        query.finish()
+    };
+    let Ok(uri) = format!("/oauth/authorize?{encoded}").parse() else {
+        return Ok(invalid_request_response("Invalid authorization parameters"));
+    };
+    authorize(state, headers, uri).await
+}
+
 async fn authorize(
     State(state): State<AppState>,
     headers: HeaderMap,
     uri: Uri,
 ) -> HandlerResult<Response> {
     let query = query_map(uri.query());
+    if url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()).count()
+        != query.len()
+    {
+        return Ok(invalid_request_response(
+            "Duplicate authorization parameter",
+        ));
+    }
     let get = |key: &str| query_value(&query, key);
     let issuer = issuer_for(&state, &headers);
     let app_row =
@@ -135,23 +166,7 @@ async fn authorize(
         Err(error) => return Ok(json_response(StatusCode::BAD_REQUEST, error_body(&error))),
     };
 
-    let mut response_mode = ResponseMode::Query;
-    if let Some(requested) = get("response_mode").filter(|value| !value.is_empty()) {
-        match requested.as_str() {
-            "query" => response_mode = ResponseMode::Query,
-            "form_post" => response_mode = ResponseMode::FormPost,
-            _ => {
-                return Ok(json_response(
-                    StatusCode::BAD_REQUEST,
-                    json!({
-                        "error": "unsupported_response_mode",
-                        "error_description": "response_mode must be query or form_post",
-                    }),
-                ))
-            }
-        }
-    }
-
+    let response_mode = ResponseMode::parse(get("response_mode").as_deref(), &redirect_uri)?;
     let state_param = get("state");
     let fail = |error: &str, description: &str| {
         authorize_failure(
@@ -160,6 +175,7 @@ async fn authorize(
             description,
             state_param.as_deref(),
             response_mode,
+            &issuer,
         )
     };
 
@@ -211,6 +227,21 @@ async fn authorize(
         }
     }
 
+    if query.contains_key("request") {
+        return Ok(fail(
+            "request_not_supported",
+            "Request objects are not supported",
+        ));
+    }
+    if query.contains_key("request_uri") {
+        return Ok(fail(
+            "request_uri_not_supported",
+            "Request URIs are not supported",
+        ));
+    }
+    if get("response_type").is_none_or(|value| value.is_empty()) {
+        return Ok(fail("invalid_request", "response_type is required"));
+    }
     if get("response_type").unwrap_or_default() != "code" {
         return Ok(fail(
             "unsupported_response_type",
@@ -249,24 +280,14 @@ async fn authorize(
         return Ok(fail("invalid_scope", &error.description));
     }
 
-    let pkce_required = app_row.is_public || app_row.pkce_required;
-    let code_challenge = get("code_challenge").filter(|value| !value.is_empty());
-    let code_challenge_method = get("code_challenge_method")
-        .filter(|value| !value.is_empty())
-        .or_else(|| code_challenge.as_ref().map(|_| "S256".to_string()));
-    if pkce_required && code_challenge.is_none() {
-        return Ok(fail(
-            "invalid_request",
-            "code_challenge is required (PKCE, S256)",
-        ));
-    }
-    if let Some(method) = &code_challenge_method {
-        if method != "S256" {
-            return Ok(fail(
-                "invalid_request",
-                "Only code_challenge_method=S256 is supported",
-            ));
-        }
+    let code_challenge = get("code_challenge").filter(|s| !s.is_empty());
+    let code_challenge_method = get("code_challenge_method").filter(|s| !s.is_empty());
+    if let Err(error) = crate::services::oidc::tokens::validate_pkce(
+        &app_row,
+        code_challenge.as_deref(),
+        code_challenge_method.as_deref(),
+    ) {
+        return Ok(fail(&error.error, &error.description));
     }
 
     let login_hint = get("login_hint");
@@ -322,7 +343,7 @@ async fn authorize(
     if let Some(max_age) = max_age {
         let auth_time = session_auth_time(&state, session_id.as_deref().unwrap_or("")).await?;
         let now = orbitid_core::http::now() / 1000;
-        if auth_time.is_none_or(|auth_time| now - auth_time > max_age) {
+        if max_age == 0 || auth_time.is_none_or(|auth_time| now - auth_time > max_age) {
             if has_prompt("none") {
                 return Ok(fail(
                     "login_required",
@@ -359,8 +380,9 @@ async fn authorize(
         ));
     }
 
-    let needs_consent = app_row.consent_screen_enabled
-        && (has_prompt("consent") || !has_consent(&state, &app_row.id, &user_id, &scopes).await?);
+    let needs_consent = has_prompt("consent")
+        || (app_row.consent_screen_enabled
+            && !has_consent(&state, &app_row.id, &user_id, &scopes).await?);
     if needs_consent && has_prompt("none") {
         return Ok(fail(
             "consent_required",

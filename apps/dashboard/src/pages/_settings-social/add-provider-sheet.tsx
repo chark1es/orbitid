@@ -66,6 +66,12 @@ export function AddProviderSheet({
     else if (!/^https?:\/\//i.test(form.authorizationUrl.trim())) issues.push({ field: "authorizationUrl", message: "Authorization URL must be an http(s) URL." });
     if (!form.tokenUrl.trim()) issues.push({ field: "tokenUrl", message: "Token URL is required." });
     else if (!/^https?:\/\//i.test(form.tokenUrl.trim())) issues.push({ field: "tokenUrl", message: "Token URL must be an http(s) URL." });
+    if (form.protocol === "oidc") {
+      if (!form.issuer.trim()) issues.push({ field: "issuer", message: "OpenID Connect needs an issuer." });
+      else if (!/^https?:\/\//i.test(form.issuer.trim())) issues.push({ field: "issuer", message: "Issuer must be an http(s) URL." });
+      if (!form.jwksUrl.trim()) issues.push({ field: "jwksUrl", message: "OpenID Connect needs a JWKS URL." });
+      else if (!/^https?:\/\//i.test(form.jwksUrl.trim())) issues.push({ field: "jwksUrl", message: "JWKS URL must be an http(s) URL." });
+    }
     if (form.protocol === "oauth2") {
       if (!form.userinfoUrl.trim()) issues.push({ field: "userinfoUrl", message: "OAuth 2.0 needs a userinfo URL." });
       else if (!/^https?:\/\//i.test(form.userinfoUrl.trim())) issues.push({ field: "userinfoUrl", message: "Userinfo URL must be an http(s) URL." });
@@ -168,11 +174,11 @@ export function AddProviderSheet({
             <Field label="Userinfo URL" htmlFor="custom-userinfo-url" required={form.protocol === "oauth2"}>
               <Input id="custom-userinfo-url" value={form.userinfoUrl} onChange={(event) => set("userinfoUrl", event.target.value)} onBlur={() => markTouched("userinfoUrl")} placeholder="https://provider.example/oauth/userinfo" className="font-data text-xs" />
             </Field>
-            <Field label="JWKS URL" htmlFor="custom-jwks-url" description="Optional, for a signed ID token.">
-              <Input id="custom-jwks-url" value={form.jwksUrl} onChange={(event) => set("jwksUrl", event.target.value)} placeholder="https://provider.example/.well-known/jwks.json" className="font-data text-xs" />
+            <Field label="JWKS URL" htmlFor="custom-jwks-url" required={form.protocol === "oidc"}>
+              <Input id="custom-jwks-url" value={form.jwksUrl} onChange={(event) => set("jwksUrl", event.target.value)} onBlur={() => markTouched("jwksUrl")} placeholder="https://provider.example/.well-known/jwks.json" className="font-data text-xs" />
             </Field>
-            <Field label="Issuer" htmlFor="custom-issuer" description="Expected `iss` claim.">
-              <Input id="custom-issuer" value={form.issuer} onChange={(event) => set("issuer", event.target.value)} placeholder="https://provider.example" className="font-data text-xs" />
+            <Field label="Issuer" htmlFor="custom-issuer" required={form.protocol === "oidc"} description="Expected `iss` claim.">
+              <Input id="custom-issuer" value={form.issuer} onChange={(event) => set("issuer", event.target.value)} onBlur={() => markTouched("issuer")} placeholder="https://provider.example" className="font-data text-xs" />
             </Field>
           </div>
         ) : (

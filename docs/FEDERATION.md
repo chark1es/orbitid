@@ -75,11 +75,13 @@ A `custom_<key>` provider is any external identity provider. `<key>` is yours: w
    `clientSecret` is sealed with the instance encryption key and never returned by the API (`••••` on read).
 
    **Manual endpoints.** When the provider publishes no discovery document, set `discoveryUrl` to an empty
-   string and supply `authorizationUrl`, `tokenUrl`, `userinfoUrl`, and (for a signed ID token) `jwksUrl` and
-   `issuer`. Discovery wins when both are present.
+   string and supply `authorizationUrl` and `tokenUrl`. OIDC also requires `issuer` and `jwksUrl`, with
+   optional `userinfoUrl`. Plain OAuth 2.0 requires `userinfoUrl`. When using discovery, the document must be
+   at the issuer's `/.well-known/openid-configuration` path and match any explicitly configured issuer.
+   Use HTTPS for OIDC URLs. Only development mode permits HTTP on loopback.
 
    **Token request shape.** `clientAuthMethod` is `client_secret_basic` (default) or `client_secret_post`.
-   `pkce` (default `true`) sends S256; turn it off only for a provider that rejects PKCE.
+   `pkce` (default `true`) sends S256. Only confidential clients may disable it for a provider that rejects PKCE.
 
    **Claim mapping.** Every `claimMapping` value is a dotted JSON path into the ID-token claims or userinfo
    document (`data.profile.contact.email` works). An empty value uses the provider's standard claim name. The
@@ -92,15 +94,17 @@ A `custom_<key>` provider is any external identity provider. `<key>` is yours: w
 3. The provider appears in `GET /v1/client/environment` under `social` (with `logo_url`), and a client starts the
    flow with `POST /v1/client/sign_ins {"strategy": "oauth_custom_acme", "redirect_url": "…"}`.
 
-The flow is authorization code + PKCE (S256 unless turned off) with a `nonce` when an ID token is verifiable.
-OrbitID builds the authorization request from the discovery document or the manual endpoints, exchanges the code
-at `token_endpoint`, and verifies the `id_token` against `jwks_uri`: signature, `iss` (discovery issuer or the
-manual `issuer`), `aud` = your client id, expiry (60 s clock skew), and the nonce. A token that fails any of these
-is refused outright — there is no fallback to `userinfo`, because that would let a forged token's claims be
-replaced by someone else's. A key rotation is retried once against a freshly fetched JWKS.
+OIDC uses the authorization code flow with a browser-bound state and a nonce. OrbitID requires a signed ID
+token and a Bearer access token. It validates the signing key and algorithm, issuer, subject, client audience,
+`azp` when present, expiry, issued-at time and nonce, with 60 seconds of clock tolerance. The client trusts
+only its own audience. A key miss or signature failure against cached keys triggers one JWKS refresh.
+If the provider advertises `authorization_response_iss_parameter_supported`, the callback must include `iss`.
+When the expected issuer is known, an issuer supplied on the callback must match the transaction.
 
-If the provider has no verifiable ID token, its `userinfo_endpoint` supplies the profile (this is the normal case
-for plain OAuth 2.0). All outbound calls go through the SSRF guard: a discovery document whose endpoints resolve
+UserInfo can supplement verified OIDC claims only when its `sub` matches the ID token. Verification can only be combined across documents for an identical address. Providers that only supply a UserInfo profile must explicitly
+use `protocol: "oauth2"`.
+
+All outbound calls go through the SSRF guard: a discovery document whose endpoints resolve
 to a loopback, private, link-local or metadata address is refused unless `application.developmentMode` is on (or
 `ORBITID_ALLOW_PRIVATE_NETWORKS=true`).
 
@@ -143,7 +147,8 @@ What happens at sign-in:
 3. The provider redirects back to `/v1/client/enterprise/oidc_callback/:id`. OrbitID consumes the state, checks
    the browser binding, exchanges the code, verifies the `id_token` (signature, issuer, audience, nonce,
    algorithm pinned to RS256/ES256/PS256/EdDSA, 60 s clock skew, one JWKS re-fetch on rotation) and fetches
-   `userinfo` for anything the token omits.
+   `userinfo` for anything the token omits. The subject must match. OrbitID refreshes legacy discovery metadata and caches updates for one hour. OrbitID treats an address outside the
+   connection's configured domains and allowed subdomains as unverified for linking.
 
 On the first login, the verified external identity **just-in-time provisions** the account: OrbitID links an
 existing local user with the same verified email, or carries the verified claims into a transferable sign-up so

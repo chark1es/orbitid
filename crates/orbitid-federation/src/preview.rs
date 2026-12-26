@@ -146,6 +146,8 @@ pub async fn preview_provider(state: &AppState, input: &ProviderPreviewInput) ->
                     Some(error) => errors.push(error.message),
                     None => {
                         endpoints = Some(OidcDiscovery {
+                            authorization_response_iss_parameter_supported: false,
+                            id_token_signing_alg_values_supported: None,
                             issuer: input
                                 .issuer
                                 .as_deref()
@@ -197,22 +199,19 @@ pub async fn preview_provider(state: &AppState, input: &ProviderPreviewInput) ->
                 }
                 continue;
             };
+            if protocol == "oidc" {
+                if let Err(error) = crate::oidc::check_url(state, url) {
+                    errors.push(error.message);
+                    continue;
+                }
+            }
             checks.push(probe(state, name, url).await);
         }
-        if endpoints.jwks_uri.is_none() {
-            if protocol == "oidc" {
-                warnings.push("No JWKS: an ID token cannot be verified, so the profile is read from userinfo.".to_string());
-            }
-            if endpoints.userinfo_endpoint.is_none() {
-                errors
-                    .push("An OIDC provider without a JWKS needs a userinfo endpoint.".to_string());
-            }
+        if protocol == "oidc" && endpoints.jwks_uri.is_none() {
+            errors.push("OIDC requires a JWKS URI.".to_string());
         }
-        if endpoints.userinfo_endpoint.is_none() && endpoints.jwks_uri.is_none() {
-            warnings.push(
-                "The provider has no userinfo endpoint; only ID-token claims can identify a user."
-                    .to_string(),
-            );
+        if protocol == "oauth2" && endpoints.userinfo_endpoint.is_none() {
+            errors.push("OAuth 2.0 requires a userinfo endpoint.".to_string());
         }
         if let Some(scopes) = &endpoints.scopes_supported {
             if protocol == "oidc" && !scopes.iter().any(|scope| scope == "openid") {
@@ -232,8 +231,23 @@ pub async fn preview_provider(state: &AppState, input: &ProviderPreviewInput) ->
                 ));
             }
         }
-        if protocol == "oidc" && endpoints.issuer.is_none() {
-            warnings.push("No issuer: ID-token issuer checks are skipped, so the profile is read from userinfo.".to_string());
+        if input
+            .issuer
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .is_some_and(|pin| Some(pin) != endpoints.issuer.as_deref())
+        {
+            errors.push("Discovered issuer differs from configured issuer".to_string());
+        }
+        if protocol == "oidc" {
+            if let Some(issuer) = endpoints.issuer.as_deref() {
+                if let Err(error) = crate::oidc::check_issuer(state, issuer, None) {
+                    errors.push(error.message);
+                }
+            } else {
+                errors.push("OIDC requires an issuer.".to_string());
+            }
         }
     }
 

@@ -1,8 +1,8 @@
 //! Adapter implementations for built-in providers, the generic OAuth2 client
 //! and TikTok.
 
+use crate::http::basic_auth;
 use async_trait::async_trait;
-use base64::Engine;
 use orbitid_core::AppState;
 use url::Url;
 
@@ -12,14 +12,6 @@ use crate::error::callback_error;
 use crate::http::{form_body, request_json};
 use crate::oauth::{AuthorizationInput, ExchangeInput, OAuthAdapter, OAuthTokenSet};
 use crate::profile::ExternalProfile;
-use crate::profiles::tokens_from_arctic;
-
-fn basic_auth(client_id: &str, client_secret: &str) -> String {
-    let encoded =
-        base64::engine::general_purpose::STANDARD.encode(format!("{client_id}:{client_secret}"));
-    format!("Basic {encoded}")
-}
-
 fn token_headers(client_auth: ClientAuth, cfg: &OAuthProviderConfig) -> Vec<(String, String)> {
     let mut headers = vec![
         (
@@ -88,6 +80,17 @@ impl OAuthAdapter for SocialAdapter {
         &self.cfg.key
     }
 
+    fn authorization_issuer(&self) -> Option<(&str, bool)> {
+        if self.cfg.key == "microsoft" {
+            return None;
+        }
+        Some((super::oidc::issuer(&self.cfg.key)?, false))
+    }
+
+    fn uses_nonce(&self) -> bool {
+        super::oidc::uses_oidc(&self.cfg)
+    }
+
     async fn create_authorization_url(
         &self,
         input: AuthorizationInput<'_>,
@@ -99,6 +102,9 @@ impl OAuthAdapter for SocialAdapter {
             query.append_pair("response_type", "code");
             query.append_pair("client_id", &self.cfg.client_id);
             query.append_pair("state", input.state);
+            if let Some(nonce) = input.nonce {
+                query.append_pair("nonce", nonce);
+            }
             if self.provider.include_scope {
                 query.append_pair("scope", &input.scopes.join(" "));
             }
@@ -135,7 +141,7 @@ impl OAuthAdapter for SocialAdapter {
             Some(body),
         )
         .await?;
-        tokens_from_arctic(&data)
+        super::oidc::tokens(self.state.as_ref(), &self.cfg, &data, input.nonce).await
     }
 
     async fn fetch_profile(
@@ -214,6 +220,17 @@ impl OAuthAdapter for GenericAdapter {
         &self.cfg.key
     }
 
+    fn authorization_issuer(&self) -> Option<(&str, bool)> {
+        if self.cfg.key == "microsoft" {
+            return None;
+        }
+        Some((super::oidc::issuer(&self.cfg.key)?, false))
+    }
+
+    fn uses_nonce(&self) -> bool {
+        super::oidc::uses_oidc(&self.cfg)
+    }
+
     async fn create_authorization_url(
         &self,
         input: AuthorizationInput<'_>,
@@ -226,6 +243,9 @@ impl OAuthAdapter for GenericAdapter {
             query.append_pair("client_id", &self.cfg.client_id);
             query.append_pair("redirect_uri", &self.redirect_uri);
             query.append_pair("state", input.state);
+            if let Some(nonce) = input.nonce {
+                query.append_pair("nonce", nonce);
+            }
             query.append_pair("code_challenge_method", "S256");
             query.append_pair("code_challenge", &pkce_challenge(input.code_verifier));
             if !input.scopes.is_empty() {
@@ -254,7 +274,7 @@ impl OAuthAdapter for GenericAdapter {
             Some(body),
         )
         .await?;
-        tokens_from_arctic(&data)
+        super::oidc::tokens(self.state.as_ref(), &self.cfg, &data, input.nonce).await
     }
 
     async fn fetch_profile(

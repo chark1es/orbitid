@@ -1,7 +1,7 @@
 //! Token, userinfo, revocation and introspection routes, ported from
 //! `modules/oidc/token.ts`.
 
-use axum::extract::{Request, State};
+use axum::extract::{FromRequest, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -9,9 +9,8 @@ use axum::Router;
 use serde::Deserialize;
 use serde_json::Value;
 
-use orbitid_core::error::OrbitError;
 use orbitid_core::http::json::parse_request_body;
-use orbitid_core::http::{OrbitJson, MAX_JSON_BYTES};
+use orbitid_core::http::MAX_JSON_BYTES;
 use orbitid_core::state::AppState;
 
 use crate::services::oidc::applications::authenticate_client;
@@ -26,7 +25,6 @@ use crate::services::oidc::tokens::{
     access_grant_from_token, exchange_authorization_code, introspect_token, revoke_token,
     CodeExchangeInput,
 };
-use crate::web::query_map;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -34,6 +32,48 @@ pub fn router() -> Router<AppState> {
         .route("/oauth/userinfo", get(userinfo).post(userinfo))
         .route("/oauth/revoke", post(revoke))
         .route("/oauth/introspect", post(introspect))
+}
+
+/// Keep the OAuth error envelope even for malformed bodies. Deserialize
+/// directly into the request struct so duplicate fields are not overwritten.
+struct OAuthBody<T>(T);
+
+impl<T: serde::de::DeserializeOwned> FromRequest<AppState> for OAuthBody<T> {
+    type Rejection = OAuthError;
+    async fn from_request(request: Request, _: &AppState) -> Result<Self, Self::Rejection> {
+        let (parts, body) = request.into_parts();
+        let mime = parts
+            .headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(';').next())
+            .unwrap_or("")
+            .trim();
+        let invalid = || OAuthError::invalid_request("Invalid or missing OAuth parameters");
+        let bytes = orbitid_core::http::json::read_body_capped(body, MAX_JSON_BYTES)
+            .await
+            .map_err(|_| invalid())?;
+        if mime.eq_ignore_ascii_case("application/json") {
+            return serde_json::from_slice(&bytes)
+                .map(Self)
+                .map_err(|_| invalid());
+        }
+        if !mime.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+            return Err(invalid());
+        }
+        let mut map = serde_json::Map::new();
+        for (key, value) in url::form_urlencoded::parse(&bytes) {
+            if map
+                .insert(key.into_owned(), Value::String(value.into_owned()))
+                .is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        serde_json::from_value(Value::Object(map))
+            .map(Self)
+            .map_err(|_| invalid())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,10 +105,22 @@ fn device_enabled(state: &AppState) -> bool {
         .device_authorization_enabled
 }
 
+/// RFC 6749 §5.1 applies to every successful grant type.
+fn token_response(tokens: impl serde::Serialize) -> Response {
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::PRAGMA, "no-cache"),
+        ],
+        axum::Json(tokens),
+    )
+        .into_response()
+}
+
 async fn token(
     State(state): State<AppState>,
     headers: HeaderMap,
-    OrbitJson(body): OrbitJson<TokenRequest>,
+    OAuthBody(body): OAuthBody<TokenRequest>,
 ) -> HandlerResult<Response> {
     let issuer = issuer_for(&state, &headers);
     let app_row = authenticate_client(
@@ -96,7 +148,7 @@ async fn token(
                 },
             )
             .await?;
-            Ok(axum::Json(tokens).into_response())
+            Ok(token_response(tokens))
         }
         "refresh_token" => {
             let Some(refresh_token) = body
@@ -117,7 +169,7 @@ async fn token(
                 },
             )
             .await?;
-            Ok(axum::Json(tokens).into_response())
+            Ok(token_response(tokens))
         }
         DEVICE_CODE_GRANT_TYPE => {
             if !device_enabled(&state) {
@@ -137,7 +189,7 @@ async fn token(
             let result = poll_device_code(&state, &app_row, device_code, Some(&issuer)).await?;
             match result {
                 crate::services::oidc::device::DeviceTokenResult::Ok { tokens } => {
-                    Ok(axum::Json(tokens).into_response())
+                    Ok(token_response(tokens))
                 }
                 crate::services::oidc::device::DeviceTokenResult::Pending {
                     error,
@@ -163,12 +215,12 @@ async fn token(
     }
 }
 
-/// Bearer token from the header, the query string (GET) or an `access_token`
+/// Bearer token from the header or an `access_token`
 /// form/JSON field (POST).
 async fn presented_access_token(request: Request) -> String {
     let method = request.method().clone();
     let headers = request.headers().clone();
-    let uri = request.uri().clone();
+
     let authorization = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
@@ -184,10 +236,7 @@ async fn presented_access_token(request: Request) -> String {
         return bearer.to_string();
     }
     if method == axum::http::Method::GET {
-        return query_map(uri.query())
-            .get("access_token")
-            .cloned()
-            .unwrap_or_default();
+        return String::new();
     }
     let content_type = headers
         .get(header::CONTENT_TYPE)
@@ -225,43 +274,27 @@ async fn userinfo(State(state): State<AppState>, request: Request) -> HandlerRes
 #[derive(Debug, Deserialize)]
 struct RevocationRequest {
     token: String,
-    #[serde(default)]
-    token_type_hint: Option<String>,
+
     #[serde(default)]
     client_id: Option<String>,
     #[serde(default)]
     client_secret: Option<String>,
 }
 
-fn validate_token(token: &str) -> Result<(), OrbitError> {
+// RFC 7009 §2.2: ignore unrecognized token_type_hint values.
+fn validate_token(token: &str) -> Result<(), OAuthError> {
     if token.is_empty() {
-        return Err(OrbitError::unprocessable(
-            orbitid_core::error::error_codes::FORM_PARAM_VALUE_INVALID,
-            "token must not be empty",
-        )
-        .with_meta(serde_json::json!({ "param_name": "token" })));
+        return Err(OAuthError::invalid_request("token must not be empty"));
     }
     Ok(())
-}
-
-fn validate_token_type_hint(hint: Option<&str>) -> Result<(), OrbitError> {
-    match hint {
-        None | Some("access_token") | Some("refresh_token") => Ok(()),
-        Some(_) => Err(OrbitError::unprocessable(
-            orbitid_core::error::error_codes::FORM_PARAM_FORMAT_INVALID,
-            "token_type_hint must be access_token or refresh_token",
-        )
-        .with_meta(serde_json::json!({ "param_name": "token_type_hint" }))),
-    }
 }
 
 async fn revoke(
     State(state): State<AppState>,
     headers: HeaderMap,
-    OrbitJson(body): OrbitJson<RevocationRequest>,
+    OAuthBody(body): OAuthBody<RevocationRequest>,
 ) -> HandlerResult<Response> {
     validate_token(&body.token)?;
-    validate_token_type_hint(body.token_type_hint.as_deref())?;
     let app_row = authenticate_client(
         &state,
         headers
@@ -278,10 +311,9 @@ async fn revoke(
 async fn introspect(
     State(state): State<AppState>,
     headers: HeaderMap,
-    OrbitJson(body): OrbitJson<RevocationRequest>,
+    OAuthBody(body): OAuthBody<RevocationRequest>,
 ) -> HandlerResult<Response> {
     validate_token(&body.token)?;
-    validate_token_type_hint(body.token_type_hint.as_deref())?;
     let app_row = authenticate_client(
         &state,
         headers

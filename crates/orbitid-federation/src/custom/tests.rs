@@ -59,6 +59,13 @@ fn trust_only_fills_an_absent_claim() {
     )
     .unwrap();
     assert_eq!(numeric_false.email_verified, Some(false));
+    let malformed = mapped_profile(
+        &trusted,
+        &json!({"sub":"3","email":"ada@acme.test","email_verified":"unknown"}),
+        &tokens(),
+    )
+    .unwrap();
+    assert!(!malformed.email_may_link());
 
     let absent = mapped_profile(
         &trusted,
@@ -79,6 +86,19 @@ fn trust_only_fills_an_absent_claim() {
     .unwrap();
     assert_eq!(absent.email_verified, Some(false));
     assert!(!absent.email_may_link());
+}
+
+#[test]
+fn oidc_email_and_verification_aliases_stay_in_one_document() {
+    let profile = oidc_profile(
+        &cfg(),
+        json!({"sub": "one", "mail": "one@example.org"}),
+        json!({"sub": "one", "email": "two@example.org", "verified": true}),
+        &tokens(),
+    )
+    .unwrap();
+    assert_eq!(profile.email.as_deref(), Some("one@example.org"));
+    assert!(!profile.email_may_link());
 }
 
 #[test]
@@ -157,4 +177,28 @@ fn verified_claim_accepts_the_provider_spellings() {
 fn bool_flag_helper_is_exported() {
     assert_eq!(bool_or_undefined(&json!("true")), Some(true));
     assert_eq!(flag(&json!(false)), Some(false));
+}
+
+#[test]
+fn discovered_auth_methods_are_respected() {
+    let post = ["client_secret_post".to_owned()];
+    assert!(!use_basic_auth(None, Some(&post)).unwrap());
+    assert!(use_basic_auth(Some(ClientAuthMethod::ClientSecretBasic), Some(&post)).is_err());
+    assert!(use_basic_auth(None, None).unwrap());
+}
+
+#[test]
+fn matching_userinfo_email_supplies_the_missing_verification_flag() {
+    for verified in [true, false] {
+        let mut provider = cfg();
+        provider.trust_email_verified = Some(!verified);
+        let profile = oidc_profile(
+            &provider,
+            json!({"sub":"one","email":"one@example.org"}),
+            json!({"sub":"one","email":"one@example.org","email_verified":verified}),
+            &tokens(),
+        )
+        .unwrap();
+        assert_eq!(profile.email_may_link(), verified);
+    }
 }

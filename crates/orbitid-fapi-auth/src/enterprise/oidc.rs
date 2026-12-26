@@ -10,7 +10,6 @@ use orbitid_federation::saml::{
     EnterpriseAuthorizeParams,
 };
 use orbitid_identity::client_auth::regenerate_client_token;
-use serde_json::Value;
 
 use crate::external::handle_external_identity;
 use crate::util::{clear_oauth_browser_cookie, oauth_browser_cookie, query_map, Reply};
@@ -54,7 +53,7 @@ pub async fn start(
             }
         }
     };
-    let (flow, nonce) = flow_from_query(&state, &headers, &query, &connection).await?;
+    let (mut flow, nonce) = flow_from_query(&state, &headers, &query, &connection).await?;
     let cookie = oauth_browser_cookie(&state, &headers, &nonce);
     let provider = provider_for(&connection.protocol, &connection.id);
     if connection.protocol == "saml" {
@@ -64,6 +63,8 @@ pub async fn start(
         return Ok(Reply::redirect(request.url).cookie(Some(cookie)));
     }
     let discovery = get_oidc_discovery(&state, &connection).await?;
+    flow.issuer = Some(discovery.issuer.clone());
+    flow.require_iss = discovery.authorization_response_iss_parameter_supported;
     let nonce = orbitid_core::crypto::random_token(16);
     let code_verifier = orbitid_core::crypto::random_token(32);
     let value =
@@ -108,19 +109,10 @@ pub async fn oidc_callback(
         ));
     }
     let query = query_map(raw_query.as_deref());
-    if let Some(error) = query.get("error") {
-        let description = query.get("error_description").unwrap_or(error);
-        return Err(enterprise_error(
-            error_codes::OAUTH_CALLBACK_ERROR,
-            &format!("The identity provider returned an error: {description}"),
-        ));
-    }
-    let (Some(code), Some(value)) = (query.get("code"), query.get("state")) else {
-        return Err(OrbitError::bad_request(
-            error_codes::FORM_PARAM_MISSING,
-            "code and state are required",
-        ));
-    };
+    let value = query
+        .get("state")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| enterprise_error(error_codes::OAUTH_CALLBACK_ERROR, "Missing OIDC state"))?;
     let provider = provider_for("oidc", &connection.id);
     let Some(taken) = take_enterprise_state(&state, value, &provider).await? else {
         return Err(OrbitError::bad_request(
@@ -139,7 +131,42 @@ pub async fn oidc_callback(
             orbitid_federation::browser_mismatch_message(&state.env.base_url, "GET"),
         ));
     }
+    if !orbitid_federation::oidc::valid_response_issuer(
+        taken.flow.issuer.as_deref(),
+        taken.flow.require_iss,
+        query.get("iss").map(String::as_str),
+    ) {
+        return Err(enterprise_error(
+            error_codes::OAUTH_CALLBACK_ERROR,
+            "Invalid authorization issuer",
+        ));
+    }
+    if query.contains_key("error") {
+        return Err(enterprise_error(
+            error_codes::OAUTH_CALLBACK_ERROR,
+            "Enterprise authorization failed",
+        ));
+    }
+    let code = query.get("code").filter(|s| !s.is_empty()).ok_or_else(|| {
+        enterprise_error(
+            error_codes::OAUTH_CALLBACK_ERROR,
+            "Missing authorization code",
+        )
+    })?;
     let discovery = get_oidc_discovery(&state, &connection).await?;
+    if taken
+        .flow
+        .issuer
+        .as_ref()
+        .is_some_and(|i| i != &discovery.issuer)
+        || taken.nonce.is_none()
+        || taken.code_verifier.is_none()
+    {
+        return Err(enterprise_error(
+            error_codes::OAUTH_CALLBACK_ERROR,
+            "Invalid OIDC transaction",
+        ));
+    }
     let redirect_uri = format!(
         "{}/v1/client/enterprise/oidc_callback/{}",
         state.env.base_url.trim_end_matches('/'),
@@ -154,34 +181,32 @@ pub async fn oidc_callback(
         taken.code_verifier.as_deref(),
     )
     .await?;
-    let mut claims = Value::Object(serde_json::Map::new());
-    if let Some(id_token) = &tokens.id_token {
-        claims = verify_enterprise_id_token(
-            &state,
-            &connection,
-            &discovery,
-            id_token,
-            taken.nonce.as_deref(),
-        )
-        .await?;
-    }
-    let user_info = match fetch_enterprise_user_info(&state, &discovery, &tokens.access_token).await
-    {
-        Ok(info) => info,
-        Err(_) if tokens.id_token.is_some() => Value::Object(serde_json::Map::new()),
-        Err(error) => return Err(error),
-    };
-    let merged = match (&user_info, &claims) {
-        (Value::Object(user), Value::Object(id)) => {
-            let mut merged = user.clone();
-            for (key, value) in id {
-                merged.insert(key.clone(), value.clone());
-            }
-            Value::Object(merged)
+    let id_token = tokens.id_token.as_deref().ok_or_else(|| {
+        enterprise_error(error_codes::OAUTH_CALLBACK_ERROR, "Missing OIDC ID token")
+    })?;
+    let mut claims = verify_enterprise_id_token(
+        &state,
+        &connection,
+        &discovery,
+        id_token,
+        taken.nonce.as_deref(),
+    )
+    .await?;
+    if discovery.userinfo_endpoint.is_some() {
+        if let Ok(info) = fetch_enterprise_user_info(&state, &discovery, &tokens.access_token).await
+        {
+            claims = orbitid_federation::oidc::merge_userinfo(claims, info)?;
         }
-        (_, other) => other.clone(),
-    };
-    let profile = to_identity_profile(&enterprise_oidc_profile(&connection, &merged, &tokens)?);
+    }
+    let mut profile = to_identity_profile(&enterprise_oidc_profile(&connection, &claims, &tokens)?);
+    if let Some(email) = &profile.email {
+        if !email
+            .rsplit_once('@')
+            .is_some_and(|(_, domain)| domain_matches(&connection, domain))
+        {
+            profile.email_verified = Some(false);
+        }
+    }
     let (_, cookie) = regenerate_client_token(&state, &headers, &taken.flow.client_id).await?;
     // The binding cookie is single-use.
     let mut cookies = vec![cookie, clear_oauth_browser_cookie()];

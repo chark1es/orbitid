@@ -145,7 +145,7 @@ export function ProviderSheet({
 
   const switchSource = (next: "discovery" | "manual") => {
     setSource(next);
-    if (next === "discovery") onChange({ authorizationUrl: "", tokenUrl: "", userinfoUrl: "", jwksUrl: "" });
+    if (next === "discovery") onChange({ authorizationUrl: "", tokenUrl: "", userinfoUrl: "", jwksUrl: "", issuer: "" });
     else onChange({ discoveryUrl: "" });
   };
 
@@ -320,10 +320,10 @@ export function ProviderSheet({
                 <Field label="Userinfo URL" htmlFor={`${providerKey}-userinfo-url`} description="JSON profile endpoint.">
                   <Input id={`${providerKey}-userinfo-url`} value={config.userinfoUrl ?? ""} disabled={!config.enabled} onChange={(event) => onChange({ userinfoUrl: event.target.value })} placeholder="https://provider.example/oauth/userinfo" className="font-data text-xs" />
                 </Field>
-                <Field label="JWKS URL" htmlFor={`${providerKey}-jwks-url`} description="Only when the provider returns a signed ID token.">
+                <Field label="JWKS URL" htmlFor={`${providerKey}-jwks-url`} required={protocol === "oidc"}>
                   <Input id={`${providerKey}-jwks-url`} value={config.jwksUrl ?? ""} disabled={!config.enabled} onChange={(event) => onChange({ jwksUrl: event.target.value })} placeholder="https://provider.example/.well-known/jwks.json" className="font-data text-xs" />
                 </Field>
-                <Field label="Issuer" htmlFor={`${providerKey}-issuer`} description="Expected `iss` claim; needed to verify an ID token.">
+                <Field label="Issuer" htmlFor={`${providerKey}-issuer`} required={protocol === "oidc"} description="Expected `iss` claim.">
                   <Input id={`${providerKey}-issuer`} value={config.issuer ?? ""} disabled={!config.enabled} onChange={(event) => onChange({ issuer: event.target.value })} placeholder="https://provider.example" className="font-data text-xs" />
                 </Field>
               </div>

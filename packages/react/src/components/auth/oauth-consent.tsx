@@ -188,6 +188,33 @@ function OAuthConsentInner(props: OAuthConsentProps) {
           approve: allow,
         },
       });
+      if (isRecord(payload) && isRecord(payload.form_post)) {
+        const { action, fields } = payload.form_post;
+        if (action !== redirectUri || redirectKind(redirectUri) !== "web" || !isRecord(fields)) {
+          setError(t("errors.unexpected"));
+          return;
+        }
+        const form = document.createElement("form");
+        form.method = "post";
+        form.action = redirectUri;
+        for (const name of ["code", "state", "iss", "error", "error_description"]) {
+          const value = fields[name];
+          if (typeof value !== "string") continue;
+          const input = document.createElement("input");
+          input.type = "hidden";
+          input.name = name;
+          input.value = value;
+          form.appendChild(input);
+        }
+        document.body.appendChild(form);
+        try {
+          form.submit();
+          leaving = true;
+        } finally {
+          form.remove();
+        }
+        return;
+      }
       const redirect =
         isRecord(payload) && typeof payload.redirect_url === "string" ? payload.redirect_url : null;
       if (redirect) {
@@ -208,12 +235,6 @@ function OAuthConsentInner(props: OAuthConsentProps) {
       }
       if (allow) props.onAllow?.(null);
       else props.onDeny?.(null);
-      if (!allow && redirectUri) {
-        const target = new URL(redirectUri, window.location.origin);
-        target.searchParams.set("error", "access_denied");
-        if (state) target.searchParams.set("state", state);
-        window.location.assign(target.toString());
-      }
     } catch (caught) {
       // Show what the server said (expired session, unknown application) instead of a generic failure.
       setError(errorMessage(t, caught));

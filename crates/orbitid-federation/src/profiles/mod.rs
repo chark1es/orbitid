@@ -75,18 +75,15 @@ pub fn at(value: &Value, path: &str) -> Value {
 mod normalize;
 pub use normalize::normalize_profile;
 
-/// Profile from an ID token the adapter did not verify (matching the TypeScript
-/// behaviour for providers that have no userinfo endpoint).
+/// Only use claims verified during the authorization code exchange.
 pub fn id_token_profile(
     key: &str,
     tokens: &OAuthTokenSet,
 ) -> Result<ExternalProfile, orbitid_core::OrbitError> {
-    let Some(id_token) = tokens.id_token.as_deref() else {
-        return Err(callback_error(
-            "Identity provider did not return an ID token",
-        ));
-    };
-    let claims = crate::jwt::decode_claims(id_token)?;
+    let claims = tokens
+        .id_token_claims
+        .as_ref()
+        .ok_or_else(|| callback_error("Missing verified ID token"))?;
     let sub = str_opt(&claims.get("sub").cloned().unwrap_or(Value::Null)).ok_or_else(|| {
         callback_error("Identity provider returned an ID token without a subject")
     })?;
@@ -97,7 +94,7 @@ pub fn id_token_profile(
     p.last_name = str_opt(&claims["family_name"]);
     p.username = str_opt(&claims["preferred_username"]);
     p.image_url = str_opt(&claims["picture"]);
-    p.raw = Some(claims);
+    p.raw = Some(claims.clone());
     Ok(p)
 }
 
@@ -137,6 +134,24 @@ pub fn tokens_from_arctic(data: &Value) -> Result<OAuthTokenSet, orbitid_core::O
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn huggingface_uses_the_verified_oidc_subject() {
+        let claims = serde_json::json!({"sub":"stable"});
+        let tokens = super::OAuthTokenSet {
+            id_token_claims: Some(claims),
+            ..Default::default()
+        };
+        let data = serde_json::json!({
+            "sub":"stable", "id":"other", "email":"one@example.org",
+            "email_verified":true, "preferred_username":"ada", "picture":"https://example.org/one"
+        });
+        let p = super::normalize_profile("huggingface", &data, &tokens);
+        assert_eq!(p.provider_user_id, "stable");
+        assert!(p.email_may_link());
+        assert_eq!(p.username.as_deref(), Some("ada"));
+        assert_eq!(p.image_url.as_deref(), Some("https://example.org/one"));
+    }
+
     use super::*;
     use serde_json::json;
 
@@ -208,7 +223,7 @@ mod tests {
     }
 
     #[test]
-    fn id_token_profile_requires_a_subject() {
+    fn id_token_profile_requires_verified_claims_and_a_subject() {
         let token = format!(
             "{}.{}.{}",
             base64::Engine::encode(
@@ -217,13 +232,20 @@ mod tests {
             ),
             base64::Engine::encode(
                 &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-                br#"{"email":"a@x"}"#
+                br#"{"sub":"u1","email":"a@x"}"#
             ),
             ""
         );
         let mut set = tokens();
         set.id_token = Some(token);
         assert!(id_token_profile("xero", &set).is_err());
+        set.id_token_claims = Some(json!({}));
+        assert!(id_token_profile("xero", &set).is_err());
+        set.id_token_claims = Some(json!({"sub":"u1"}));
+        assert_eq!(
+            id_token_profile("xero", &set).unwrap().provider_user_id,
+            "u1"
+        );
     }
 
     #[test]

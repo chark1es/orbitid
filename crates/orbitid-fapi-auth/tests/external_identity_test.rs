@@ -82,6 +82,23 @@ async fn external_accounts(h: &Harness, provider: &str) -> Vec<ExternalAccountRo
 }
 
 #[tokio::test]
+async fn empty_subject_is_rejected_before_account_lookup_or_linking() {
+    let h = harness().await;
+    let client = client_id(&h).await;
+    let result = handle_external_identity(
+        h.state(),
+        &flow(&client, "sign_in"),
+        &profile("huggingface", "", "user@example.org"),
+    )
+    .await
+    .unwrap();
+    assert!(result
+        .redirect_to
+        .contains("__orbit_error=oauth_callback_error"));
+    assert!(external_accounts(&h, "huggingface").await.is_empty());
+}
+
+#[tokio::test]
 async fn a_restricted_connection_refuses_auto_linking_during_sign_in() {
     let h = harness().await;
     let user = seed_user(&h, "signin@example.com", "Sup3r-secret!").await;

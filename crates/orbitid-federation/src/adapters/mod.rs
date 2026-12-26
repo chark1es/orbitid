@@ -6,6 +6,7 @@
 //! [`crate::profiles`] and [`crate::fetch`].
 
 mod impls;
+mod oidc;
 #[cfg(any(test, feature = "test-util"))]
 mod overrides;
 mod table;
@@ -61,18 +62,11 @@ mod tests {
     }
 
     #[test]
-    fn pkce_is_used_by_exactly_the_providers_arctic_uses_it_for() {
-        for key in ["google", "microsoft", "twitter", "x", "line"] {
+    fn built_in_pkce_support() {
+        for key in ["google", "github", "microsoft", "twitter", "x", "line"] {
             assert!(BuiltInProvider::from_key(key).unwrap().pkce, "{key}");
         }
-        for key in [
-            "github",
-            "gitlab",
-            "discord",
-            "facebook",
-            "slack",
-            "bitbucket",
-        ] {
+        for key in ["gitlab", "discord", "facebook", "slack", "bitbucket"] {
             assert!(!BuiltInProvider::from_key(key).unwrap().pkce, "{key}");
         }
     }

@@ -535,3 +535,48 @@ async fn transfer_without_a_pending_flow_is_refused() {
     assert_eq!(response.status, StatusCode::BAD_REQUEST);
     assert_eq!(response.error_codes(), vec!["client_state_invalid"]);
 }
+
+#[tokio::test]
+async fn callback_rejects_a_different_issuer_before_exchange_and_sanitizes_errors() {
+    let provider = provider(OidcUser::default()).await;
+    let h = &provider.harness;
+    for params in [
+        "code=test-code&iss=https://other.example",
+        "error=private-provider-details",
+    ] {
+        let (_, state) = start_custom_flow(h).await;
+        let response = h
+            .client
+            .get(
+                &format!("/v1/oauth_callback/custom_mock?{params}&state={state}"),
+                &[],
+            )
+            .await;
+        let target = response.headers["location"].to_str().unwrap();
+        assert!(target.contains("__orbit_error=oauth_callback_error"));
+        assert!(!target.contains("private-provider-details"));
+        assert!(provider.server.token_requests().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn connecting_requires_the_starting_user_to_still_be_signed_in() {
+    let provider = provider(OidcUser::default()).await;
+    let h = &provider.harness;
+    let user = seed_user(h, "ada@acme.test", "Sup3r-secret!").await;
+    let (url, state) = start_custom_flow(h).await;
+    let (code, _) = authorize(&provider, &url).await;
+    sqlx::query("UPDATE oauth_states SET flow = flow || jsonb_build_object('kind', 'connect', 'userId', $2::text) WHERE state = $1")
+        .bind(&state).bind(&user.user.id).execute(&h.state().pool).await.unwrap();
+    let response = h
+        .client
+        .get(
+            &format!("/v1/oauth_callback/custom_mock?code={code}&state={state}"),
+            &[],
+        )
+        .await;
+    assert!(response.headers["location"]
+        .to_str()
+        .unwrap()
+        .contains("__orbit_error=client_state_invalid"));
+}

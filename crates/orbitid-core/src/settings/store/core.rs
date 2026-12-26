@@ -8,7 +8,9 @@ use tokio::task::JoinHandle;
 
 use crate::crypto;
 use crate::error::{OrbitError, Result};
-use crate::settings::policy::{assert_settings_usable, normalize_settings, DeliveryEnvironment};
+use crate::settings::policy::{
+    assert_settings_update_usable, normalize_settings, DeliveryEnvironment,
+};
 use crate::settings::types::InstanceSettings;
 
 use super::migration::{parse_settings, rescue_sessions_from_legacy_default};
@@ -305,12 +307,12 @@ impl SettingsStore {
                 rescue_sessions_from_legacy_default(&mut tx).await?;
             }
             let stored = parse_settings(&migrated.settings)?;
-            let next = mutate(stored)?;
+            let next = mutate(stored.clone())?;
             let mut served = next.clone();
             // Validate what would actually be served: disabled features have lost
             // their sub-switches, so an inert stored flag is not an error.
             normalize_settings(&mut served);
-            assert_settings_usable(&mut served, &self.node_env, &self.env)?;
+            assert_settings_update_usable(&mut served, &self.node_env, &self.env, Some(&stored))?;
 
             let tree = sealed_tree(&self.encryption_key, &next);
             // The row lock is already held; incrementing the revision in the same

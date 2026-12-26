@@ -16,7 +16,7 @@ use orbitid_federation::apple::{apple_client_secret, reset_apple_client_secret_c
 use orbitid_federation::config::{provider_config, APPLE_ISSUER, APPLE_JWKS_URL, APPLE_TOKEN_URL};
 use orbitid_federation::jwt::reset_jwks_cache;
 use orbitid_federation::test_support::{
-    ec_jwk_parts, make_ec_key_pair, public_key_pem, TestKeyPair,
+    make_ec_key_pair, make_key_pair, public_key_pem, rsa_jwk_parts, TestKeyPair,
 };
 use orbitid_federation::{get_oauth_adapter, ExchangeInput};
 use serde_json::{json, Value};
@@ -55,12 +55,12 @@ impl SafeFetchTransport for Canned {
     }
 }
 
-fn ec_jwks(key: &TestKeyPair) -> String {
-    let (x, y) = ec_jwk_parts(&key.key).expect("jwk");
+fn rsa_jwks(key: &TestKeyPair) -> String {
+    let (n, e) = rsa_jwk_parts(&key.key).expect("jwk");
     json!({
         "keys": [{
-            "kty": "EC", "crv": "P-256", "x": x, "y": y,
-            "kid": KEY_ID, "alg": "ES256", "use": "sig"
+            "kty": "RSA", "n": n, "e": e,
+            "kid": KEY_ID, "alg": "RS256", "use": "sig"
         }]
     })
     .to_string()
@@ -68,12 +68,12 @@ fn ec_jwks(key: &TestKeyPair) -> String {
 
 fn sign_id_token(key: &TestKeyPair, sub: &str) -> String {
     let now = orbitid_federation::http::now_ms() / 1000;
-    let mut header = Header::new(Algorithm::ES256);
+    let mut header = Header::new(Algorithm::RS256);
     header.kid = Some(KEY_ID.to_string());
     let claims = json!({
         "iss": APPLE_ISSUER,
         "aud": CLIENT_ID,
-        "sub": sub,
+        "sub": sub, "nonce":"n-apple",
         "email": "ada@example.com",
         "email_verified": "true",
         "iat": now,
@@ -82,7 +82,7 @@ fn sign_id_token(key: &TestKeyPair, sub: &str) -> String {
     encode(
         &header,
         &claims,
-        &EncodingKey::from_ec_pem(key.private_key_pem.as_bytes()).expect("key"),
+        &EncodingKey::from_rsa_pem(key.private_key_pem.as_bytes()).expect("key"),
     )
     .expect("token")
 }
@@ -160,11 +160,11 @@ async fn apple_exchange_sends_the_generated_secret_and_reads_the_verified_token(
     reset_jwks_cache();
     let ctx = test_state().await;
     let secret_key = make_ec_key_pair("apple-secret").expect("key");
-    let id_key = make_ec_key_pair("apple-id").expect("key");
+    let id_key = make_key_pair("apple-id").expect("key");
     configure_apple(&ctx.state, &secret_key).await;
 
     let mut routes = HashMap::new();
-    routes.insert(APPLE_JWKS_URL.to_string(), ec_jwks(&id_key));
+    routes.insert(APPLE_JWKS_URL.to_string(), rsa_jwks(&id_key));
     routes.insert(
         APPLE_TOKEN_URL.to_string(),
         json!({
@@ -191,7 +191,7 @@ async fn apple_exchange_sends_the_generated_secret_and_reads_the_verified_token(
             state: "apple-state",
             code_verifier: "unused",
             scopes: &["name".into(), "email".into()],
-            nonce: None,
+            nonce: Some("n-apple"),
         })
         .await
         .expect("url");
@@ -202,13 +202,13 @@ async fn apple_exchange_sends_the_generated_secret_and_reads_the_verified_token(
     );
     assert_eq!(params.get("scope").map(String::as_str), Some("name email"));
     assert!(!params.contains_key("code_challenge"));
-    assert!(!params.contains_key("nonce"));
+    assert_eq!(params["nonce"], "n-apple");
 
     let tokens = adapter
         .exchange_code(ExchangeInput {
             code: "apple-code",
             code_verifier: "",
-            nonce: None,
+            nonce: Some("n-apple"),
         })
         .await
         .expect("exchange");
@@ -257,15 +257,16 @@ async fn refuses_an_apple_id_token_that_does_not_verify() {
     reset_jwks_cache();
     let ctx = test_state().await;
     let secret_key = make_ec_key_pair("apple-secret").expect("key");
-    let id_key = make_ec_key_pair("apple-id").expect("key");
-    let stranger = make_ec_key_pair("stranger").expect("key");
+    let id_key = make_key_pair("apple-id").expect("key");
+    let stranger = make_key_pair("stranger").expect("key");
     configure_apple(&ctx.state, &secret_key).await;
     let mut routes = HashMap::new();
-    routes.insert(APPLE_JWKS_URL.to_string(), ec_jwks(&id_key));
+    routes.insert(APPLE_JWKS_URL.to_string(), rsa_jwks(&id_key));
     routes.insert(
         APPLE_TOKEN_URL.to_string(),
         json!({
             "access_token": "apple-access",
+            "token_type": "Bearer",
             "id_token": sign_id_token(&stranger, "forged"),
             "expires_in": 3600,
         })
@@ -283,7 +284,7 @@ async fn refuses_an_apple_id_token_that_does_not_verify() {
         .exchange_code(ExchangeInput {
             code: "apple-code",
             code_verifier: "",
-            nonce: None,
+            nonce: Some("n-apple"),
         })
         .await
         .unwrap_err();

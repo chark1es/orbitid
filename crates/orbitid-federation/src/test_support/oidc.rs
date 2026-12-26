@@ -144,6 +144,14 @@ impl OidcTestServer {
         }
     }
 
+    /// Publish a replacement signing key while the old JWKS is still cached.
+    pub fn rotate_key(&self, key: TestKeyPair) {
+        let mut state = state_of(&self.state);
+        state.key = key.clone();
+        state.signing_key = key;
+        state.kid = "replacement-key".into();
+    }
+
     /// Stops the HTTP server.
     pub async fn close(mut self) {
         if let Some(shutdown) = self.shutdown.take() {

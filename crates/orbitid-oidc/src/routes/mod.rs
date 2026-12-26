@@ -170,6 +170,28 @@ pub enum ResponseMode {
     FormPost,
 }
 
+impl ResponseMode {
+    fn parse(
+        requested: Option<&str>,
+        redirect_uri: &str,
+    ) -> Result<Self, crate::services::oidc::shared::OAuthError> {
+        use crate::services::oidc::shared::OAuthError;
+        match requested {
+            None | Some("" | "query") => Ok(Self::Query),
+            Some("form_post")
+                if url::Url::parse(redirect_uri)
+                    .is_ok_and(|u| matches!(u.scheme(), "http" | "https")) =>
+            {
+                Ok(Self::FormPost)
+            }
+            _ => Err(OAuthError::bad_request(
+                "unsupported_response_mode",
+                "Use query or form_post with a web callback",
+            )),
+        }
+    }
+}
+
 /// Returns the authorization response to the relying party. `form_post` posts
 /// the parameters instead, with a nonce-protected inline script and a CSP that
 /// allows the form to reach only the redirect URI's origin.

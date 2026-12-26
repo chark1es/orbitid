@@ -431,7 +431,7 @@ async fn oidc_callback_reports_provider_errors_and_rejects_bad_state() {
         .await;
     assert_eq!(provider_error.status, StatusCode::BAD_REQUEST);
     assert_eq!(provider_error.error_codes(), vec!["oauth_callback_error"]);
-    assert!(provider_error.text().contains("nope"));
+    assert!(!provider_error.text().contains("nope"));
 
     let bad_state = h
         .client
@@ -575,6 +575,60 @@ async fn enterprise_oidc_login_completes_a_session() {
     .await;
     let user = seed_user(&h, "ada@acme.test", "Sup3r-secret!").await;
     h.client.get("/v1/client", &[]).await;
+
+    for (params, message) in [
+        (
+            "error=access_denied&error_description=private-details",
+            "Enterprise authorization failed",
+        ),
+        (
+            "iss=https://different.example&code=unused",
+            "Invalid authorization issuer",
+        ),
+    ] {
+        let start = h
+            .client
+            .get(
+                &format!("/v1/client/enterprise/start?connection_id=ent_oidc&redirect_url={AFTER}"),
+                &[],
+            )
+            .await;
+        let (_, state) = run_authorize(&location(&start.headers)).await;
+        let rejected = h
+            .client
+            .get(
+                &format!("/v1/client/enterprise/oidc_callback/ent_oidc?state={state}&{params}"),
+                &[],
+            )
+            .await;
+        assert_eq!(rejected.status, StatusCode::BAD_REQUEST);
+        assert!(rejected.text().contains(message));
+        assert!(!rejected.text().contains("private-details"));
+    }
+    assert!(server.token_requests().is_empty());
+
+    // A positive verification claim only applies inside the connection's domains.
+    seed_user(&h, "outside@other.test", "Sup3r-secret!").await;
+    server.set_next_claims(Some(
+        serde_json::json!({"email":"outside@other.test", "email_verified":true}),
+    ));
+    let start = h
+        .client
+        .get(
+            &format!("/v1/client/enterprise/start?connection_id=ent_oidc&redirect_url={AFTER}"),
+            &[],
+        )
+        .await;
+    let (code, state) = run_authorize(&location(&start.headers)).await;
+    let response = h
+        .client
+        .get(
+            &format!("/v1/client/enterprise/oidc_callback/ent_oidc?state={state}&code={code}"),
+            &[],
+        )
+        .await;
+    assert!(location(&response.headers).contains("__orbit_status=transferable"));
+    server.set_next_claims(None);
 
     let start = h
         .client

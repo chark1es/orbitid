@@ -56,7 +56,15 @@ async fn state_is_single_use_and_bound_to_the_provider() {
     assert_eq!(stored.flow.client_id, "cli_test");
     assert_eq!(stored.flow.browser_hash, hash);
     assert!(!stored.code_verifier.is_empty());
-    assert!(stored.nonce.is_none());
+    assert_eq!(
+        stored.issuer.as_deref(),
+        Some("https://accounts.google.com")
+    );
+    let nonce = stored.nonce.expect("OIDC nonce");
+    assert!(url::Url::parse(&created.url)
+        .unwrap()
+        .query_pairs()
+        .any(|(key, value)| key == "nonce" && value == nonce));
 
     let replay = take_oauth_state(&ctx.state.pool, &created.state, "google").await;
     assert_eq!(replay.unwrap_err().code, "oauth_callback_error");

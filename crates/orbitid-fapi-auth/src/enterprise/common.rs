@@ -62,17 +62,17 @@ pub(super) async fn find_connection_for_identifier(
     )
     .fetch_all(&state.pool)
     .await?;
-    Ok(rows.into_iter().find(|connection| {
-        let domains: Vec<String> = connection
-            .domains
-            .0
-            .iter()
-            .map(|value| value.to_lowercase())
-            .collect();
-        domains.iter().any(|candidate| candidate == &domain)
-            || (connection.allow_subdomains
-                && domains
-                    .iter()
-                    .any(|candidate| domain.ends_with(&format!(".{candidate}"))))
-    }))
+    Ok(rows
+        .into_iter()
+        .find(|connection| domain_matches(connection, &domain)))
+}
+
+pub(super) fn domain_matches(connection: &EnterpriseConnectionRow, domain: &str) -> bool {
+    let domain = domain.to_ascii_lowercase();
+    connection.domains.0.iter().any(|candidate| {
+        let candidate = candidate.to_ascii_lowercase();
+        !candidate.is_empty()
+            && (candidate == domain
+                || (connection.allow_subdomains && domain.ends_with(&format!(".{candidate}"))))
+    })
 }

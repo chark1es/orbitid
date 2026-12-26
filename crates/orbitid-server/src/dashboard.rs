@@ -133,7 +133,12 @@ async fn precompressed(file: &Path, accept_encoding: &str) -> (PathBuf, Option<&
 }
 
 /// Serves one dashboard request. Only called for non-API GET paths when a build exists.
-pub async fn serve(state: &AppState, path: &str, accept_encoding: &str) -> Response {
+pub async fn serve(
+    state: &AppState,
+    path: &str,
+    query: Option<&str>,
+    accept_encoding: &str,
+) -> Response {
     let root = &state.env.dashboard_dir;
     if let Some(relative) = safe_relative(path) {
         if !relative.as_os_str().is_empty() {
@@ -197,7 +202,17 @@ pub async fn serve(state: &AppState, path: &str, accept_encoding: &str) -> Respo
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    if let Ok(value) = HeaderValue::from_str(&dashboard_csp(&nonce)) {
+    let mut csp = dashboard_csp(&nonce);
+    if path == "/oauth-consent" {
+        if let Some(origin) = orbitid_oidc::routes::consent::form_post_origin(state, query).await {
+            csp = csp.replace(
+                "form-action 'self'",
+                &format!("form-action 'self' {origin}"),
+            );
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+    }
+    if let Ok(value) = HeaderValue::from_str(&csp) {
         headers.insert(header::CONTENT_SECURITY_POLICY, value);
     }
     headers.insert(

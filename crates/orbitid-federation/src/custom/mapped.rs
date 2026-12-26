@@ -83,6 +83,25 @@ fn paths(mapped: &str, conventional: &[&str]) -> Vec<String> {
     out
 }
 
+pub(super) fn verification_value(cfg: &OAuthProviderConfig, data: &Value) -> Value {
+    let mapped_verified = claim_path(cfg, "emailVerified");
+    if !mapped_verified.is_empty() {
+        crate::profiles::at(data, &mapped_verified)
+    } else {
+        let first = crate::profiles::at(data, "email_verified");
+        if first.is_null() {
+            let second = crate::profiles::at(data, "verified");
+            if second.is_null() {
+                crate::profiles::at(data, "email_verified_flag")
+            } else {
+                second
+            }
+        } else {
+            first
+        }
+    }
+}
+
 /// Turns a claim set (ID token or userinfo) into an [`ExternalProfile`].
 pub fn mapped_profile(
     cfg: &OAuthProviderConfig,
@@ -104,26 +123,13 @@ pub fn mapped_profile(
             &["email", "mail", "email_address"],
         ),
     );
-    let mapped_verified = claim_path(cfg, "emailVerified");
-    let verified_raw = if !mapped_verified.is_empty() {
-        crate::profiles::at(data, &mapped_verified)
-    } else {
-        let first = crate::profiles::at(data, "email_verified");
-        if first.is_null() {
-            let second = crate::profiles::at(data, "verified");
-            if second.is_null() {
-                crate::profiles::at(data, "email_verified_flag")
-            } else {
-                second
-            }
-        } else {
-            first
-        }
-    };
+    let verified_raw = verification_value(cfg, data);
     let explicit = verified_claim(&verified_raw);
     let email_verified = match explicit {
         Some(value) => value,
-        None => cfg.trust_email_verified.unwrap_or(false) && email.is_some(),
+        None => {
+            verified_raw.is_null() && cfg.trust_email_verified.unwrap_or(false) && email.is_some()
+        }
     };
     let name = first_string(
         data,
@@ -190,6 +196,6 @@ pub fn mapped_profile(
 pub fn trust_applies(cfg: &OAuthProviderConfig, claim: &Value) -> bool {
     match verified_claim(claim) {
         Some(value) => value,
-        None => cfg.trust_email_verified.unwrap_or(false),
+        None => claim.is_null() && cfg.trust_email_verified.unwrap_or(false),
     }
 }

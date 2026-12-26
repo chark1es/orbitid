@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import Page from "./settings-social";
+import { customProviderErrors } from "./_settings-social/model";
 import { instanceBody, mockApi, renderPage } from "./_config/__tests__/harness";
 
 /** The Configure button in the row labelled with that provider name, opening the preset list if needed. */
@@ -16,6 +17,16 @@ async function configureFor(label: string): Promise<HTMLElement> {
 }
 
 describe("social connections", () => {
+  it("requires manual OIDC signing metadata even with a userinfo URL", () => {
+    const manual = {
+      enabled: true, authenticatableAtSignIn: true, name: "Example", clientId: "app", clientSecret: "secret", scopes: ["openid"],
+      authorizationUrl: "https://idp.example/auth", tokenUrl: "https://idp.example/token",
+      userinfoUrl: "https://idp.example/me",
+    };
+    expect(customProviderErrors("custom_example", manual).join(" ")).toContain("issuer and a JWKS URL");
+    expect(customProviderErrors("custom_example", { ...manual, protocol: "oauth2" })).toEqual([]);
+  });
+
   it("offers team ID, key ID and a .p8 key for Apple instead of a client secret", async () => {
     mockApi();
     renderPage(<Page />);
@@ -34,6 +45,11 @@ describe("social connections", () => {
   it("keeps a stored Apple key and accepts the rest of the credentials", async () => {
     const calls = mockApi({
       instance: instanceBody((settings) => {
+        // An unchanged legacy manual provider must not block an unrelated save.
+        settings.social.custom_legacy = customProvider({
+          discoveryUrl: "", authorizationUrl: "https://example.org/auth",
+          tokenUrl: "https://example.org/token", userinfoUrl: "https://example.org/me",
+        }) as never;
         settings.social.apple = {
           enabled: true,
           clientId: "com.example.web",
@@ -180,6 +196,20 @@ describe("custom providers", () => {
     expect(within(sheet).queryByText(/Discovery URL must be an http/)).toBeNull();
     // Nothing was added while the form still had errors.
     expect(screen.queryByRole("dialog", { name: /Acme/ })).toBeNull();
+  });
+
+  it("validates the manual signing fields when they lose focus", async () => {
+    mockApi();
+    renderPage(<Page />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add custom provider/ }));
+    fireEvent.click(screen.getByLabelText(/Endpoints/));
+    fireEvent.click(await screen.findByRole("option", { name: "Manual endpoints" }));
+    for (const name of ["Issuer", "JWKS URL"]) {
+      const field = screen.getByLabelText(new RegExp(name));
+      fireEvent.change(field, { target: { value: "invalid" } });
+      fireEvent.blur(field);
+      expect(await screen.findByText(name + " must be an http(s) URL.")).toBeTruthy();
+    }
   });
 
   it("adds a custom OAuth 2.0 provider with manual endpoints and a nested claim mapping", async () => {

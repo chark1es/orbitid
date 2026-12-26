@@ -64,8 +64,8 @@ export function customProviderErrors(key: string, config: SocialProviderConfig):
   }
   if (config.enabled && !discovery && hasManual) {
     if (protocol === "oauth2" && !config.userinfoUrl?.trim()) errors.push(`${key}: an OAuth 2.0 provider needs a userinfo URL.`);
-    if (protocol === "oidc" && !config.userinfoUrl?.trim() && !config.jwksUrl?.trim()) {
-      errors.push(`${key}: add a userinfo URL or a JWKS URL so the profile can be read.`);
+    if (protocol === "oidc" && (!config.issuer?.trim() || !config.jwksUrl?.trim())) {
+      errors.push(`${key}: manual OIDC requires an issuer and a JWKS URL.`);
     }
   }
   return errors;

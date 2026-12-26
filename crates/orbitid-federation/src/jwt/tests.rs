@@ -37,7 +37,7 @@ fn verifies_an_es256_token_against_an_ec_jwks() {
     let now = crate::http::now_ms() / 1000;
     let token = encode(
         &header,
-        &json!({ "iss": "https://issuer", "aud": "client", "sub": "u1", "exp": now + 600 }),
+        &json!({ "iss": "https://issuer", "aud": "client", "sub": "u1", "iat": now, "exp": now + 600 }),
         &EncodingKey::from_ec_pem(key.private_key_pem.as_bytes()).expect("signing key"),
     )
     .expect("token");
@@ -69,7 +69,7 @@ fn signed(claims: serde_json::Value) -> (JwkSet, String) {
 
 fn base_claims() -> serde_json::Value {
     let now = crate::http::now_ms() / 1000;
-    serde_json::json!({ "iss": "https://issuer", "aud": "client", "sub": "u1", "exp": now + 600 })
+    serde_json::json!({ "iss": "https://issuer", "aud": "client", "sub": "u1", "iat": now, "exp": now + 600 })
 }
 
 fn check(claims: serde_json::Value, issuer: Option<&str>, aud: &str, leeway: u64) -> bool {
@@ -93,10 +93,7 @@ fn required_and_time_claims_are_enforced() {
         !check(no_iss.clone(), iss, "client", 0),
         "missing iss must fail"
     );
-    assert!(
-        check(no_iss, None, "client", 0),
-        "no issuer configured: iss optional"
-    );
+    assert!(!check(no_iss, None, "client", 0), "issuer is required");
 
     let mut future = base_claims();
     future["nbf"] = serde_json::json!(4_102_444_800_u64);
@@ -217,14 +214,14 @@ fn accepts_valid_claim_shapes() {
         0
     ));
     assert!(check(
-        with("aud", serde_json::json!(["other", "client"])),
+        with("aud", serde_json::json!(["client"])),
         ISS,
         "client",
         0
     ));
     let mut no_exp = base_claims();
     no_exp.as_object_mut().expect("obj").remove("exp");
-    assert!(check(no_exp, ISS, "client", 0));
+    assert!(!check(no_exp, ISS, "client", 0));
     assert!(check(
         with("exp", serde_json::json!(now + 600)),
         ISS,
@@ -256,4 +253,73 @@ fn accepts_valid_claim_shapes() {
 fn decode_claims_rejects_garbage() {
     assert!(decode_claims("not-a-jwt").is_err());
     assert!(decode_claims("a.%%%.c").is_err());
+}
+
+#[test]
+fn enforces_subject_issued_at_and_authorized_party() {
+    use serde_json::json;
+    for key in ["iat", "sub", "exp", "iss", "aud"] {
+        let mut claims = base_claims();
+        claims.as_object_mut().unwrap().remove(key);
+        assert!(!check(claims, ISS, "client", 60), "{key}");
+    }
+    for claims in [
+        with("iat", json!(crate::http::now_ms() / 1000 + 300)),
+        with("sub", json!("")),
+        with("sub", json!(42)),
+        with("azp", json!("other")),
+        with("azp", json!(null)),
+        with("aud", json!(["client", "other"])),
+        with("aud", json!(["client", 1])),
+    ] {
+        assert!(!check(claims, ISS, "client", 60));
+    }
+    assert!(check(with("azp", json!("client")), ISS, "client", 0));
+    assert!(!check(base_claims(), None, "client", 0));
+}
+
+#[test]
+fn honors_jwk_signing_restrictions() {
+    let (mut set, token) = signed(base_claims());
+    set.keys[0].common.public_key_use = Some(PublicKeyUse::Encryption);
+    assert!(verify_id_token(&set, &token, ISS, "client", 0, None).is_err());
+    set.keys[0].common.public_key_use = None;
+    set.keys[0].common.key_operations = Some(vec![KeyOperations::Sign]);
+    assert!(verify_id_token(&set, &token, ISS, "client", 0, None).is_err());
+}
+
+#[test]
+fn line_uses_a_separate_client_secret_and_nonce() {
+    let token = jsonwebtoken::encode(
+        &Header::new(Algorithm::HS256),
+        &with("nonce", serde_json::json!("line-nonce")),
+        &jsonwebtoken::EncodingKey::from_secret(b"line-channel-secret"),
+    )
+    .unwrap();
+    let policy = IdTokenPolicy {
+        issuer: "https://issuer",
+        audience: "client",
+        nonce: Some("line-nonce"),
+        leeway: 0,
+    };
+    assert!(policy.line_web(&token, "line-channel-secret").is_ok());
+    assert!(policy.line_web(&token, "different").is_err());
+    let wrong = IdTokenPolicy {
+        nonce: Some("other"),
+        ..policy
+    };
+    assert!(wrong.line_web(&token, "line-channel-secret").is_err());
+    let (jwks, _) = signed(base_claims());
+    assert!(verify_id_token(&jwks, &token, ISS, "client", 0, None).is_err());
+}
+
+#[test]
+fn discovery_can_only_narrow_the_algorithm_policy() {
+    let methods = ["ES256".to_owned(), "none".to_owned(), "HS256".to_owned()];
+    assert_eq!(
+        advertised_algorithms(Some(&methods)),
+        vec![Algorithm::ES256]
+    );
+    assert!(advertised_algorithms(Some(&[])).is_empty());
+    assert_eq!(advertised_algorithms(None), ACCEPTED_ALGORITHMS);
 }

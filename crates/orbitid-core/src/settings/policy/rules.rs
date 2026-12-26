@@ -204,11 +204,20 @@ pub fn assert_settings_usable(
     node_env: &str,
     env: &DeliveryEnvironment,
 ) -> Result<(), OrbitError> {
+    assert_settings_update_usable(settings, node_env, env, None)
+}
+
+pub(crate) fn assert_settings_update_usable(
+    settings: &mut InstanceSettings,
+    node_env: &str,
+    env: &DeliveryEnvironment,
+    previous: Option<&InstanceSettings>,
+) -> Result<(), OrbitError> {
     assert_attribute_consistency(settings)?;
     assert_attributes_usable(settings)?;
     assert_email_transport_shape(settings, env)?;
     assert_sms_transport_shape(settings)?;
-    assert_social_providers(settings)?;
+    assert_social_providers(settings, previous)?;
     assert_captcha(settings)?;
     assert_password_policy(settings)?;
     assert_session_policy(settings)?;
@@ -314,6 +323,20 @@ mod tests {
         let error =
             assert_settings_usable(&mut s, "test", &DeliveryEnvironment::default()).unwrap_err();
         assert!(error.message.contains("discoveryUrl"));
+        let manual = s.social.get_mut("custom_test").unwrap();
+        manual.authorization_url = Some("https://idp.example/authorize".into());
+        manual.token_url = Some("https://idp.example/token".into());
+        manual.userinfo_url = Some("https://idp.example/me".into());
+        assert!(assert_settings_usable(&mut s, "test", &DeliveryEnvironment::default()).is_err());
+        let previous = s.clone();
+        let env = DeliveryEnvironment::default();
+        assert_settings_update_usable(&mut s, "test", &env, Some(&previous)).unwrap();
+        s.social.get_mut("custom_test").unwrap().name = Some("Edited".into());
+        assert!(assert_settings_update_usable(&mut s, "test", &env, Some(&previous)).is_err());
+        let manual = s.social.get_mut("custom_test").unwrap();
+        manual.jwks_url = Some("https://idp.example/keys".into());
+        manual.issuer = Some("https://idp.example".into());
+        assert_ok(&mut s);
     }
 
     #[test]

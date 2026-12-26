@@ -185,6 +185,13 @@ pub fn request_origin_allowed(state: &AppState, origin: &str) -> bool {
 /// origin is not `*`), so a shared cache can never reuse one origin's response
 /// for another.
 pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    // RFC 9700 §2.6: authorization is a browser navigation, never a CORS API.
+    if matches!(
+        request.uri().path(),
+        "/oauth/authorize" | "/oauth/end_session"
+    ) {
+        return next.run(request).await;
+    }
     let origin = request
         .headers()
         .get(header::ORIGIN)

@@ -25,6 +25,7 @@ pub mod fetch;
 pub mod http;
 pub mod jwt;
 pub mod oauth;
+pub mod oidc;
 pub mod preview;
 pub mod profile;
 pub mod profiles;

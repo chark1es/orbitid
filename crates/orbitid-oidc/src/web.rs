@@ -37,7 +37,7 @@ pub fn redirect(location: &str) -> Response {
 
 /// `c.html(html, status, headers)`.
 pub fn html_response(html: String, status: StatusCode, headers: &[(&str, &str)]) -> Response {
-    let mut response = (status, html).into_response();
+    let mut response = (status, axum::response::Html(html)).into_response();
     for (name, value) in headers {
         if let (Ok(name), Ok(value)) = (
             name.parse::<header::HeaderName>(),

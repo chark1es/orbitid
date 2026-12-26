@@ -40,6 +40,26 @@ async fn preview_checks_a_real_discovery_document() {
         preview.endpoints.authorization,
         format!("{}/authorize", server.base_url)
     );
+    for protocol in [
+        None,
+        Some(orbitid_core::settings::types::SocialProtocol::Oauth2),
+    ] {
+        let mismatch = preview_provider(
+            &ctx.state,
+            &ProviderPreviewInput {
+                protocol,
+                discovery_url: Some(format!(
+                    "{}/.well-known/openid-configuration",
+                    server.base_url
+                )),
+                issuer: Some("https://other.example".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(!mismatch.ok);
+        assert!(mismatch.errors.iter().any(|e| e.contains("issuer")));
+    }
     server.close().await;
 }
 

@@ -117,7 +117,13 @@ export default function Page() {
   const customKeys = Object.keys(settings.social).filter((key) => !BUILT_IN_KEYS.includes(key));
   const providers = [...BUILT_IN_KEYS, ...customKeys];
   const enabledCount = providers.filter((key) => settings.social[key]?.enabled).length;
-  const socialErrors = providers.flatMap((key) => providerErrors(key, socialProviderConfig(settings, key)));
+  // A legacy manual provider still needs repair before use. Keep unrelated
+  // edits available, matching the server's settings update policy.
+  const socialErrors = providers.flatMap((key) => {
+    if (key.startsWith("custom_") && editor.baseline &&
+        JSON.stringify(settings.social[key]) === JSON.stringify(editor.baseline.social[key])) return [];
+    return providerErrors(key, socialProviderConfig(settings, key));
+  });
 
   const providerViews = providers.map((key, index) => {
     const config = socialProviderConfig(settings, key);
