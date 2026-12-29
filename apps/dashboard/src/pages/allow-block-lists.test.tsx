@@ -95,3 +95,20 @@ describe("allowlist and blocklist page", () => {
     expect(calls.some((call) => call.url.includes("offset=100"))).toBe(true);
   });
 });
+
+it("submits an allowed identifier with Enter only once while saving", async () => {
+  const calls = mockApi({ handle: (call) => {
+    if (call.method === "POST") return new Response(new ReadableStream());
+  } });
+  renderPage(<AllowBlockListsPage />);
+  await screen.findByText("No allowed identifiers");
+  fireEvent.click(screen.getByRole("button", { name: /Add allowed identifier/ }));
+  const sheet = within(await screen.findByRole("dialog"));
+  const input = sheet.getByLabelText(/Email address/);
+  fireEvent.change(input, { target: { value: "ada@example.com" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const button = sheet.getByRole("button", { name: /Adding|Allow identifier/ }) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(true));
+  fireEvent.click(button);
+  await waitFor(() => expect(calls.filter((call) => call.method === "POST")).toHaveLength(1));
+});

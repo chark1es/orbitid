@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRecordForm } from "../../../lib/form";
+import { useEffect, useState } from "react";
 import {
   Button,
   Dialog,
@@ -29,31 +30,28 @@ export function VerifyDomainDialog({
   onVerified: () => void;
 }) {
   const [step, setStep] = useState<"email" | "code">("email");
-  const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState("");
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const suffix = domain ? `@${domain.name.toLowerCase()}` : "";
-  const emailValid = email.trim().length > 0 && email.trim().toLowerCase().endsWith(suffix);
+  const validEmail = (value: string) => value.trim().length > 0 && value.trim().toLowerCase().endsWith(suffix);
+  const editor = useRecordForm({
+    defaultValues: { email: "", code: "" },
+    validate: ({ email, code }) => !domain || (step === "email" ? !validEmail(email) : !code.trim()),
+    onSubmit: ({ email, code }) => step === "email" ? sendCode(email) : verify(code),
+  });
+  const { values: { email, code }, pending, reset } = editor;
+  const emailValid = validEmail(email);
 
-  function reset() {
+  useEffect(() => {
+    reset();
     setStep("email");
-    setEmail("");
-    setCode("");
     setSentTo("");
     setError(null);
-  }
+  }, [org.id, domain?.id, reset]);
 
-  function changeOpen(open: boolean) {
-    if (!open) reset();
-    onOpenChange(open);
-  }
-
-  async function sendCode() {
-    if (!domain || !emailValid) return;
-    setPending(true);
+  async function sendCode(email: string) {
+    if (!domain) return;
     setError(null);
     try {
       await api("POST", `/organizations/${org.id}/domains/${domain.id}/prepare_affiliation_verification`, {
@@ -64,14 +62,11 @@ export function VerifyDomainDialog({
       toast.success("Verification code sent");
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
-  async function verify() {
-    if (!domain || !code.trim()) return;
-    setPending(true);
+  async function verify(code: string) {
+    if (!domain) return;
     setError(null);
     try {
       await api("POST", `/organizations/${org.id}/domains/${domain.id}/attempt_affiliation_verification`, {
@@ -82,13 +77,11 @@ export function VerifyDomainDialog({
       onVerified();
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
   return (
-    <Dialog open={domain !== null} onOpenChange={changeOpen}>
+    <Dialog open={domain !== null} onOpenChange={onOpenChange}>
       <DialogContent className={OVERLAY_WIDTH.form}>
         <DialogHeader>
           <DialogTitle>Verify {domain?.name ?? "domain"}</DialogTitle>
@@ -108,7 +101,7 @@ export function VerifyDomainDialog({
                 type="email"
                 autoComplete="email"
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(event) => editor.setFieldValue("email", event.target.value)}
                 placeholder={`you${suffix}`}
                 aria-invalid={email.length > 0 && !emailValid ? true : undefined}
                 autoFocus
@@ -121,10 +114,10 @@ export function VerifyDomainDialog({
               </p>
             ) : null}
             <DialogFooter>
-              <Button variant="outline" onClick={() => changeOpen(false)}>
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
                 Cancel
               </Button>
-              <Button onClick={() => void sendCode()} disabled={pending || !emailValid}>
+              <Button onClick={() => void editor.submit()} disabled={pending || !emailValid}>
                 Send code
               </Button>
             </DialogFooter>
@@ -138,7 +131,7 @@ export function VerifyDomainDialog({
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 value={code}
-                onChange={(event) => setCode(event.target.value)}
+                onChange={(event) => editor.setFieldValue("code", event.target.value)}
                 autoFocus
               />
             </div>
@@ -151,7 +144,7 @@ export function VerifyDomainDialog({
               <Button variant="outline" onClick={() => setStep("email")} disabled={pending}>
                 Back
               </Button>
-              <Button onClick={() => void verify()} disabled={pending || !code.trim()}>
+              <Button onClick={() => void editor.submit()} disabled={pending || !code.trim()}>
                 Verify domain
               </Button>
             </DialogFooter>

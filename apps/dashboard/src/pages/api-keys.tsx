@@ -1,3 +1,4 @@
+import { useRecordForm } from "../lib/form";
 import { useQuery } from "@tanstack/react-query";
 import { apiKeysQuery } from "../lib/page-queries";
 import { useState } from "react";
@@ -58,17 +59,20 @@ export default function Page() {
   const [filterText, setFilterText] = useState("");
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [createAttempted, setCreateAttempted] = useState(false);
-  const [subjectType, setSubjectType] = useState<SubjectType>("user");
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounced(search.trim(), 250);
   const showOrganizations = useShowOrganizations();
-  const [choice, setChoice] = useState<SubjectChoice | null>(null);
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [scopesText, setScopesText] = useState("read:users");
-  const [expiration, setExpiration] = useState("");
-  const [creating, setCreating] = useState(false);
+  const defaults = {
+    subjectType: "user" as SubjectType, choice: null as SubjectChoice | null,
+    name: "", description: "", scopesText: "read:users", expiration: "",
+  };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: (values) => validateKey(values).createErrors,
+    onSubmit: createKey,
+  });
+  const { subjectType, choice, name, description, scopesText, expiration } = editor.values;
+  const { pending: creating, attempted: createAttempted } = editor;
 
   const [revealed, setRevealed] = useState<string | null>(null);
   const [revealedName, setRevealedName] = useState("");
@@ -76,9 +80,14 @@ export default function Page() {
   const [revokeReason, setRevokeReason] = useState("");
   const [revokeBusy, setRevokeBusy] = useState(false);
 
-  const [verifySecret, setVerifySecret] = useState("");
   const [verifyResult, setVerifyResult] = useState<unknown>(null);
-  const [verifying, setVerifying] = useState(false);
+  const verification = useRecordForm({
+    defaultValues: { verifySecret: "" },
+    validate: ({ verifySecret }) => !verifySecret.trim(),
+    onSubmit: ({ verifySecret }) => verifyKey(verifySecret),
+  });
+  const { verifySecret } = verification.values;
+  const verifying = verification.pending;
 
   const userSearch = useApi<PaginatedList<UserJSON>>(
     ["api-key-user-search", debouncedSearch],
@@ -104,27 +113,26 @@ export default function Page() {
   const pageKeys = filteredKeys.slice((currentPage - 1) * table.limit, currentPage * table.limit);
 
   const resetCreate = () => {
-    setCreateAttempted(false);
-    setChoice(null);
+    editor.reset();
     setSearch("");
-    setName("");
-    setDescription("");
-    setScopesText("read:users");
-    setExpiration("");
-    setSubjectType("user");
   };
 
-  const createErrors: string[] = [];
-  if (!choice) createErrors.push("Choose a user or organization subject.");
-  if (!name.trim()) createErrors.push("Key name is required.");
-  if (textToList(scopesText).length === 0) createErrors.push("Add at least one scope.");
-  const expirationMs = expiration ? fromDateInput(expiration) : null;
-  if (expiration && !expirationMs) createErrors.push("Expiration date is invalid.");
-  if (expirationMs && expirationMs <= Date.now()) createErrors.push("Expiration must be in the future.");
+  function validateKey({ choice, name, scopesText, expiration }: typeof defaults) {
+    const createErrors: string[] = [];
+    if (!choice) createErrors.push("Choose a user or organization subject.");
+    if (!name.trim()) createErrors.push("Key name is required.");
+    if (textToList(scopesText).length === 0) createErrors.push("Add at least one scope.");
+    const expirationMs = expiration ? fromDateInput(expiration) : null;
+    if (expiration && !expirationMs) createErrors.push("Expiration date is invalid.");
+    if (expirationMs && expirationMs <= Date.now()) createErrors.push("Expiration must be in the future.");
+    return { createErrors, expirationMs };
+  }
+  const { createErrors } = validateKey(editor.values);
 
-  const createKey = async () => {
-    if (!choice || createErrors.length > 0) return;
-    setCreating(true);
+  async function createKey(values: typeof defaults) {
+    const { choice, name, description, scopesText } = values;
+    if (!choice) return;
+    const { expirationMs } = validateKey(values);
     try {
       const response = await api<unknown>("POST", "/api_keys", {
         subject: choice.id,
@@ -142,10 +150,8 @@ export default function Page() {
       toast.success("API key created");
     } catch (error) {
       toast.error("Could not create API key", { description: errorMessage(error) });
-    } finally {
-      setCreating(false);
     }
-  };
+  }
 
   const revokeKey = async () => {
     if (!revoking) return;
@@ -163,9 +169,7 @@ export default function Page() {
     }
   };
 
-  const verifyKey = async () => {
-    if (!verifySecret.trim()) return;
-    setVerifying(true);
+  async function verifyKey(verifySecret: string) {
     setVerifyResult(null);
     try {
       const result = await api<unknown>("POST", "/api_keys/verify", { secret: verifySecret.trim() });
@@ -174,10 +178,8 @@ export default function Page() {
     } catch (error) {
       setVerifyResult({ error: errorMessage(error) });
       toast.error("Key verification failed", { description: errorMessage(error) });
-    } finally {
-      setVerifying(false);
     }
-  };
+  }
 
   const subjectResults: SubjectChoice[] =
     subjectType === "user"
@@ -276,12 +278,12 @@ export default function Page() {
               type="password"
               autoComplete="off"
               value={verifySecret}
-              onChange={(event) => setVerifySecret(event.target.value)}
+              onChange={(event) => verification.setFieldValue("verifySecret", event.target.value)}
               placeholder="ak_live_…"
               className="font-data text-xs"
               aria-label="Secret to verify"
             />
-            <Button variant="outline" onClick={() => void verifyKey()} disabled={verifying || !verifySecret.trim()}>
+            <Button variant="outline" onClick={() => void verification.submit()} disabled={verifying || !verifySecret.trim()}>
               {verifying ? "Verifying…" : "Verify key"}
             </Button>
           </div>
@@ -303,14 +305,11 @@ export default function Page() {
         description="A key inherits its subject's identity and is limited to the selected scopes."
         footer={
           <>
-            <Button variant="outline" onClick={() => setCreateOpen(false)} disabled={creating}>
+            <Button variant="outline" onClick={() => { setCreateOpen(false); resetCreate(); }} disabled={creating}>
               Cancel
             </Button>
             <Button
-              onClick={() => {
-                setCreateAttempted(true);
-                if (createErrors.length === 0) void createKey();
-              }}
+              onClick={() => void editor.submit()}
               disabled={creating}
             >
               {creating ? "Creating…" : "Create key"}
@@ -322,8 +321,8 @@ export default function Page() {
           <Tabs
             value={subjectType}
             onValueChange={(value) => {
-              setSubjectType(value as SubjectType);
-              setChoice(null);
+              editor.setFieldValue("subjectType", value as SubjectType);
+              editor.setFieldValue("choice", null);
               setSearch("");
             }}
           >
@@ -338,7 +337,7 @@ export default function Page() {
                 <p className="truncate text-sm font-medium">{choice.label}</p>
                 <p className="truncate font-data text-xs text-muted-foreground">{choice.id}</p>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => setChoice(null)}>
+              <Button variant="ghost" size="sm" onClick={() => editor.setFieldValue("choice", null)}>
                 Change
               </Button>
             </div>
@@ -365,7 +364,7 @@ export default function Page() {
                       key={result.id}
                       type="button"
                       className="flex w-full flex-col px-2 py-1.5 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                      onClick={() => setChoice(result)}
+                      onClick={() => editor.setFieldValue("choice", result)}
                     >
                       <span className="truncate text-sm font-medium">{result.label}</span>
                       <span className="truncate font-data text-xs text-muted-foreground">{result.detail ?? result.id}</span>
@@ -377,7 +376,7 @@ export default function Page() {
           )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Name" htmlFor="api-key-name" required>
-              <Input id="api-key-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Production backend" />
+              <Input id="api-key-name" value={name} onChange={(event) => editor.setFieldValue("name", event.target.value)} placeholder="Production backend" />
             </Field>
             <Field label="Expiration" htmlFor="api-key-expiration" description="Leave blank for no expiry.">
               <Input
@@ -385,7 +384,7 @@ export default function Page() {
                 type="date"
                 min={toDateInput(Date.now())}
                 value={expiration}
-                onChange={(event) => setExpiration(event.target.value)}
+                onChange={(event) => editor.setFieldValue("expiration", event.target.value)}
                 className="font-data text-xs"
               />
             </Field>
@@ -394,7 +393,7 @@ export default function Page() {
             <Input
               id="api-key-description"
               value={description}
-              onChange={(event) => setDescription(event.target.value)}
+              onChange={(event) => editor.setFieldValue("description", event.target.value)}
               placeholder="Used by the reporting service"
             />
           </Field>
@@ -403,7 +402,7 @@ export default function Page() {
               id="api-key-scopes"
               rows={3}
               value={scopesText}
-              onChange={(event) => setScopesText(event.target.value)}
+              onChange={(event) => editor.setFieldValue("scopesText", event.target.value)}
               className="font-data text-xs"
             />
           </Field>

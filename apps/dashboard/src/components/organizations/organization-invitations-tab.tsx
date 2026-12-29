@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRecordForm } from "../../lib/form";
+import { useEffect, useState } from "react";
 import {
   Button,
   Dialog,
@@ -50,15 +51,24 @@ function InviteDialog({
   onOpenChange: (open: boolean) => void;
   onCreated: (invitation: OrganizationInvitationJSON) => void;
 }) {
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState("org:member");
-  const [pending, setPending] = useState(false);
+  const defaults = { email: "", role: "org:member" };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: ({ email }) => !email.trim(),
+    onSubmit: submit,
+  });
+  const { values: { email, role }, pending, reset } = editor;
   const [error, setError] = useState<string | null>(null);
   const { roles } = useOrganizationRoles(org.id);
 
-  async function submit() {
-    if (!email.trim()) return;
-    setPending(true);
+  useEffect(() => {
+    if (open) {
+      reset();
+      setError(null);
+    }
+  }, [open, org.id, reset]);
+
+  async function submit({ email, role }: typeof defaults) {
     setError(null);
     try {
       const invitation = await api<OrganizationInvitationJSON>("POST", `/organizations/${org.id}/invitations`, {
@@ -68,11 +78,8 @@ function InviteDialog({
       });
       onCreated(invitation);
       onOpenChange(false);
-      setEmail("");
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -91,14 +98,14 @@ function InviteDialog({
               id="invite-email"
               type="email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => editor.setFieldValue("email", event.target.value)}
               placeholder="new-member@example.com"
               autoFocus
             />
           </div>
           <div className="space-y-2">
             <Label>Role</Label>
-            <Select value={role} onValueChange={setRole}>
+            <Select value={role} onValueChange={(value) => editor.setFieldValue("role", value)}>
               <SelectTrigger aria-label="Role">
                 <SelectValue />
               </SelectTrigger>
@@ -117,7 +124,7 @@ function InviteDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={pending || !email.trim()}>
+          <Button onClick={() => void editor.submit()} disabled={pending || !email.trim()}>
             <MailPlus aria-hidden /> Send invitation
           </Button>
         </DialogFooter>

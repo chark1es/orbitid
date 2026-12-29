@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRecordForm } from "../../lib/form";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Button,
@@ -45,9 +46,13 @@ function AddToOrganizationDialog({
 }) {
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search.trim(), 250);
-  const [organization, setOrganization] = useState<OrganizationJSON | null>(null);
-  const [role, setRole] = useState("org:member");
-  const [pending, setPending] = useState(false);
+  const defaults = { organization: null as OrganizationJSON | null, role: "org:member" };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: ({ organization }) => !organization,
+    onSubmit: submit,
+  });
+  const { values: { organization, role }, pending, reset } = editor;
   const orgs = useApi<{ data: OrganizationJSON[] }>(
     ["organization-search", debounced],
     `/organizations?query=${encodeURIComponent(debounced)}&limit=8`,
@@ -55,21 +60,22 @@ function AddToOrganizationDialog({
   );
   const { roles } = useOrganizationRoles(organization?.id);
 
-  async function submit() {
+  useEffect(() => {
+    if (open) {
+      reset();
+      setSearch("");
+    }
+  }, [open, user.id, reset]);
+
+  async function submit({ organization, role }: typeof defaults) {
     if (!organization) return;
-    setPending(true);
     try {
       await api("POST", `/organizations/${organization.id}/memberships`, { user_id: user.id, role });
       toast.success(`Added to ${organization.name}`);
       onAdded();
       onOpenChange(false);
-      setSearch("");
-      setOrganization(null);
-      setRole("org:member");
     } catch (error) {
       toast.error(errorMessage(error));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -88,8 +94,8 @@ function AddToOrganizationDialog({
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value);
-                setOrganization(null);
-                setRole("org:member");
+                editor.setFieldValue("organization", null);
+                editor.setFieldValue("role", "org:member");
               }}
               placeholder="Search by name or slug…"
             />
@@ -99,7 +105,7 @@ function AddToOrganizationDialog({
                   <li key={option.id}>
                     <button
                       type="button"
-                      onClick={() => { setOrganization(option); setRole("org:member"); }}
+                      onClick={() => { editor.setFieldValue("organization", option); editor.setFieldValue("role", "org:member"); }}
                       aria-pressed={organization?.id === option.id}
                       className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${
                         organization?.id === option.id ? "bg-accent" : ""
@@ -117,7 +123,7 @@ function AddToOrganizationDialog({
           </div>
           <div className="space-y-2">
             <Label>Role</Label>
-            <Select value={role} onValueChange={setRole} disabled={!organization}>
+            <Select value={role} onValueChange={(value) => editor.setFieldValue("role", value)} disabled={!organization}>
               <SelectTrigger aria-label="Role">
                 <SelectValue />
               </SelectTrigger>
@@ -131,7 +137,7 @@ function AddToOrganizationDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={!organization || pending}>
+          <Button onClick={() => void editor.submit()} disabled={!organization || pending}>
             <UserPlus aria-hidden /> Add member
           </Button>
         </DialogFooter>

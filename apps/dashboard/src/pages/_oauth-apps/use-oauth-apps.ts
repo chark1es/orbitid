@@ -1,3 +1,4 @@
+import { useRecordForm } from "../../lib/form";
 import { applicationsQuery, discoveryQuery as discoveryOptions } from "../../lib/page-queries";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -23,8 +24,6 @@ export function useOAuthApps() {
   const discoveryQuery = useQuery(discoveryOptions(apiBase));
   const issuer = discoveryQuery.data?.issuer ?? apiBase;
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [form, setForm] = useState<AppForm>(EMPTY_FORM);
-  const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<OAuthApplicationJSON | null>(null);
   const [secret, setSecret] = useState<{ title: string; clientId: string; value: string | null } | null>(null);
   const [rotating, setRotating] = useState(false);
@@ -32,11 +31,11 @@ export function useOAuthApps() {
   const [deleting, setDeleting] = useState(false);
 
   const openCreate = () => {
-    setForm(EMPTY_FORM);
+    editor.reset(EMPTY_FORM);
     setSheetOpen(true);
   };
   const openEdit = (application: OAuthApplicationJSON) => {
-    setForm({
+    editor.reset({
       id: application.id,
       name: application.name,
       redirectUris: application.redirect_uris.length > 0 ? application.redirect_uris : [""],
@@ -57,28 +56,38 @@ export function useOAuthApps() {
     setSheetOpen(true);
   };
 
-  const uris = form.redirectUris.map((uri) => uri.trim()).filter(Boolean);
-  const logoutUris = form.postLogoutRedirectUris.map((uri) => uri.trim()).filter(Boolean);
-  const formErrors: string[] = [];
-  if (!form.name.trim()) formErrors.push("Application name is required.");
-  if (uris.length === 0) formErrors.push("Add at least one redirect URI.");
-  if (uris.some((uri) => !isRedirectUri(uri)))
-    formErrors.push("Every redirect URI must be an absolute URL, like https://app.example.com/callback or myapp://callback, with no #fragment.");
-  if (logoutUris.some((uri) => !isRedirectUri(uri)))
-    formErrors.push("Every post-logout redirect URI must be an absolute URL, like https://app.example.com/signed-out or myapp://signed-out, with no #fragment.");
-  if (form.publicClient && !form.pkceRequired) formErrors.push("Public clients must require PKCE (S256).");
-  if (!form.scopes.trim()) formErrors.push("At least one scope is required.");
-  const billingError = billingPortalUrlError(form.billingPortalUrl);
-  if (billingError) formErrors.push(billingError);
-  for (const [label, value, bounds] of [
-    ["Access token lifetime", form.accessTokenLifetimeSeconds, LIFETIME_LIMITS.access],
-    ["Refresh token lifetime", form.refreshTokenLifetimeSeconds, LIFETIME_LIMITS.refresh],
-    ["ID token lifetime", form.idTokenLifetimeSeconds, LIFETIME_LIMITS.id],
-  ] as const) {
-    if (!Number.isInteger(value) || value < bounds.min || value > bounds.max) {
-      formErrors.push(`${label} must be between ${bounds.min} and ${bounds.max} seconds.`);
+  function validateApp(form: AppForm) {
+    const uris = form.redirectUris.map((uri) => uri.trim()).filter(Boolean);
+    const logoutUris = form.postLogoutRedirectUris.map((uri) => uri.trim()).filter(Boolean);
+    const formErrors: string[] = [];
+    if (!form.name.trim()) formErrors.push("Application name is required.");
+    if (uris.length === 0) formErrors.push("Add at least one redirect URI.");
+    if (uris.some((uri) => !isRedirectUri(uri)))
+      formErrors.push("Every redirect URI must be an absolute URL, like https://app.example.com/callback or myapp://callback, with no #fragment.");
+    if (logoutUris.some((uri) => !isRedirectUri(uri)))
+      formErrors.push("Every post-logout redirect URI must be an absolute URL, like https://app.example.com/signed-out or myapp://signed-out, with no #fragment.");
+    if (form.publicClient && !form.pkceRequired) formErrors.push("Public clients must require PKCE (S256).");
+    if (!form.scopes.trim()) formErrors.push("At least one scope is required.");
+    const billingError = billingPortalUrlError(form.billingPortalUrl);
+    if (billingError) formErrors.push(billingError);
+    for (const [label, value, bounds] of [
+      ["Access token lifetime", form.accessTokenLifetimeSeconds, LIFETIME_LIMITS.access],
+      ["Refresh token lifetime", form.refreshTokenLifetimeSeconds, LIFETIME_LIMITS.refresh],
+      ["ID token lifetime", form.idTokenLifetimeSeconds, LIFETIME_LIMITS.id],
+    ] as const) {
+      if (!Number.isInteger(value) || value < bounds.min || value > bounds.max) {
+        formErrors.push(`${label} must be between ${bounds.min} and ${bounds.max} seconds.`);
+      }
     }
+    return { formErrors, uris, logoutUris };
   }
+
+  const editor = useRecordForm({
+    defaultValues: EMPTY_FORM,
+    validate: (form) => validateApp(form).formErrors,
+    onSubmit: saveApplication,
+  });
+  const { formErrors } = validateApp(editor.values);
 
   const oidcErrors: string[] = [];
   if (settings) {
@@ -90,9 +99,8 @@ export function useOAuthApps() {
       oidcErrors.push("Refresh retry grace must be between 0 and 600 seconds.");
   }
 
-  const saveApplication = async () => {
-    if (formErrors.length > 0) return;
-    setSaving(true);
+  async function saveApplication(form: AppForm) {
+    const { uris, logoutUris } = validateApp(form);
     try {
       const body: Record<string, unknown> = {
         name: form.name.trim(),
@@ -128,10 +136,8 @@ export function useOAuthApps() {
       toast.success(form.id ? "OAuth application updated" : "OAuth application created");
     } catch (error) {
       toast.error("Could not save OAuth application", { description: errorMessage(error) });
-    } finally {
-      setSaving(false);
     }
-  };
+  }
 
   const rotateSecret = async () => {
     if (!detail) return;
@@ -167,9 +173,7 @@ export function useOAuthApps() {
   return {
     sheetOpen,
     setSheetOpen,
-    form,
-    setForm,
-    saving,
+    editor,
     detail,
     setDetail,
     secret,
@@ -190,7 +194,6 @@ export function useOAuthApps() {
     openEdit,
     formErrors,
     oidcErrors,
-    saveApplication,
     rotateSecret,
     deleteApplication,
   };

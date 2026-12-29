@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRecordForm } from "../../lib/form";
+import { useEffect, useState } from "react";
 import {
   Button,
   Dialog,
@@ -42,24 +43,31 @@ export function AddDomainDialog({
   onOpenChange: (open: boolean) => void;
   onAdded: () => void;
 }) {
-  const [name, setName] = useState("");
-  const [mode, setMode] = useState<string>("manual_invitation");
-  const [pending, setPending] = useState(false);
+  const defaults = { name: "", mode: "manual_invitation" };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: ({ name }) => !name.trim(),
+    onSubmit: submit,
+  });
+  const { values: { name, mode }, pending, reset } = editor;
   const [error, setError] = useState<string | null>(null);
 
-  async function submit() {
-    setPending(true);
+  useEffect(() => {
+    if (open) {
+      reset();
+      setError(null);
+    }
+  }, [open, org.id, reset]);
+
+  async function submit({ name, mode }: typeof defaults) {
     setError(null);
     try {
       await api("POST", `/organizations/${org.id}/domains`, { name: name.trim(), enrollment_mode: mode });
       toast.success("Domain added");
       onAdded();
       onOpenChange(false);
-      setName("");
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -79,14 +87,14 @@ export function AddDomainDialog({
             <Input
               id="domain-name"
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => editor.setFieldValue("name", event.target.value)}
               placeholder="example.com"
               autoFocus
             />
           </div>
           <div className="space-y-2">
             <Label>Enrollment mode</Label>
-            <Select value={mode} onValueChange={setMode}>
+            <Select value={mode} onValueChange={(value) => editor.setFieldValue("mode", value)}>
               <SelectTrigger aria-label="Enrollment mode" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -109,7 +117,7 @@ export function AddDomainDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={pending || !name.trim()}>
+          <Button onClick={() => void editor.submit()} disabled={pending || !name.trim()}>
             Add domain
           </Button>
         </DialogFooter>

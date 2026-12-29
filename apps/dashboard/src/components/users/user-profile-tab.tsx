@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useRecordForm } from "../../lib/form";
+import { useRef, useState, type ChangeEvent } from "react";
 import { Button, Input, Label } from "@orbitid/ui";
 import { ImagePlus, Loader2, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -15,20 +16,9 @@ import { useInstance } from "../../lib/instance";
 import { REQUIRED_FIELD_LABELS, missingRequiredFields, requiredUserFields } from "../../lib/users";
 
 export function UserProfileTab({ user, onUpdated }: { user: UserJSON; onUpdated: () => void }) {
-  const [firstName, setFirstName] = useState(user.first_name ?? "");
-  const [lastName, setLastName] = useState(user.last_name ?? "");
-  const [username, setUsername] = useState(user.username ?? "");
-  const [externalId, setExternalId] = useState(user.external_id ?? "");
   const [confirmRemoveImage, setConfirmRemoveImage] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
-
-  useEffect(() => {
-    setFirstName(user.first_name ?? "");
-    setLastName(user.last_name ?? "");
-    setUsername(user.username ?? "");
-    setExternalId(user.external_id ?? "");
-  }, [user]);
 
   const save = useApiMutation<Record<string, unknown>>("PATCH", `/users/${user.id}`, {
     invalidate: [["user", user.id], ["users"]],
@@ -47,7 +37,30 @@ export function UserProfileTab({ user, onUpdated }: { user: UserJSON; onUpdated:
   const required = requiredUserFields(instance.data);
   // Email and phone are managed on the Identifiers tab; only the fields this form edits can be missing here.
   const editable = new Set([...required].filter((field) => field === "firstName" || field === "lastName" || field === "username"));
-  const missing = missingRequiredFields({ firstName, lastName, username }, editable);
+  const editor = useRecordForm({
+    recordId: user.id,
+    defaultValues: {
+      firstName: user.first_name ?? "",
+      lastName: user.last_name ?? "",
+      username: user.username ?? "",
+      externalId: user.external_id ?? "",
+    },
+    validate: (value) => !instance.data || missingRequiredFields(value, editable).length > 0,
+    onSubmit: async ({ firstName, lastName, username, externalId }) => {
+      try {
+        await save.mutateAsync({
+          first_name: firstName.trim() || null,
+          last_name: lastName.trim() || null,
+          username: username.trim() || null,
+          external_id: externalId.trim() || null,
+        });
+      } catch (error) {
+        toast.error(errorMessage(error));
+      }
+    },
+  });
+  const { firstName, lastName, username, externalId } = editor.values;
+  const missing = missingRequiredFields(editor.values, editable);
 
   const dirty =
     firstName !== (user.first_name ?? "") ||
@@ -83,14 +96,7 @@ export function UserProfileTab({ user, onUpdated }: { user: UserJSON; onUpdated:
             className="space-y-5"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!instance.data || missing.length > 0) return;
-              const body: Record<string, unknown> = {
-                first_name: firstName.trim() || null,
-                last_name: lastName.trim() || null,
-                username: username.trim() || null,
-                external_id: externalId.trim() || null,
-              };
-              save.mutate(body, { onError: (error) => toast.error(errorMessage(error)) });
+              void editor.submit();
             }}
           >
             <div className="grid gap-4 sm:grid-cols-2">
@@ -99,7 +105,7 @@ export function UserProfileTab({ user, onUpdated }: { user: UserJSON; onUpdated:
                 <Input
                   id="profile-first-name"
                   value={firstName}
-                  onChange={(event) => setFirstName(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("firstName", event.target.value)}
                   aria-required={required.has("firstName") || undefined}
                   aria-invalid={missing.includes("firstName") || undefined}
                 />
@@ -109,7 +115,7 @@ export function UserProfileTab({ user, onUpdated }: { user: UserJSON; onUpdated:
                 <Input
                   id="profile-last-name"
                   value={lastName}
-                  onChange={(event) => setLastName(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("lastName", event.target.value)}
                   aria-required={required.has("lastName") || undefined}
                   aria-invalid={missing.includes("lastName") || undefined}
                 />
@@ -119,14 +125,14 @@ export function UserProfileTab({ user, onUpdated }: { user: UserJSON; onUpdated:
                 <Input
                   id="profile-username"
                   value={username}
-                  onChange={(event) => setUsername(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("username", event.target.value)}
                   aria-required={required.has("username") || undefined}
                   aria-invalid={missing.includes("username") || undefined}
                 />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="profile-external-id">External ID</Label>
-                <Input id="profile-external-id" value={externalId} onChange={(event) => setExternalId(event.target.value)} />
+                <Input id="profile-external-id" value={externalId} onChange={(event) => editor.setFieldValue("externalId", event.target.value)} />
               </div>
             </div>
             <div className="space-y-1.5">

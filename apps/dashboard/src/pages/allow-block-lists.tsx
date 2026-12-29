@@ -1,3 +1,4 @@
+import { useRecordForm } from "../lib/form";
 import { useQuery } from "@tanstack/react-query";
 import { allowlistQuery, blocklistQuery } from "../lib/page-queries";
 import { useState } from "react";
@@ -57,10 +58,6 @@ export default function Page() {
   const settings = editor.settings;
   const [tab, setTab] = useState<ListKind>("allow");
   const [sheetKind, setSheetKind] = useState<ListKind | null>(null);
-  const [identifierKind, setIdentifierKind] = useState<IdentifierKind>("email");
-  const [identifier, setIdentifier] = useState("");
-  const [notify, setNotify] = useState(false);
-  const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState<RestrictionRow | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -74,10 +71,29 @@ export default function Page() {
     onSuccess: () => {
       toast.success(sheetKind === "block" ? "Identifier blocked" : "Identifier allowed");
       setSheetKind(null);
-      setIdentifier("");
-      setNotify(false);
     },
   });
+
+  const identifierForm = useRecordForm({
+    defaultValues: { identifierKind: "email" as IdentifierKind, identifier: "", notify: false },
+    validate: ({ identifierKind, identifier }) => !normalizeRestrictionIdentifier(identifierKind, identifier),
+    onSubmit: async ({ identifierKind, identifier, notify }) => {
+      const parsed = normalizeRestrictionIdentifier(identifierKind, identifier);
+      if (!parsed) return;
+      try {
+        const body: Record<string, unknown> = {
+          identifier: parsed.identifier,
+          identifier_type: parsed.identifier_type,
+        };
+        if (sheetKind === "allow") body.notify = notify;
+        await addMutation.mutateAsync(body);
+      } catch (error) {
+        toast.error("Could not add identifier", { description: errorMessage(error) });
+      }
+    },
+  });
+  const { identifierKind, identifier, notify } = identifierForm.values;
+  const { pending: adding, submit: submitIdentifier } = identifierForm;
 
   if (editor.isLoading) return <LoadingPage rows={3} />;
   if (!settings) {
@@ -95,26 +111,7 @@ export default function Page() {
 
   const openSheet = (kind: ListKind) => {
     setSheetKind(kind);
-    setIdentifierKind("email");
-    setIdentifier("");
-    setNotify(false);
-  };
-
-  const submitIdentifier = async () => {
-    if (!parsed) return;
-    setAdding(true);
-    try {
-      const body: Record<string, unknown> = {
-        identifier: parsed.identifier,
-        identifier_type: parsed.identifier_type,
-      };
-      if (sheetKind === "allow") body.notify = notify;
-      await addMutation.mutateAsync(body);
-    } catch (error) {
-      toast.error("Could not add identifier", { description: errorMessage(error) });
-    } finally {
-      setAdding(false);
-    }
+    identifierForm.reset();
   };
 
   const deleteIdentifier = async () => {
@@ -291,7 +288,7 @@ export default function Page() {
       >
         <div className="space-y-4">
           <Field label="Identifier type" htmlFor="restriction-type">
-            <Select value={identifierKind} onValueChange={(value) => setIdentifierKind(value as IdentifierKind)}>
+            <Select value={identifierKind} onValueChange={(value) => identifierForm.setFieldValue("identifierKind", value as IdentifierKind)}>
               <SelectTrigger id="restriction-type" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -318,7 +315,7 @@ export default function Page() {
             <Input
               id="restriction-identifier"
               value={identifier}
-              onChange={(event) => setIdentifier(event.target.value)}
+              onChange={(event) => identifierForm.setFieldValue("identifier", event.target.value)}
               placeholder={identifierKind === "domain" ? "example.com" : identifierKind === "phone" ? "+15551234567" : "user@example.com"}
               className="font-data text-xs"
               onKeyDown={(event) => {
@@ -337,7 +334,7 @@ export default function Page() {
               description="Send a sign-up link when the identifier is allowed. Works for exact email addresses only."
               checked={notify}
               disabled={identifierKind !== "email"}
-              onCheckedChange={setNotify}
+              onCheckedChange={(next) => identifierForm.setFieldValue("notify", next)}
             />
           ) : null}
         </div>

@@ -23,6 +23,7 @@ export function UserMetadataTab({ user, onUpdated }: { user: UserJSON; onUpdated
 
   return (
     <MetadataEditors
+      key={user.id}
       title="Metadata"
       description="Merged into the stored object: nested objects are preserved, and a key set to null is removed. Private metadata never reaches the client."
       pending={pending}
@@ -46,7 +47,7 @@ export function UserMetadataTab({ user, onUpdated }: { user: UserJSON; onUpdated
           value: user.unsafe_metadata,
         },
       ]}
-      onSubmit={(patch) => void save(patch)}
+      onSubmit={save}
     />
   );
 }

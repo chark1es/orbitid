@@ -162,3 +162,20 @@ describe("API keys page", () => {
     expect(await screen.findByText(/"valid": true/)).toBeTruthy();
   });
 });
+
+it("discards the key draft and validation list when Cancel closes the create sheet", async () => {
+  mockApi();
+  renderPage(<ApiKeysPage />);
+  await screen.findByText("No API keys");
+  const open = screen.getAllByRole("button", { name: /Create API key/ })[0]!;
+  fireEvent.click(open);
+  const sheet = within(await screen.findByRole("dialog"));
+  fireEvent.change(sheet.getByLabelText(/Name/), { target: { value: "Abandoned" } });
+  fireEvent.click(sheet.getByRole("button", { name: "Create key" }));
+  await sheet.findByText("Fix these before creating the key");
+  fireEvent.click(sheet.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(open);
+  const fresh = within(await screen.findByRole("dialog"));
+  expect((fresh.getByLabelText(/Name/) as HTMLInputElement).value).toBe("");
+  expect(fresh.queryByText("Fix these before creating the key")).toBeNull();
+});

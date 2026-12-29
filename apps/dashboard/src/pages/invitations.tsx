@@ -1,6 +1,7 @@
+import { useRecordForm } from "../lib/form";
 import { statusFilters } from "../lib/table-search";
 import { invitationsQuery } from "../lib/page-queries";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -49,17 +50,26 @@ function parseEmails(text: string): string[] {
 
 function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<"single" | "bulk">("single");
-  const [email, setEmail] = useState("");
-  const [emails, setEmails] = useState("");
-  const [expiresInDays, setExpiresInDays] = useState("30");
-  const [notify, setNotify] = useState(true);
-  const [pending, setPending] = useState(false);
+  const defaults = { mode: "single" as "single" | "bulk", email: "", emails: "", expiresInDays: "30", notify: true };
+  const validInvitation = ({ mode, email, emails }: typeof defaults) =>
+    mode === "single" ? !!email.trim() : parseEmails(emails).length > 0;
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: (values) => !validInvitation(values),
+    onSubmit: submit,
+  });
+  const { values: { mode, email, emails, expiresInDays, notify }, pending, reset } = editor;
   const [error, setError] = useState<string | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
 
-  async function submit() {
-    setPending(true);
+  useEffect(() => {
+    if (open) {
+      reset();
+      setError(null);
+    }
+  }, [open, reset]);
+
+  async function submit({ mode, email, emails, expiresInDays, notify }: typeof defaults) {
     setError(null);
     const days = Number(expiresInDays) || undefined;
     try {
@@ -82,16 +92,12 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
       }
       await queryClient.invalidateQueries({ queryKey: ["invitations"] });
       onOpenChange(false);
-      setEmail("");
-      setEmails("");
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
-  const valid = mode === "single" ? !!email.trim() : parseEmails(emails).length > 0;
+  const valid = validInvitation(editor.values);
 
   return (
     <>
@@ -107,7 +113,7 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
           <div className="space-y-4">
             <div className="space-y-1.5">
               <Label>Mode</Label>
-              <Select value={mode} onValueChange={(value) => setMode(value as "single" | "bulk")}>
+              <Select value={mode} onValueChange={(value) => editor.setFieldValue("mode", value as "single" | "bulk")}>
                 <SelectTrigger aria-label="Invitation mode">
                   <SelectValue />
                 </SelectTrigger>
@@ -124,7 +130,7 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
                   id="invitation-email"
                   type="email"
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("email", event.target.value)}
                   placeholder="new-user@example.com"
                 />
               </div>
@@ -134,7 +140,7 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
                 <Textarea
                   id="invitation-emails"
                   value={emails}
-                  onChange={(event) => setEmails(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("emails", event.target.value)}
                   rows={5}
                   placeholder={"one@example.com\ntwo@example.com"}
                   className="font-data text-xs leading-6"
@@ -152,13 +158,13 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
                   type="number"
                   min={1}
                   value={expiresInDays}
-                  onChange={(event) => setExpiresInDays(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("expiresInDays", event.target.value)}
                   className="font-data"
                 />
               </div>
               <div className="flex items-center justify-between gap-3 sm:pt-6">
                 <Label htmlFor="invitation-notify">Send email</Label>
-                <Switch id="invitation-notify" checked={notify} onCheckedChange={setNotify} />
+                <Switch id="invitation-notify" checked={notify} onCheckedChange={(next) => editor.setFieldValue("notify", next)} />
               </div>
             </div>
             {error ? (
@@ -171,7 +177,7 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button onClick={() => void submit()} disabled={!valid || pending}>
+            <Button onClick={() => void editor.submit()} disabled={!valid || pending}>
               <MailPlus aria-hidden /> Create {mode === "bulk" ? "invitations" : "invitation"}
             </Button>
           </DialogFooter>

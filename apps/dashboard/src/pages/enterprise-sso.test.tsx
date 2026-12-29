@@ -176,3 +176,18 @@ describe("enterprise SSO protocol column", () => {
     expect(cell.className).toContain("font-medium");
   });
 });
+
+it("discards an unsubmitted replacement secret when opening a different connection", async () => {
+  const other = { ...CONNECTION, name: "Other identity", id: "ent_2" };
+  mockApi({ handle: (call) => call.url.includes("/v1/enterprise_connections")
+    ? Response.json({ data: [CONNECTION, other], total_count: 2 }) : undefined });
+  renderPage(<Page />);
+  const details = await screen.findAllByTitle("Details");
+  fireEvent.click(details[0]!);
+  fireEvent.change(await screen.findByLabelText(/Replace client secret/), { target: { value: "not-submitted" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]!);
+  fireEvent.click(details[1]!);
+  const input = await screen.findByLabelText(/Replace client secret/) as HTMLInputElement;
+  expect(input.value).toBe("");
+  expect((screen.getByRole("button", { name: "Replace secret" }) as HTMLButtonElement).disabled).toBe(true);
+});
