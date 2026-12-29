@@ -66,6 +66,6 @@ describe("useUserAdmin revoke-sessions", () => {
 
     await waitFor(() => expect(notifications.error).toHaveBeenCalled());
     expect(notifications.error.mock.calls[0]?.[0]).toContain("network down");
-    expect(invalidate).toHaveBeenCalledTimes(4);
+    expect(invalidate).toHaveBeenCalledTimes(6);
   });
 });

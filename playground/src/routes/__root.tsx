@@ -26,9 +26,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   }),
   shouldReload: true,
   loader: async ({ context, location }) => {
+    // A client transition runs middleware on the RPC URL, not the destination, so guard the page here.
+    const guarded = !import.meta.env.SSR && protectedPaths.test(location.pathname);
+    // A read already under way can predate a sign-in.
+    if (guarded) await context.queryClient.cancelQueries({ queryKey: shellQuery.queryKey });
     let { initialState } = await context.queryClient.query(shellQuery);
-    // A client transition runs middleware on the RPC URL, not the destination.
-    if (import.meta.env.SSR || !protectedPaths.test(location.pathname) || initialState.userId) return;
+    if (!guarded || initialState.userId) return;
     // The token expired but the session may be live. Renew it here: a document load would race the provider's renewal.
     if (initialState.status === "handshake" && (await refreshSession())) {
       ({ initialState } = await context.queryClient.query(shellQuery));

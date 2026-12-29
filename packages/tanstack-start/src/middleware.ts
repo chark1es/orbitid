@@ -2,7 +2,7 @@ import { COOKIES } from "@orbitid/shared";
 import { redirect } from "@tanstack/react-router";
 import { createMiddleware, type RequestMiddlewareAfterServer } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
-import { satisfiesProtectChecks, type AuthObject, type ProtectParams } from "./auth-state";
+import { denied, satisfiesProtectChecks, type AuthObject, type ProtectParams } from "./auth-state";
 import { buildAuthUrl } from "./public-env";
 import { getServerEnv, toAbsoluteUrl, type ServerEnvOverrides } from "./env";
 import { rememberRequest, returnUrl } from "./request-state";
@@ -71,7 +71,12 @@ function normalizeArgs(
   return { handler: undefined, options: handlerOrOptions ?? maybeOptions ?? {} };
 }
 
-function unauthorizedResponse(req: Request, params: ProtectParams, redirectTo: (url: string) => Response): Response {
+function unauthorizedResponse(
+  req: Request,
+  params: ProtectParams,
+  isServerFn: boolean,
+  redirectTo: (url: string) => Response,
+): Response {
   if (params.unauthorizedUrl) {
     return redirectTo(toAbsoluteUrl(params.unauthorizedUrl, req.url));
   }
@@ -81,7 +86,8 @@ function unauthorizedResponse(req: Request, params: ProtectParams, redirectTo: (
   if (params.unauthorized === "throw") {
     throw new Error("Not authorized");
   }
-  // Middleware runs outside the router's not-found boundary.
+  // Start hands a thrown not-found to the RPC's caller. A document request is outside the router's boundary here.
+  if (isServerFn) throw denied();
   return new Response("Not Found", { status: 404, statusText: "Not Found" });
 }
 
@@ -212,7 +218,7 @@ export function orbitIdMiddleware(
                 ? redirectTo(toAbsoluteUrl(params.redirectUrl, request.url))
                 : middlewareAuth.redirectToSignIn(params));
             }
-            throw new MiddlewareResponseError(unauthorizedResponse(request, params, redirectTo));
+            throw new MiddlewareResponseError(unauthorizedResponse(request, params, handlerType === "serverFn", redirectTo));
           },
         };
         const result = await handler(middlewareAuth, request);

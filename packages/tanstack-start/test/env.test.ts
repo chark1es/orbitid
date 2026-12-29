@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { encodePublishableKey } from "@orbitid/shared";
 import {
   buildAuthUrl,
@@ -8,6 +8,11 @@ import {
 import { getServerEnv, parseAuthorizedParties, resolveJwksUrl } from "../src/env";
 
 const originalEnv = { ...process.env };
+
+beforeEach(() => {
+  // The developer's own settings must not decide what the defaults are.
+  for (const name of Object.keys(process.env)) if (/^(VITE_)?ORBITID_/.test(name)) delete process.env[name];
+});
 
 afterEach(() => {
   process.env = { ...originalEnv };

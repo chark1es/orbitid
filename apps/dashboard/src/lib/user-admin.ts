@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { SessionJSON } from "@orbitid/shared";
 import { api } from "./api";
@@ -46,6 +46,12 @@ export async function revokeAllUserSessions(userId: string): Promise<RevokeSessi
   return { revoked, failed, total: revoked + failed };
 }
 
+/** Banning or deleting users also ends their sessions and revokes their API keys. */
+export function refreshUsers(queryClient: QueryClient, userId?: string) {
+  const keys = [["users"], userId ? ["user", userId] : ["user"], ["stats"], ["sessions"], ["user-sessions"], ["api_keys"]];
+  return Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+}
+
 export type UserAdminAction =
   | "ban"
   | "unban"
@@ -62,14 +68,7 @@ export function useUserAdmin(userId: string, options: { onDeleted?: () => void }
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<UserAdminAction | null>(null);
 
-  function invalidate() {
-    return Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["users"] }),
-      queryClient.invalidateQueries({ queryKey: ["user", userId] }),
-      queryClient.invalidateQueries({ queryKey: ["stats"] }),
-      queryClient.invalidateQueries({ queryKey: ["sessions"] }),
-    ]);
-  }
+  const invalidate = () => refreshUsers(queryClient, userId);
 
   async function run<T>(action: UserAdminAction, request: () => Promise<T>, success: string): Promise<T | undefined> {
     setPending(action);

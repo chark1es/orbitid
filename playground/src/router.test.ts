@@ -34,7 +34,7 @@ describe("opening a page in the browser", () => {
   function open(pathname: string, ...answers: object[]) {
     const query = vi.fn(async () => ({ initialState: answers.shift() }));
     const loader = Route.options.loader as (args: unknown) => Promise<void>;
-    return loader({ context: { queryClient: { query } }, location: { pathname, href: `${pathname}?tab=demo` } })
+    return loader({ context: { queryClient: { query, cancelQueries: async () => {} } }, location: { pathname, href: `${pathname}?tab=demo` } })
       .catch((thrown: unknown) => thrown);
   }
 

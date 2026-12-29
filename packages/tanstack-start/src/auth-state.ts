@@ -161,6 +161,11 @@ export function satisfiesProtectChecks(auth: BaseAuthObject, params: ProtectPara
   return true;
 }
 
+/** Router's not-found, with the status a server route needs because it has no not-found page to render. */
+export function denied() {
+  return Object.assign(notFound(), { statusCode: 404 });
+}
+
 export function redirectTo(href: string): never {
   throw redirect({ href, headers: { "cache-control": "no-store" } });
 }
@@ -220,8 +225,7 @@ export function createAuthObject(params: CreateAuthObjectParams): AuthObject {
       if (protectParams.unauthorized === "throw") {
         throw new Error("Not authorized");
       }
-      // The status is for server routes, which have no not-found page to render.
-      throw Object.assign(notFound(), { statusCode: 404 });
+      throw denied();
     },
   };
 

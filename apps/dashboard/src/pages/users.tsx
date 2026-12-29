@@ -1,4 +1,5 @@
 import { userFilters } from "../lib/table-search";
+import { refreshUsers } from "../lib/user-admin";
 import { useSearchParams } from "../lib/use-search-params";
 import { usersQuery } from "../lib/page-queries";
 import { useEffect, useMemo, useState } from "react";
@@ -133,12 +134,7 @@ export default function UsersPage() {
     setBulkPending(null);
     setConfirmBulkDelete(false);
     selection.clear();
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["users"] }),
-      queryClient.invalidateQueries({ queryKey: ["user"] }),
-      queryClient.invalidateQueries({ queryKey: ["sessions"] }),
-      queryClient.invalidateQueries({ queryKey: ["stats"] }),
-    ]);
+    await refreshUsers(queryClient);
     if (failures) toast.error(`${ids.length - failures} of ${ids.length} users updated`);
     else toast.success(action === "ban" ? `${ids.length} users banned` : `${ids.length} users deleted`);
   }

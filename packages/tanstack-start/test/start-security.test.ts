@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SignJWT } from "jose";
-import { isRedirect } from "@tanstack/react-router";
+import { isNotFound, isRedirect } from "@tanstack/react-router";
 import {
   auth,
   getAuth,
@@ -124,6 +124,18 @@ describe("Start navigation boundaries", () => {
       expect(response.headers.get("location")).toBe(target);
       expect(isRedirect(await runMiddleware(mw, new Request(url)))).toBe(false);
     }
+  });
+
+  it("tells a refused RPC's caller not-found, and answers a document with a plain 404", async () => {
+    const mw = orbitIdMiddleware(
+      async (session) => { await session.protect({ role: "org:admin" }); },
+      { jwtKey: (await getTestKeys()).publicKeyPem },
+    );
+    const headers = { authorization: `Bearer ${await signTestToken({ org_role: "org:member" })}` };
+    const thrown = await runMiddleware(mw, new Request("https://app.test/_serverFn/id", { headers }), "serverFn")
+      .catch((error: unknown) => error);
+    expect(isNotFound(thrown)).toBe(true);
+    expect((await runMiddleware(mw, new Request(url, { headers }))).status).toBe(404);
   });
 
   it("keeps RPC arguments out of the return URL without middleware too", async () => {

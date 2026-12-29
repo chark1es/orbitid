@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type { RequestAuthState } from "./auth-state";
 import { getServerEnv, type ResolvedServerEnv } from "./env";
 import { resolveRequestAuthState } from "./resolve";
@@ -11,10 +12,13 @@ interface RequestContext {
 // Never derive this state from internal headers or client-supplied function context.
 const requests = new WeakMap<Request, RequestContext>();
 
+// Start compiles in the base path the app configured.
+const SERVER_FN_BASE: string = import.meta.env.TSS_SERVER_FN_BASE ?? "/_serverFn/";
+
 /** Where a sign-in returns to. An RPC URL can hold serialized arguments and is no page, so it becomes the app's root. */
 export function returnUrl(
   request: Request,
-  isServerFn = request.headers.has("x-tsr-serverfn") || new URL(request.url).pathname.includes("/_serverFn/"),
+  isServerFn = request.headers.has("x-tsr-serverfn") || new URL(request.url).pathname.startsWith(SERVER_FN_BASE),
 ): string {
   return isServerFn ? new URL("/", request.url).href : request.url;
 }
