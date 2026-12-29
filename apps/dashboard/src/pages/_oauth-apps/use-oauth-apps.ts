@@ -1,8 +1,9 @@
+import { applicationsQuery, discoveryQuery as discoveryOptions } from "../../lib/page-queries";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { OAuthApplicationJSON, PaginatedList } from "@orbitid/shared";
+import type { OAuthApplicationJSON } from "@orbitid/shared";
 import { toast } from "sonner";
-import { api, apiAllPages, getApiUrl, useApi } from "../../lib/api";
+import { api, getApiUrl } from "../../lib/api";
 import { useAllOrganizations } from "../../lib/app-ownership";
 import { oneTimeSecret, unwrapList } from "../_config/data";
 import { errorMessage } from "../_config/settings";
@@ -10,38 +11,16 @@ import { useSettingsEditor } from "../_config/use-settings";
 import { type AppForm, EMPTY_FORM, LIFETIME_LIMITS, isRedirectUri, uniqueScopes } from "./model";
 import { billingPortalUrlError, billingPortalUrlValue } from "../../lib/billing";
 
-export interface OidcDiscovery {
-  issuer: string;
-  authorization_endpoint?: string;
-  token_endpoint?: string;
-  userinfo_endpoint?: string;
-  jwks_uri?: string;
-  revocation_endpoint?: string;
-  introspection_endpoint?: string;
-  end_session_endpoint?: string;
-  device_authorization_endpoint?: string;
-}
+export type { OidcDiscovery } from "../../lib/page-queries";
 
 export function useOAuthApps() {
   const apiBase = getApiUrl();
-  const query = useApi<PaginatedList<OAuthApplicationJSON>>(["oauth_applications"], "/oauth_applications", {
-    queryFn: ({ signal }) => apiAllPages<OAuthApplicationJSON>("/oauth_applications", { signal }),
-  });
+  const query = useQuery(applicationsQuery);
   const applications = unwrapList<OAuthApplicationJSON>(query.data);
   const { organizations } = useAllOrganizations();
   const config = useSettingsEditor();
   const settings = config.settings;
-  // Endpoints must be the ones clients reach, not the dashboard's dev proxy. Discovery is the provider's own answer.
-  const discoveryQuery = useQuery<OidcDiscovery | null>({
-    queryKey: ["oidc-discovery", apiBase],
-    queryFn: async () => {
-      const response = await fetch(`${apiBase}/.well-known/openid-configuration`);
-      if (!response.ok) return null;
-      const body = (await response.json()) as OidcDiscovery;
-      return typeof body?.issuer === "string" ? body : null;
-    },
-    staleTime: 5 * 60_000,
-  });
+  const discoveryQuery = useQuery(discoveryOptions(apiBase));
   const issuer = discoveryQuery.data?.issuer ?? apiBase;
   const [sheetOpen, setSheetOpen] = useState(false);
   const [form, setForm] = useState<AppForm>(EMPTY_FORM);

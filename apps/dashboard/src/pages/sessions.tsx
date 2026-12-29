@@ -1,7 +1,8 @@
+import { sessionsQuery } from "../lib/page-queries";
 import { useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { Link } from "react-router-dom";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Input,
@@ -15,10 +16,9 @@ import {
 import { LogOut, MonitorSmartphone } from "lucide-react";
 import { toast } from "sonner";
 import type { SessionJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatSessionExpiry } from "../lib/format";
-import { buildListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
@@ -42,16 +42,7 @@ export default function SessionsPage() {
   const [pending, setPending] = useState(false);
 
   const status = table.filter("status") || "all";
-  const path = buildListPath("/sessions", {
-    limit: table.limit,
-    page: table.page,
-    query: table.query,
-    orderBy: table.orderBy,
-    extra: { status: status === "all" ? undefined : status, user_id: table.filter("user_id") || undefined },
-  });
-  const sessions = useApi<{ data: SessionJSON[]; total_count: number }>(["sessions", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const sessions = useQuery({ ...sessionsQuery(table), placeholderData: keepPreviousData });
   const rows = sessions.data?.data ?? [];
 
   async function revoke() {

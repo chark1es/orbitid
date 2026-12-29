@@ -1,15 +1,15 @@
+import { useQuery } from "@tanstack/react-query";
+import { endpointsQuery } from "../../lib/page-queries";
 import { useState } from "react";
 import { type PaginatedList, type WebhookDeliveryJSON, type WebhookEndpointJSON } from "@orbitid/shared";
 import { toast } from "sonner";
-import { api, apiAllPages, useApi } from "../../lib/api";
+import { api, useApi } from "../../lib/api";
 import { oneTimeSecret, unwrapList } from "../_config/data";
 import { errorMessage, groupWebhookEvents, isHttpUrl } from "../_config/settings";
 import { type EndpointForm, EMPTY_FORM } from "./model";
 
 export function useWebhooks() {
-  const query = useApi<PaginatedList<WebhookEndpointJSON>>(["webhooks"], "/webhooks/endpoints", {
-    queryFn: ({ signal }) => apiAllPages<WebhookEndpointJSON>("/webhooks/endpoints", { signal }),
-  });
+  const query = useQuery(endpointsQuery);
   const endpoints = unwrapList<WebhookEndpointJSON>(query.data);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [form, setForm] = useState<EndpointForm>(EMPTY_FORM);

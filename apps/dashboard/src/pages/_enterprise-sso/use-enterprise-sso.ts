@@ -1,7 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
+import { connectionsQuery } from "../../lib/page-queries";
 import { useState } from "react";
-import type { EnterpriseConnectionJSON, PaginatedList } from "@orbitid/shared";
+import type { EnterpriseConnectionJSON } from "@orbitid/shared";
 import { toast } from "sonner";
-import { api, apiAllPages, getApiUrl, useApi } from "../../lib/api";
+import { api, getApiUrl } from "../../lib/api";
 import { unwrapList } from "../_config/data";
 import {
   errorMessage,
@@ -14,9 +16,7 @@ import { type SsoForm, EMPTY_FORM, samlSpDetails } from "./model";
 
 export function useEnterpriseSso() {
   const apiBase = getApiUrl();
-  const query = useApi<PaginatedList<EnterpriseConnectionJSON>>(["enterprise_connections"], "/enterprise_connections", {
-    queryFn: ({ signal }) => apiAllPages<EnterpriseConnectionJSON>("/enterprise_connections", { signal }),
-  });
+  const query = useQuery(connectionsQuery);
   const connections = unwrapList<EnterpriseConnectionJSON>(query.data);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [step, setStep] = useState(0);

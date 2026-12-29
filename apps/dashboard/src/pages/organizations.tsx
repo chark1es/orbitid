@@ -1,7 +1,8 @@
+import { organizationsQuery } from "../lib/page-queries";
 import { useState, type FormEvent } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { Link, useNavigate } from "react-router-dom";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Dialog,
@@ -18,11 +19,10 @@ import { OVERLAY_WIDTH } from "../components/shared/overlay-sizes";
 import { Building2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { OrganizationJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { deleteOrganization } from "../lib/organizations";
 import { errorMessage } from "../lib/errors";
 import { formatNumber } from "../lib/format";
-import { buildListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
@@ -138,15 +138,7 @@ export default function OrganizationsPage() {
   const [deletePending, setDeletePending] = useState(false);
   const queryClient = useQueryClient();
 
-  const path = buildListPath("/organizations", {
-    limit: table.limit,
-    page: table.page,
-    query: table.query,
-    orderBy: table.orderBy,
-  });
-  const organizations = useApi<{ data: OrganizationJSON[]; total_count: number }>(["organizations", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const organizations = useQuery({ ...organizationsQuery(table), placeholderData: keepPreviousData });
   const rows = organizations.data?.data ?? [];
 
   const columns: DataTableColumn<OrganizationJSON>[] = [

@@ -1,6 +1,7 @@
+import { invitationsQuery } from "../lib/page-queries";
 import { useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Dialog,
@@ -24,10 +25,9 @@ import { OVERLAY_WIDTH } from "../components/shared/overlay-sizes";
 import { Ban, MailPlus } from "lucide-react";
 import { toast } from "sonner";
 import type { InvitationJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatDate } from "../lib/format";
-import { buildListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
@@ -197,16 +197,7 @@ export default function InvitationsPage() {
   const [pending, setPending] = useState(false);
 
   const status = table.filter("status") || "all";
-  const path = buildListPath("/invitations", {
-    limit: table.limit,
-    page: table.page,
-    query: table.query,
-    orderBy: table.orderBy,
-    extra: { status: status === "all" ? undefined : status },
-  });
-  const invitations = useApi<{ data: InvitationJSON[]; total_count: number }>(["invitations", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const invitations = useQuery({ ...invitationsQuery(table), placeholderData: keepPreviousData });
   const rows = invitations.data?.data ?? [];
 
   async function revoke() {

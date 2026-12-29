@@ -1,13 +1,8 @@
 import { useCallback } from "react";
 import { useSearchParams } from "react-router-dom";
-import { limitFromParam, pageFromParam } from "./query";
+import { tableValues, type TableStateOptions } from "./table-search";
 
-export interface TableStateOptions {
-  limit?: number;
-  orderBy?: string;
-  /** Extra query-string keys this table owns (filters). */
-  filterKeys?: string[];
-}
+export type { TableStateOptions } from "./table-search";
 
 /**
  * URL-as-state for paginated tables: page, limit, search, sort and filters live in the query string so
@@ -18,10 +13,7 @@ export function useTableState(options: TableStateOptions = {}) {
   const defaultLimit = options.limit ?? 20;
   const defaultOrderBy = options.orderBy ?? "-created_at";
 
-  const page = pageFromParam(searchParams.get("page"));
-  const limit = limitFromParam(searchParams.get("limit"), defaultLimit);
-  const query = searchParams.get("query") ?? "";
-  const orderBy = searchParams.get("order_by") ?? defaultOrderBy;
+  const { page, limit, query, orderBy } = tableValues(searchParams, options);
 
   const apply = useCallback(
     (patch: Record<string, string | number | boolean | null | undefined>, opts: { keepPage?: boolean } = {}) => {

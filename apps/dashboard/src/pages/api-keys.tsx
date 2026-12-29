@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { apiKeysQuery } from "../lib/page-queries";
 import { useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import type { ApiKeyJSON, OrganizationJSON, PaginatedList, UserJSON } from "@orbitid/shared";
@@ -17,7 +19,7 @@ import {
 } from "@orbitid/ui";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, apiAllPages, useApi } from "../lib/api";
+import { api, useApi } from "../lib/api";
 import { useShowOrganizations } from "../lib/features";
 import { useDebounced } from "../lib/hooks";
 import { useTableState } from "../lib/use-table-state";
@@ -50,10 +52,7 @@ interface SubjectChoice {
 
 export default function Page() {
   const table = useTableState({ limit: 20, orderBy: "-created_at" });
-  const keysPath = `/api_keys?order_by=${encodeURIComponent(table.orderBy)}`;
-  const keysQuery = useApi<PaginatedList<ApiKeyJSON>>(["api_keys", table.orderBy], keysPath, {
-    queryFn: ({ signal }) => apiAllPages<ApiKeyJSON>(keysPath, { signal }),
-  });
+  const keysQuery = useQuery(apiKeysQuery(table.orderBy));
   const keys = unwrapList<ApiKeyJSON>(keysQuery.data);
   const [filterType, setFilterType] = useState<FilterType>("all");
   const [filterText, setFilterText] = useState("");

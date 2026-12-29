@@ -1,7 +1,8 @@
+import { usersQuery } from "../lib/page-queries";
 import { useEffect, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Checkbox,
@@ -17,9 +18,8 @@ import {
 import { Ban, ChevronDown, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { UserJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { primaryEmail, userLabel } from "../lib/format";
-import { usersListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { isCompleteDateInput, useDateInputDraft } from "../lib/date-filter";
 import { useDebounced } from "../lib/hooks";
@@ -100,22 +100,7 @@ export default function UsersPage() {
         ? "registered"
         : "all";
 
-  const path = usersListPath({
-    page: table.page,
-    limit: table.limit,
-    query: table.query,
-    orderBy: table.orderBy,
-    banned: status === "banned",
-    locked: status === "locked",
-    mfa: mfa === "mfa",
-    isAnonymous: accountType === "all" ? undefined : accountType === "guests",
-    createdAfter: table.filter("created_after") ? Number(table.filter("created_after")) : undefined,
-    createdBefore: table.filter("created_before") ? Number(table.filter("created_before")) : undefined,
-  });
-
-  const users = useApi<{ data: UserJSON[]; total_count: number }>(["users", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const users = useQuery({ ...usersQuery(table), placeholderData: keepPreviousData });
 
   const rows = users.data?.data ?? [];
   const total = users.data?.total_count ?? 0;

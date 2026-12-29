@@ -1,9 +1,9 @@
+import { userQuery as detailQuery } from "../lib/page-queries";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Skeleton, Tabs, TabsContent } from "@orbitid/ui";
 import { ArrowLeft, Ghost, UserRound } from "lucide-react";
 import type { UserJSON } from "@orbitid/shared";
-import { useApi } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { useShowOrganizations } from "../lib/features";
 import { primaryEmail, userLabel } from "../lib/format";
@@ -55,7 +55,7 @@ export default function UserDetailPage() {
   const tabParam = searchParams.get("tab") as TabValue | null;
   const tab: TabValue = tabs.some((entry) => entry.value === tabParam) ? (tabParam as TabValue) : "profile";
 
-  const userQuery = useApi<UserJSON>(["user", id], `/users/${id}`, { enabled: !!id });
+  const userQuery = useQuery({ ...detailQuery(id), enabled: !!id });
   const user = userQuery.data;
   useBreadcrumbLabel(user ? userLabel(user) : null);
 
