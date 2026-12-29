@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { useForm, useSelector } from "@tanstack/react-form";
 import type { SocialProviderConfig } from "@orbitid/shared";
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
 import { textToList } from "../_config/settings";
@@ -23,43 +24,17 @@ const EMPTY = {
   trustEmailVerified: false,
 };
 
-export function AddProviderSheet({
-  open,
-  onOpenChange,
-  apiUrl,
-  existingKeys,
-  onAdd,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  apiUrl: string;
-  existingKeys: string[];
-  onAdd: (key: string, config: SocialProviderConfig) => void;
-}) {
-  const [form, setForm] = useState(EMPTY);
-  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
-  const [attempted, setAttempted] = useState(false);
-  const set = <K extends keyof typeof EMPTY>(field: K, value: (typeof EMPTY)[K]) => setForm((current) => ({ ...current, [field]: value }));
-  const markTouched = (field: string) =>
-    setTouched((current) => (current.has(field) ? current : new Set(current).add(field)));
-  /** A field shows its message once it was left, or after the first Add attempt. */
-  const shows = (field: string) => attempted || touched.has(field);
+type ProviderDraft = typeof EMPTY;
+type TextField = Exclude<keyof ProviderDraft, "pkce" | "trustEmailVerified" | "protocol" | "source">;
 
-  useEffect(() => {
-    if (!open) {
-      setForm(EMPTY);
-      setTouched(new Set());
-      setAttempted(false);
-    }
-  }, [open]);
-
-  const key = customKeyValue(form.key);
-  const issues: { field: string; message: string }[] = [
-    ...(form.name.trim() ? [] : [{ field: "name", message: "Display name is required." }]),
-    ...customKeyErrors(form.key, existingKeys).map((message) => ({ field: "key", message })),
-    ...(form.clientId.trim() ? [] : [{ field: "clientId", message: "Client ID is required." }]),
-    ...(form.clientSecret.trim() || form.pkce ? [] : [{ field: "clientSecret", message: "Client secret is required when PKCE is off." }]),
-  ];
+function providerIssues(form: ProviderDraft, existingKeys: string[]) {
+  const issues: { field: TextField; message: string }[] = [];
+  if (!form.name.trim()) issues.push({ field: "name", message: "Display name is required." });
+  for (const message of customKeyErrors(form.key, existingKeys)) issues.push({ field: "key", message });
+  if (!form.clientId.trim()) issues.push({ field: "clientId", message: "Client ID is required." });
+  if (!form.clientSecret.trim() && !form.pkce) {
+    issues.push({ field: "clientSecret", message: "Client secret is required when PKCE is off." });
+  }
   const manual = form.source === "manual";
   if (manual) {
     if (!form.authorizationUrl.trim()) issues.push({ field: "authorizationUrl", message: "Authorization URL is required." });
@@ -81,37 +56,89 @@ export function AddProviderSheet({
   } else if (!/^https?:\/\//i.test(form.discoveryUrl.trim())) {
     issues.push({ field: "discoveryUrl", message: "Discovery URL must be an http(s) URL." });
   }
-  const errors = issues.filter((issue) => shows(issue.field)).map((issue) => issue.message);
+  return issues;
+}
 
-  const add = () => {
-    setAttempted(true);
-    if (issues.length > 0) return;
-    const config: SocialProviderConfig = {
-      enabled: true,
-      name: form.name.trim(),
-      clientId: form.clientId.trim(),
-      clientSecret: form.clientSecret,
-      scopes: textToList(form.scopes),
-      authenticatableAtSignIn: true,
-      protocol: form.protocol,
-      clientAuthMethod: "client_secret_basic",
-      pkce: form.pkce,
-      trustEmailVerified: form.trustEmailVerified,
-      claimMapping: { sub: "", email: "", emailVerified: "", name: "", firstName: "", lastName: "", username: "", picture: "" },
-      ...(manual
-        ? {
-            authorizationUrl: form.authorizationUrl.trim(),
-            tokenUrl: form.tokenUrl.trim(),
-            userinfoUrl: form.userinfoUrl.trim() || undefined,
-            jwksUrl: form.jwksUrl.trim() || undefined,
-            issuer: form.issuer.trim() || undefined,
-            discoveryUrl: "",
-          }
-        : { discoveryUrl: form.discoveryUrl.trim(), scopes: textToList(form.scopes || (form.protocol === "oauth2" ? "" : "openid, email, profile")) }),
-    };
-    onAdd(`custom_${key}`, config);
-    setForm(EMPTY);
+function providerConfig(form: ProviderDraft): SocialProviderConfig {
+  return {
+    enabled: true,
+    name: form.name.trim(),
+    clientId: form.clientId.trim(),
+    clientSecret: form.clientSecret,
+    scopes: textToList(form.scopes),
+    authenticatableAtSignIn: true,
+    protocol: form.protocol,
+    clientAuthMethod: "client_secret_basic",
+    pkce: form.pkce,
+    trustEmailVerified: form.trustEmailVerified,
+    claimMapping: { sub: "", email: "", emailVerified: "", name: "", firstName: "", lastName: "", username: "", picture: "" },
+    ...(form.source === "manual"
+      ? {
+          authorizationUrl: form.authorizationUrl.trim(),
+          tokenUrl: form.tokenUrl.trim(),
+          userinfoUrl: form.userinfoUrl.trim() || undefined,
+          jwksUrl: form.jwksUrl.trim() || undefined,
+          issuer: form.issuer.trim() || undefined,
+          discoveryUrl: "",
+        }
+      : { discoveryUrl: form.discoveryUrl.trim(), scopes: textToList(form.scopes || (form.protocol === "oauth2" ? "" : "openid, email, profile")) }),
   };
+}
+
+export function AddProviderSheet({
+  open,
+  onOpenChange,
+  apiUrl,
+  existingKeys,
+  onAdd,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  apiUrl: string;
+  existingKeys: string[];
+  onAdd: (key: string, config: SocialProviderConfig) => void;
+}) {
+  const form = useForm({
+    defaultValues: EMPTY,
+    validators: {
+      onSubmit: ({ value }) => providerIssues(value, existingKeys)[0]?.message,
+    },
+    onSubmit: ({ value }) => {
+      onAdd(`custom_${customKeyValue(value.key)}`, providerConfig(value));
+    },
+  });
+  const protocol = useSelector(form.store, (state) => state.values.protocol);
+  const source = useSelector(form.store, (state) => state.values.source);
+  const key = useSelector(form.store, (state) => customKeyValue(state.values.key));
+
+  useEffect(() => {
+    if (!open) form.reset();
+  }, [form, open]);
+
+  const textField = (name: TextField, props: {
+    label: string;
+    id: string;
+    required?: boolean;
+    description?: string;
+    placeholder?: string;
+  }) => (
+    <form.Field name={name}>
+      {(field) => (
+        <Field label={props.label} htmlFor={props.id} required={props.required} description={props.description}>
+          <Input
+            id={props.id}
+            value={field.state.value}
+            onChange={(event) => field.handleChange(event.target.value)}
+            onBlur={field.handleBlur}
+            placeholder={props.placeholder}
+            type={name === "clientSecret" ? "password" : undefined}
+            autoComplete={name === "clientSecret" ? "new-password" : undefined}
+            className={name === "name" || name === "clientSecret" ? undefined : "font-data text-xs"}
+          />
+        </Field>
+      )}
+    </form.Field>
+  );
 
   return (
     <DetailSheet
@@ -124,7 +151,7 @@ export function AddProviderSheet({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={add}>
+          <Button onClick={() => { if (!form.state.isSubmitting) void form.handleSubmit(); }}>
             Add provider
           </Button>
         </>
@@ -132,16 +159,15 @@ export function AddProviderSheet({
     >
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Display name" htmlFor="custom-name" required>
-            <Input id="custom-name" value={form.name} onChange={(event) => set("name", event.target.value)} onBlur={() => markTouched("name")} placeholder="Acme ID" />
-          </Field>
-          <Field label="Provider key" htmlFor="custom-key" required description="Stored as custom_<key>; it appears in strategies and in the callback URL.">
-            <Input id="custom-key" value={form.key} onChange={(event) => set("key", event.target.value)} onBlur={() => markTouched("key")} placeholder="acme" className="font-data text-xs" />
-          </Field>
+          {textField("name", { id: "custom-name", label: "Display name", required: true, placeholder: "Acme ID" })}
+          {textField("key", {
+            id: "custom-key", label: "Provider key", required: true, placeholder: "acme",
+            description: "Stored as custom_<key>; it appears in strategies and in the callback URL.",
+          })}
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Protocol" htmlFor="custom-protocol">
-            <Select value={form.protocol} onValueChange={(value) => set("protocol", value as ProviderProtocol)}>
+            <Select value={protocol} onValueChange={(value) => form.setFieldValue("protocol", value as ProviderProtocol)}>
               <SelectTrigger id="custom-protocol" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -152,7 +178,7 @@ export function AddProviderSheet({
             </Select>
           </Field>
           <Field label="Endpoints" htmlFor="custom-source">
-            <Select value={form.source} onValueChange={(value) => set("source", value as "discovery" | "manual")}>
+            <Select value={source} onValueChange={(value) => form.setFieldValue("source", value as ProviderDraft["source"])}>
               <SelectTrigger id="custom-source" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -163,43 +189,48 @@ export function AddProviderSheet({
             </Select>
           </Field>
         </div>
-        {manual ? (
+        {source === "manual" ? (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Authorization URL" htmlFor="custom-auth-url" required>
-              <Input id="custom-auth-url" value={form.authorizationUrl} onChange={(event) => set("authorizationUrl", event.target.value)} onBlur={() => markTouched("authorizationUrl")} placeholder="https://provider.example/oauth/authorize" className="font-data text-xs" />
-            </Field>
-            <Field label="Token URL" htmlFor="custom-token-url" required>
-              <Input id="custom-token-url" value={form.tokenUrl} onChange={(event) => set("tokenUrl", event.target.value)} onBlur={() => markTouched("tokenUrl")} placeholder="https://provider.example/oauth/token" className="font-data text-xs" />
-            </Field>
-            <Field label="Userinfo URL" htmlFor="custom-userinfo-url" required={form.protocol === "oauth2"}>
-              <Input id="custom-userinfo-url" value={form.userinfoUrl} onChange={(event) => set("userinfoUrl", event.target.value)} onBlur={() => markTouched("userinfoUrl")} placeholder="https://provider.example/oauth/userinfo" className="font-data text-xs" />
-            </Field>
-            <Field label="JWKS URL" htmlFor="custom-jwks-url" required={form.protocol === "oidc"}>
-              <Input id="custom-jwks-url" value={form.jwksUrl} onChange={(event) => set("jwksUrl", event.target.value)} onBlur={() => markTouched("jwksUrl")} placeholder="https://provider.example/.well-known/jwks.json" className="font-data text-xs" />
-            </Field>
-            <Field label="Issuer" htmlFor="custom-issuer" required={form.protocol === "oidc"} description="Expected `iss` claim.">
-              <Input id="custom-issuer" value={form.issuer} onChange={(event) => set("issuer", event.target.value)} onBlur={() => markTouched("issuer")} placeholder="https://provider.example" className="font-data text-xs" />
-            </Field>
+            {textField("authorizationUrl", {
+              id: "custom-auth-url", label: "Authorization URL", required: true, placeholder: "https://provider.example/oauth/authorize",
+            })}
+            {textField("tokenUrl", {
+              id: "custom-token-url", label: "Token URL", required: true, placeholder: "https://provider.example/oauth/token",
+            })}
+            {textField("userinfoUrl", {
+              id: "custom-userinfo-url", label: "Userinfo URL", required: protocol === "oauth2", placeholder: "https://provider.example/oauth/userinfo",
+            })}
+            {textField("jwksUrl", {
+              id: "custom-jwks-url", label: "JWKS URL", required: protocol === "oidc", placeholder: "https://provider.example/.well-known/jwks.json",
+            })}
+            {textField("issuer", {
+              id: "custom-issuer", label: "Issuer", required: protocol === "oidc",
+              description: "Expected `iss` claim.", placeholder: "https://provider.example",
+            })}
           </div>
         ) : (
-          <Field label="Discovery URL" htmlFor="custom-discovery" required>
-            <Input id="custom-discovery" value={form.discoveryUrl} onChange={(event) => set("discoveryUrl", event.target.value)} onBlur={() => markTouched("discoveryUrl")} placeholder="https://auth.acme.com/.well-known/openid-configuration" className="font-data text-xs" />
-          </Field>
+          textField("discoveryUrl", {
+            id: "custom-discovery", label: "Discovery URL", required: true, placeholder: "https://auth.acme.com/.well-known/openid-configuration",
+          })
         )}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Client ID" htmlFor="custom-client-id" required>
-            <Input id="custom-client-id" value={form.clientId} onChange={(event) => set("clientId", event.target.value)} onBlur={() => markTouched("clientId")} className="font-data text-xs" />
-          </Field>
-          <Field label="Client secret" htmlFor="custom-client-secret" description="Optional for a public client that uses PKCE.">
-            <Input id="custom-client-secret" type="password" autoComplete="new-password" value={form.clientSecret} onChange={(event) => set("clientSecret", event.target.value)} onBlur={() => markTouched("clientSecret")} />
-          </Field>
+          {textField("clientId", { id: "custom-client-id", label: "Client ID", required: true })}
+          {textField("clientSecret", {
+            id: "custom-client-secret", label: "Client secret", description: "Optional for a public client that uses PKCE.",
+          })}
         </div>
-        <Field label="Scopes" htmlFor="custom-scopes">
-          <Input id="custom-scopes" value={form.scopes} onChange={(event) => set("scopes", event.target.value)} className="font-data text-xs" />
-        </Field>
+        {textField("scopes", { id: "custom-scopes", label: "Scopes" })}
         <div className="grid gap-4 sm:grid-cols-2">
-          <CheckboxRow label="Use PKCE (S256)" description="Recommended for every provider." checked={form.pkce} onCheckedChange={(pkce) => set("pkce", pkce)} />
-          <CheckboxRow label="Trust email as verified" description="Only when the provider checks addresses but sends no email_verified claim." checked={form.trustEmailVerified} onCheckedChange={(trustEmailVerified) => set("trustEmailVerified", trustEmailVerified)} />
+          <form.Field name="pkce">
+            {(field) => (
+              <CheckboxRow label="Use PKCE (S256)" description="Recommended for every provider." checked={field.state.value} onCheckedChange={field.handleChange} />
+            )}
+          </form.Field>
+          <form.Field name="trustEmailVerified">
+            {(field) => (
+              <CheckboxRow label="Trust email as verified" description="Only when the provider checks addresses but sends no email_verified claim." checked={field.state.value} onCheckedChange={field.handleChange} />
+            )}
+          </form.Field>
         </div>
         {key ? (
           <div className="flex items-center justify-between gap-4 border-y border-border py-2">
@@ -213,7 +244,13 @@ export function AddProviderSheet({
         <p className="text-xs leading-relaxed text-muted-foreground">
           After adding, open the provider to test the endpoints, map claims and edit the scopes.
         </p>
-        <ValidationSummary errors={errors} title="Fill the required fields" />
+        <form.Subscribe selector={({ values, fieldMeta, submissionAttempts }) =>
+          providerIssues(values, existingKeys)
+            .filter(({ field }) => submissionAttempts > 0 || fieldMeta[field]?.isBlurred)
+            .map(({ message }) => message)
+        }>
+          {(errors) => <ValidationSummary errors={errors} title="Fill the required fields" />}
+        </form.Subscribe>
       </div>
     </DetailSheet>
   );

@@ -198,6 +198,62 @@ describe("custom providers", () => {
     expect(screen.queryByRole("dialog", { name: /Acme/ })).toBeNull();
   });
 
+  it("waits for blur even while typing and drops values and messages on cancel", async () => {
+    mockApi();
+    renderPage(<Page />);
+    const open = await screen.findByRole("button", { name: /Add custom provider/ });
+    fireEvent.click(open);
+    const url = screen.getByLabelText<HTMLInputElement>(/Discovery URL/);
+    expect(url.form).toBeNull();
+    expect(url.getAttribute("aria-required")).toBe("true");
+    expect(screen.getByLabelText(/Provider key/).getAttribute("aria-describedby")).toBe("custom-key-description");
+    fireEvent.change(url, { target: { value: "invalid" } });
+    expect(screen.queryByText(/Discovery URL must be/)).toBeNull();
+    fireEvent.blur(url);
+    expect(await screen.findByText(/Discovery URL must be/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(await screen.findByText("Display name is required.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(open);
+    expect(screen.getByLabelText<HTMLInputElement>(/Discovery URL/).value).toBe("");
+    expect(screen.queryByText("Fill the required fields")).toBeNull();
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("allows correcting an Add attempt and keeps edits in the page draft across closing the sheet", async () => {
+    const calls = mockApi();
+    renderPage(<Page />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add custom provider/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(await screen.findByText("Client ID is required.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Display name/), { target: { value: "  Example  " } });
+    fireEvent.change(screen.getByLabelText(/Provider key/), { target: { value: "Example Login" } });
+    fireEvent.change(screen.getByLabelText(/Discovery URL/), { target: { value: " https://id.example/discovery " } });
+    fireEvent.change(screen.getByLabelText(/Client ID/), { target: { value: "  demo  " } });
+    expect(screen.queryByText("Fill the required fields")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Example" });
+    const scopes = within(dialog).getByPlaceholderText<HTMLInputElement>("openid, email, profile");
+    fireEvent.change(scopes, { target: { value: "openid, address, " } });
+    expect(scopes.value).toBe("openid, address, ");
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+    fireEvent.click(await configureFor("Example"));
+    const reopened = await screen.findByRole("dialog", { name: "Example" });
+    expect(within(reopened).getByPlaceholderText<HTMLInputElement>("openid, email, profile").value).toBe("openid, address");
+    fireEvent.click(within(reopened).getAllByRole("button", { name: "Close" }).at(-1)!);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({
+      social: { "custom_example-login": {
+        enabled: true, name: "Example", clientId: "demo", clientSecret: "",
+        protocol: "oidc", discoveryUrl: "https://id.example/discovery", scopes: ["openid", "address"],
+        authenticatableAtSignIn: true, clientAuthMethod: "client_secret_basic", pkce: true, trustEmailVerified: false,
+        claimMapping: { sub: "", email: "", emailVerified: "", name: "", firstName: "", lastName: "", username: "", picture: "" },
+      } },
+    }));
+  });
+
   it("validates the manual signing fields when they lose focus", async () => {
     mockApi();
     renderPage(<Page />);
@@ -251,7 +307,7 @@ describe("custom providers", () => {
   });
 
   it("shows the callback URL derived from the public API URL and tests the endpoints", async () => {
-    mockApi({
+    const calls = mockApi({
       instance: instanceBody((settings) => {
         settings.social.custom_acme = customProvider() as never;
       }),
@@ -275,9 +331,16 @@ describe("custom providers", () => {
     fireEvent.click(await configureFor("Acme ID"));
     const dialog = await screen.findByRole("dialog", { name: /Acme ID/ });
     expect(within(dialog).getByText("http://localhost:4000/v1/oauth_callback/custom_acme")).toBeTruthy();
+    const discovery = within(dialog).getByLabelText<HTMLInputElement>(/Discovery URL/);
+    expect(discovery.form).toBeNull();
+    fireEvent.change(discovery, { target: { value: "https://auth.acme.test/new" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Test connection" }));
 
     const result = await screen.findByTestId("social-test-result");
+    expect(calls.find((call) => call.method === "POST")?.body).toEqual({
+      protocol: "oidc", discoveryUrl: "https://auth.acme.test/new",
+    });
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
     expect(within(result).getByText(/connection refused/)).toBeTruthy();
     expect(within(result).getByText(/non-public address/)).toBeTruthy();
     expect(within(result).getByText("https://auth.acme.test")).toBeTruthy();
