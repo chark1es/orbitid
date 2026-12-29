@@ -106,7 +106,7 @@ export interface OrbitIdNode {
   /** Typed Backend API client (`users`, `organizations`, `sessions`, …). */
   readonly client: OrbitIdClient;
   /** Verifies a session JWT and returns its claims. Throws `OrbitIdError` on failure. */
-  verifyToken(token: string, options?: Pick<VerifyTokenOptions, "tokenType">): Promise<SessionClaims>;
+  verifyToken(token: string, options?: Pick<VerifyTokenOptions, "tokenType" | "templateAlgorithm">): Promise<SessionClaims>;
   /**
    * Resolves the caller of a Node `IncomingMessage` or a Fetch `Request`.
    * Returns `null` when the request carries no usable session (missing, expired, invalid, pending);
@@ -287,7 +287,7 @@ export function createOrbitId(options: CreateOrbitIdOptions = {}): OrbitIdNode {
     jwks,
   };
 
-  const verifyToken = (token: string, options: Pick<VerifyTokenOptions, "tokenType"> = {}): Promise<SessionClaims> =>
+  const verifyToken = (token: string, options: Pick<VerifyTokenOptions, "tokenType" | "templateAlgorithm"> = {}): Promise<SessionClaims> =>
     verifySessionToken({ token, ...options }, verifier);
 
   const authenticate = async (request: RequestLike): Promise<AuthContext | null> => {

@@ -62,7 +62,7 @@ orbit.version
 ## Sessions
 
 Tokens are read from `Authorization: Bearer` first, then the `__session` cookie. A token is rejected
-when it uses an algorithm other than RS256/ES256/ES384/ES512/EdDSA, comes from another issuer,
+when it uses an algorithm other than RS256, lacks `iss`, `iat` or `exp`, comes from another issuer,
 names an unknown `kid`, is expired, or is not valid yet.
 
 ```ts

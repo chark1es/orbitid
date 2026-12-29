@@ -77,6 +77,32 @@ describe("session token verification is strict", () => {
     expect(result.message).toMatch(/hs256:/);
   });
 
+  it("requires a configured issuer, time claims and a session token type", async () => {
+    const { privateKey, publicKeyPem } = await getTestKeys();
+    const issuer = "https://auth.test";
+    const now = Math.floor(Date.now() / 1000);
+    const claims = { iss: issuer, sub: "user", sid: "session", exp: now + 60, iat: now };
+    const sign = (overrides: Record<string, unknown>) =>
+      new SignJWT({ ...claims, ...overrides }).setProtectedHeader({ alg: "RS256" }).sign(privateKey);
+    const options = { jwtKey: publicKeyPem, apiUrl: issuer };
+    expect((await verifySessionToken(await sign({ token_type: "session" }), options)).valid).toBe(true);
+    expect((await verifySessionToken(await sign({}), { jwtKey: publicKeyPem })).valid).toBe(false);
+    for (const invalid of [
+      { iss: undefined }, { iss: "https://other.test" }, { exp: undefined }, { iat: undefined },
+      { token_type: "jwt_template" }, { token_type: "machine" }, { token_type: null },
+    ]) {
+      expect((await verifySessionToken(await sign(invalid), options)).valid).toBe(false);
+    }
+  });
+
+  it.each(["ES256", "PS256"])("refuses %s even with the matching verification key", async (alg) => {
+    const { privateKey, publicKey } = await generateKeyPair(alg);
+    const issuer = "https://auth.test";
+    const token = await new SignJWT({ sub: "user", sid: "session" })
+      .setProtectedHeader({ alg }).setIssuer(issuer).setIssuedAt().setExpirationTime("60s").sign(privateKey);
+    expect((await verifySessionToken(token, { jwtKey: publicKey, issuer })).valid).toBe(false);
+  });
+
   it("accepts an HMAC secret only when it is explicitly marked", async () => {
     const secret = "an-operator-chosen-hmac-secret";
     const now = Math.floor(Date.now() / 1000);

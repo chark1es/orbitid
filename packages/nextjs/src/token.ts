@@ -27,7 +27,7 @@ export interface VerifySessionTokenOptions {
   jwksUrl?: string;
   /** Frontend API URL; `${apiUrl}/.well-known/jwks.json` is used when no `jwtKey` is given. */
   apiUrl?: string;
-  /** Required `iss` claim: the server's public URL. Tokens from any other issuer are refused. */
+  /** Expected issuer. Defaults to apiUrl and is required when apiUrl is absent. */
   issuer?: string;
   /** Values accepted in the `azp` claim (app origins). */
   authorizedParties?: string[];
@@ -104,7 +104,7 @@ function isPem(value: string): boolean {
  * A bare string is refused: it is almost always a public key pasted without its PEM header, and treating it as
  * an HMAC secret would let anyone holding that public key mint accepted tokens.
  */
-const ASYMMETRIC_ALGORITHMS = ["RS256", "ES256", "PS256"] as const;
+const ASYMMETRIC_ALGORITHMS = ["RS256"] as const;
 const HMAC_PREFIX = "hs256:";
 
 async function importJwtKey(jwtKey: JwtKey): Promise<{ key: KeyLike | Uint8Array; algorithms: string[] }> {
@@ -243,9 +243,12 @@ export async function verifySessionToken(
 
   const earlyTolerance = (options.clockSkewInMs ?? DEFAULT_CLOCK_SKEW_MS) / 1000;
   const expTolerance = (options.expClockSkewInMs ?? DEFAULT_EXP_CLOCK_SKEW_MS) / 1000;
+  const issuer = options.issuer ?? options.apiUrl;
+  if (!issuer) return { valid: false, reason: "invalid", message: "Verification requires issuer or apiUrl" };
   const verifyOptions = {
     algorithms,
-    issuer: options.issuer ? stripTrailingSlash(options.issuer) : undefined,
+    issuer: stripTrailingSlash(issuer),
+    requiredClaims: ["iss", "exp", "iat"],
     audience: options.audience,
     // `jose` has one tolerance for all time claims: use the larger (early) one, then enforce `exp` below.
     clockTolerance: Math.max(earlyTolerance, expTolerance),
@@ -311,7 +314,10 @@ export async function verifySessionToken(
   {
     const claims = payload as unknown as SessionClaims;
     const nowSeconds = Date.now() / 1000;
-    if (typeof payload.exp === "number" && payload.exp + expTolerance < nowSeconds) {
+    if (typeof payload.exp !== "number") {
+      return { valid: false, reason: "invalid", message: "Session token is missing its expiry" };
+    }
+    if (payload.exp + expTolerance <= nowSeconds) {
       return { valid: false, reason: "expired", message: "Session token has expired" };
     }
     for (const claim of ["nbf", "iat"] as const) {
@@ -320,7 +326,10 @@ export async function verifySessionToken(
         return { valid: false, reason: "invalid", message: "Token is not valid yet", claims };
       }
     }
-    if (payload.aud !== undefined && options.audience === undefined) {
+    if (
+      (payload.token_type !== undefined && payload.token_type !== "session") ||
+      (payload.aud !== undefined && options.audience === undefined)
+    ) {
       return { valid: false, reason: "invalid", message: "Token is not a session token" };
     }
     // Same shape check as the server and the Node SDK: a token without a subject and a session is not a session,
