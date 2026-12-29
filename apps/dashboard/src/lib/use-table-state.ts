@@ -1,13 +1,8 @@
 import { useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
-import { limitFromParam, pageFromParam } from "./query";
+import { useSearchParams } from "./use-search-params";
+import { tableValues, type TableStateOptions } from "./table-search";
 
-export interface TableStateOptions {
-  limit?: number;
-  orderBy?: string;
-  /** Extra query-string keys this table owns (filters). */
-  filterKeys?: string[];
-}
+export type { TableStateOptions } from "./table-search";
 
 /**
  * URL-as-state for paginated tables: page, limit, search, sort and filters live in the query string so
@@ -18,10 +13,7 @@ export function useTableState(options: TableStateOptions = {}) {
   const defaultLimit = options.limit ?? 20;
   const defaultOrderBy = options.orderBy ?? "-created_at";
 
-  const page = pageFromParam(searchParams.get("page"));
-  const limit = limitFromParam(searchParams.get("limit"), defaultLimit);
-  const query = searchParams.get("query") ?? "";
-  const orderBy = searchParams.get("order_by") ?? defaultOrderBy;
+  const { page, limit, query, orderBy, filters } = tableValues(searchParams, options);
 
   const apply = useCallback(
     (patch: Record<string, string | number | boolean | null | undefined>, opts: { keepPage?: boolean } = {}) => {
@@ -31,7 +23,7 @@ export function useTableState(options: TableStateOptions = {}) {
         else next.set(key, String(value));
       }
       if (!opts.keepPage) next.delete("page");
-      setSearchParams(next, { replace: true });
+      setSearchParams(next);
     },
     [searchParams, setSearchParams],
   );
@@ -57,7 +49,7 @@ export function useTableState(options: TableStateOptions = {}) {
     const next = new URLSearchParams();
     if (limit !== defaultLimit) next.set("limit", String(limit));
     if (defaultOrderBy) next.set("order_by", defaultOrderBy);
-    setSearchParams(next, { replace: true });
+    setSearchParams(next);
   }, [defaultOrderBy, defaultLimit, limit, setSearchParams]);
 
   const filter = useCallback((key: string) => searchParams.get(key) ?? "", [searchParams]);
@@ -80,6 +72,7 @@ export function useTableState(options: TableStateOptions = {}) {
     toggleSort,
     reset,
     filter,
+    filters,
     hasFilters,
   };
 }

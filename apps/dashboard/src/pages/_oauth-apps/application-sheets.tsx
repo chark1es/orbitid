@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
 import { Pencil, RotateCw } from "lucide-react";
 import {
@@ -273,7 +273,7 @@ export function ApplicationDetailSheet({ ctl }: { ctl: OAuthAppsController }) {
               <>
                 Owned by{" "}
                 <Link
-                  to={`/organizations/${detail.organization_id}?tab=applications`}
+                  to="/organizations/$id" params={{ id: detail.organization_id }} search={{ tab: "applications" }}
                   className="font-medium text-foreground underline-offset-4 hover:underline"
                 >
                   {ownerLabel(detail.organization_id, organizations)}

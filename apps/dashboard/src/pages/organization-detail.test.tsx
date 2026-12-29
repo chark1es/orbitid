@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { screen } from "@testing-library/react";
-import { Route, Routes } from "react-router-dom";
+import { screen, waitFor } from "@testing-library/react";
 import type { OrganizationJSON } from "@orbitid/shared";
 import OrganizationDetailPage from "./organization-detail";
 import { mockApi, pendingApi, renderPage } from "./_config/__tests__/harness";
@@ -22,26 +21,18 @@ const ORG = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-function detailPage() {
-  return (
-    <Routes>
-      <Route path="/organizations/:id" element={<OrganizationDetailPage />} />
-    </Routes>
-  );
-}
-
 describe("organization detail page", () => {
-  it("shows a skeleton while the organization loads", () => {
+  it("shows a skeleton while the organization loads", async () => {
     pendingApi();
-    renderPage(detailPage(), ["/organizations/org_1"]);
-    expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    renderPage(<OrganizationDetailPage />, ["/organizations/org_1"], true);
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0));
   });
 
   it("renders the header, counts, and members tab", async () => {
     mockApi({
       handle: (call) => (call.url.endsWith("/v1/organizations/org_1") ? json(ORG) : undefined),
     });
-    renderPage(detailPage(), ["/organizations/org_1"]);
+    renderPage(<OrganizationDetailPage />, ["/organizations/org_1"], true);
 
     expect(await screen.findByRole("heading", { name: "Acme" })).toBeTruthy();
     expect(screen.getByText("acme")).toBeTruthy();
@@ -63,7 +54,7 @@ describe("organization detail page", () => {
         return undefined;
       },
     });
-    renderPage(detailPage(), ["/organizations/org_1?tab=applications"]);
+    renderPage(<OrganizationDetailPage />, ["/organizations/org_1?tab=applications"], true);
 
     expect(await screen.findByText("Acme Wiki")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Manage OAuth applications" })).toBeTruthy();
@@ -77,7 +68,7 @@ describe("organization detail page", () => {
           ? json({ errors: [{ long_message: "Organization not found" }] }, 404)
           : undefined,
     });
-    renderPage(detailPage(), ["/organizations/org_missing"]);
+    renderPage(<OrganizationDetailPage />, ["/organizations/org_missing"], true);
 
     expect(await screen.findByText("Could not load this organization")).toBeTruthy();
     expect(screen.getByText(/Organization not found/)).toBeTruthy();

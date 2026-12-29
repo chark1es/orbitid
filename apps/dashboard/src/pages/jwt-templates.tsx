@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
+import { jwtTemplatesQuery } from "../lib/page-queries";
 import { useRef, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import type { JwtTemplateJSON, PaginatedList } from "@orbitid/shared";
+import type { JwtTemplateJSON } from "@orbitid/shared";
 import {
   Accordion,
   AccordionContent,
@@ -21,7 +23,7 @@ import {
 } from "@orbitid/ui";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, apiAllPages, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { unwrapList } from "./_config/data";
 import {
   SESSION_SHORTCODES,
@@ -71,9 +73,7 @@ const EMPTY_FORM: TemplateForm = {
 const ALGORITHMS = ["RS256", "ES256", "HS256"];
 
 export default function Page() {
-  const query = useApi<PaginatedList<JwtTemplateJSON>>(["jwt_templates"], "/jwt_templates", {
-    queryFn: ({ signal }) => apiAllPages<JwtTemplateJSON>("/jwt_templates", { signal }),
-  });
+  const query = useQuery(jwtTemplatesQuery);
   const templates = unwrapList<JwtTemplateJSON>(query.data);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [form, setForm] = useState<TemplateForm>(EMPTY_FORM);

@@ -1,9 +1,8 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { TestRouter } from "../test/router";
+import { useLocation } from "@tanstack/react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import App from "../App";
-import { AuthProvider } from "../lib/auth";
+import { getRouter } from "../router";
 import { oauthReturnUrl } from "./_login/hosted-layout";
 
 // The SDK forms talk to the Frontend API; their own package tests cover them. Here they show what they were given.
@@ -50,16 +49,8 @@ function Where() {
 }
 
 function renderAt(entry: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[entry]}>
-        <AuthProvider>
-          <App />
-          <Where />
-        </AuthProvider>
-      </MemoryRouter>
-    </QueryClientProvider>,
+    <TestRouter dashboard={getRouter} initialEntries={[entry]}><Where /></TestRouter>,
   );
 }
 

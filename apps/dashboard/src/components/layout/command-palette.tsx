@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "@tanstack/react-router";
 import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -19,7 +19,7 @@ import { primaryEmail, userLabel } from "../../lib/format";
 import { OVERLAY_WIDTH } from "../shared/overlay-sizes";
 import { UserAvatar } from "../shared/user-avatar";
 import { useShowOrganizations } from "../../lib/features";
-import { visibleNavGroups } from "./nav";
+import { visibleNavGroups, type NavItem } from "./nav";
 
 type UserPage = { data: UserJSON[] };
 
@@ -114,9 +114,9 @@ export function CommandPalette() {
     if (!next) setSearch("");
   };
 
-  const go = (href: string) => {
+  const go = (href: NavItem["href"]) => {
     onOpenChange(false);
-    navigate(href);
+    void navigate({ to: href });
   };
 
   return (
@@ -171,7 +171,10 @@ export function CommandPalette() {
                       key={user.id}
                       // The search text carries every identifier, so cmdk's own filter keeps a server match visible.
                       value={`${user.id} ${searchText(user)}`}
-                      onSelect={() => go(`/users/${user.id}`)}
+                      onSelect={() => {
+                        onOpenChange(false);
+                        void navigate({ to: "/users/$id", params: { id: user.id } });
+                      }}
                       className="group/item"
                     >
                       <UserAvatar name={label} imageUrl={user.image_url} size="sm" className="size-7" />

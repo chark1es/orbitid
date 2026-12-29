@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import {
   Button,
   Dialog,
@@ -186,7 +186,7 @@ export function OrganizationMembersTab({ org, onChanged }: { org: OrganizationJS
           <div className="flex items-center gap-2.5">
             <UserAvatar name={name} imageUrl={membership.public_user_data.image_url} size="sm" />
             <div className="min-w-0">
-              <Link to={`/users/${membership.public_user_data.user_id}`} className="truncate text-sm font-medium hover:underline">
+              <Link to="/users/$id" params={{ id: membership.public_user_data.user_id }} className="truncate text-sm font-medium hover:underline">
                 {name}
               </Link>
               <p className="truncate text-[0.8125rem] text-muted-foreground">{membership.public_user_data.identifier}</p>

@@ -1,7 +1,8 @@
+import { TestRouter } from "../test/router";
+import { useLocation } from "@tanstack/react-router";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
 import { useTableState } from "./use-table-state";
 
 function Probe() {
@@ -10,7 +11,7 @@ function Probe() {
   return createElement(
     "div",
     null,
-    createElement("output", { "data-testid": "search" }, location.search),
+    createElement("output", { "data-testid": "search" }, location.searchStr),
     createElement(
       "output",
       { "data-testid": "state" },
@@ -33,7 +34,7 @@ function Probe() {
 }
 
 function renderProbe(initial = "/sessions") {
-  return render(createElement(MemoryRouter, { initialEntries: [initial] }, createElement(Probe)));
+  return render(createElement(TestRouter, { initialEntries: [initial] }, createElement(Probe)));
 }
 
 const search = () => screen.getByTestId("search").textContent ?? "";

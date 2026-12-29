@@ -1,6 +1,8 @@
+import { statusFilters } from "../lib/table-search";
+import { waitlistQuery } from "../lib/page-queries";
 import { useEffect, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Checkbox,
@@ -15,10 +17,9 @@ import {
 import { Clock, MailPlus, Trash2, UserX, X } from "lucide-react";
 import { toast } from "sonner";
 import type { WaitlistEntryJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatDate } from "../lib/format";
-import { buildListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
@@ -33,7 +34,7 @@ import { EmailSetupNotice } from "../components/shared/email-setup-notice";
 const STATUSES = ["all", "pending", "invited", "completed", "rejected"];
 
 export default function WaitlistPage() {
-  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: ["status"] });
+  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: statusFilters });
   const queryClient = useQueryClient();
   const [search, setSearch] = useUrlSyncedInput(table.query, table.setQuery, 300);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -45,16 +46,7 @@ export default function WaitlistPage() {
   useEffect(() => setSelected(new Set()), [table.searchParams]);
 
   const status = table.filter("status") || "all";
-  const path = buildListPath("/waitlist_entries", {
-    limit: table.limit,
-    page: table.page,
-    query: table.query,
-    orderBy: table.orderBy,
-    extra: { status: status === "all" ? undefined : status },
-  });
-  const entries = useApi<{ data: WaitlistEntryJSON[]; total_count: number }>(["waitlist", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const entries = useQuery({ ...waitlistQuery(table), placeholderData: keepPreviousData });
   const rows = entries.data?.data ?? [];
   const allSelected = rows.length > 0 && rows.every((entry) => selected.has(entry.id));
   const someSelected = rows.some((entry) => selected.has(entry.id));

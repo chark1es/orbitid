@@ -1,6 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import { allowlistQuery, blocklistQuery } from "../lib/page-queries";
 import { useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import type { AllowlistIdentifierJSON, BlocklistIdentifierJSON, PaginatedList } from "@orbitid/shared";
 import {
   Button,
   Input,
@@ -21,7 +22,7 @@ import {
 } from "@orbitid/ui";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, apiAllPages, useApi, useApiMutation } from "../lib/api";
+import { api, useApiMutation } from "../lib/api";
 import { unwrapList } from "./_config/data";
 import { errorMessage, formatDate, normalizeRestrictionIdentifier } from "./_config/settings";
 import {
@@ -51,11 +52,6 @@ interface RestrictionRow {
   created_at: number;
 }
 
-const fetchers = {
-  allow: { path: "/allowlist_identifiers", key: ["allowlist-identifiers"] },
-  block: { path: "/blocklist_identifiers", key: ["blocklist-identifiers"] },
-} as const;
-
 export default function Page() {
   const editor = useSettingsEditor();
   const settings = editor.settings;
@@ -68,17 +64,13 @@ export default function Page() {
   const [selected, setSelected] = useState<RestrictionRow | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const allowQuery = useApi<PaginatedList<AllowlistIdentifierJSON>>([...fetchers.allow.key], fetchers.allow.path, {
-    queryFn: ({ signal }) => apiAllPages<AllowlistIdentifierJSON>(fetchers.allow.path, { signal }),
-  });
-  const blockQuery = useApi<PaginatedList<BlocklistIdentifierJSON>>([...fetchers.block.key], fetchers.block.path, {
-    queryFn: ({ signal }) => apiAllPages<BlocklistIdentifierJSON>(fetchers.block.path, { signal }),
-  });
+  const allowQuery = useQuery(allowlistQuery);
+  const blockQuery = useQuery(blocklistQuery);
   const allowRows = unwrapList<RestrictionRow>(allowQuery.data);
   const blockRows = unwrapList<RestrictionRow>(blockQuery.data);
 
   const addMutation = useApiMutation<Record<string, unknown>>("POST", sheetKind === "block" ? "/blocklist_identifiers" : "/allowlist_identifiers", {
-    invalidate: sheetKind === "block" ? [[...fetchers.block.key]] : [[...fetchers.allow.key]],
+    invalidate: [sheetKind === "block" ? blocklistQuery.queryKey : allowlistQuery.queryKey],
     onSuccess: () => {
       toast.success(sheetKind === "block" ? "Identifier blocked" : "Identifier allowed");
       setSheetKind(null);

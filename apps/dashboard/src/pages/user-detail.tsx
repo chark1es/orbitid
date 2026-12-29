@@ -1,9 +1,9 @@
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "../lib/use-search-params";
+import { userQuery as detailQuery } from "../lib/page-queries";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Skeleton, Tabs, TabsContent } from "@orbitid/ui";
 import { ArrowLeft, Ghost, UserRound } from "lucide-react";
-import type { UserJSON } from "@orbitid/shared";
-import { useApi } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { useShowOrganizations } from "../lib/features";
 import { primaryEmail, userLabel } from "../lib/format";
@@ -44,7 +44,7 @@ const TABS = [
 type TabValue = (typeof TABS)[number]["value"];
 
 export default function UserDetailPage() {
-  const { id = "" } = useParams<{ id: string }>();
+  const { id } = useParams({ from: "/_console/users/$id" });
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -55,7 +55,7 @@ export default function UserDetailPage() {
   const tabParam = searchParams.get("tab") as TabValue | null;
   const tab: TabValue = tabs.some((entry) => entry.value === tabParam) ? (tabParam as TabValue) : "profile";
 
-  const userQuery = useApi<UserJSON>(["user", id], `/users/${id}`, { enabled: !!id });
+  const userQuery = useQuery({ ...detailQuery(id), enabled: !!id });
   const user = userQuery.data;
   useBreadcrumbLabel(user ? userLabel(user) : null);
 
@@ -71,7 +71,7 @@ export default function UserDetailPage() {
     const next = new URLSearchParams(searchParams);
     if (value === "profile") next.delete("tab");
     else next.set("tab", value);
-    setSearchParams(next, { replace: true });
+    setSearchParams(next);
   }
 
   if (userQuery.error) {
@@ -82,7 +82,7 @@ export default function UserDetailPage() {
           title="Could not load this user"
           description={`${errorMessage(userQuery.error)} The user may have been deleted. Reload, or search for them again.`}
           action={
-            <Button variant="outline" size="sm" onClick={() => navigate("/users")}>
+            <Button variant="outline" size="sm" onClick={() => void navigate({ to: "/users" })}>
               <ArrowLeft aria-hidden /> Back to users
             </Button>
           }
@@ -157,7 +157,7 @@ export default function UserDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <UserRowActions user={user} onDeleted={() => navigate("/users", { replace: true })} />
+          <UserRowActions user={user} onDeleted={() => void navigate({ to: "/users", replace: true })} />
         </div>
       </header>
 
@@ -212,7 +212,7 @@ export default function UserDetailPage() {
           <UserActivityTab user={user} />
         </TabsContent>
         <TabsContent value="danger">
-          <UserDangerTab user={user} onDeleted={() => navigate("/users", { replace: true })} />
+          <UserDangerTab user={user} onDeleted={() => void navigate({ to: "/users", replace: true })} />
         </TabsContent>
       </Tabs>
     </PageLayout>

@@ -4,7 +4,8 @@ import type { InstanceSettings } from "@orbitid/shared";
 import { toast } from "sonner";
 import { api } from "../../lib/api";
 import { EMAIL_DELIVERY_QUERY_KEY } from "../../lib/email-delivery";
-import { SETTINGS_QUERY_KEY, fetchInstanceSettings } from "./data";
+import { instanceQuery } from "../../lib/instance";
+import { SETTINGS_QUERY_KEY } from "./data";
 import {
   buildSettingsPatch,
   cloneJson,
@@ -41,11 +42,7 @@ export interface SettingsEditor {
  */
 export function useSettingsEditor(): SettingsEditor {
   const queryClient = useQueryClient();
-  const query = useQuery<InstanceSettings>({
-    queryKey: SETTINGS_QUERY_KEY,
-    queryFn: fetchInstanceSettings,
-    staleTime: 15_000,
-  });
+  const query = useQuery(instanceQuery);
   const [draft, setDraft] = useState<InstanceSettings | null>(null);
   const [baseline, setBaseline] = useState<InstanceSettings | null>(null);
   const [revision, setRevision] = useState(0);

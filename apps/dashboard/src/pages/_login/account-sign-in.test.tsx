@@ -1,5 +1,5 @@
+import { TestRouter } from "../../test/router";
 import { StrictMode, useState, type ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import AccountSignIn, { FreshSession } from "./account-sign-in";
@@ -131,9 +131,9 @@ describe("AccountSignIn", () => {
       return <AccountSignIn publishableKey="pk_test_demo" redirectUrl={AUTHORIZE} fresh={fresh} />;
     }
     return render(
-      <MemoryRouter>
+      <TestRouter>
         <Form />
-      </MemoryRouter>,
+      </TestRouter>,
     );
   }
 

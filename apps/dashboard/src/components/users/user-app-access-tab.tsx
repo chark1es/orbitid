@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
 import { KeyRound } from "lucide-react";
 import { toast } from "sonner";
@@ -87,7 +87,7 @@ export function UserAppAccessTab({ user }: { user: UserJSON }) {
         const organizationId = applicationOf(row.application_id)?.organization_id;
         return organizationId ? (
           <Link
-            to={`/organizations/${organizationId}?tab=applications`}
+            to="/organizations/$id" params={{ id: organizationId }} search={{ tab: "applications" }}
             className="text-xs underline-offset-4 hover:underline"
           >
             {ownerLabel(organizationId, organizations)}

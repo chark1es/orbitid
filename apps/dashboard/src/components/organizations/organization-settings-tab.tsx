@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "@tanstack/react-router";
 import {
   Button,
   Input,
@@ -84,7 +84,7 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
     try {
       await deleteOrganization(queryClient, org.id);
       toast.success("Organization deleted");
-      navigate("/organizations", { replace: true });
+      void navigate({ to: "/organizations", replace: true });
     } catch (error) {
       toast.error(errorMessage(error));
       setDeleting(false);

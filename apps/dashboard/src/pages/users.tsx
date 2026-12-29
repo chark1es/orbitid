@@ -1,7 +1,10 @@
+import { userFilters } from "../lib/table-search";
+import { useSearchParams } from "../lib/use-search-params";
+import { usersQuery } from "../lib/page-queries";
 import { useEffect, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Checkbox,
@@ -17,9 +20,8 @@ import {
 import { Ban, ChevronDown, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { UserJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { primaryEmail, userLabel } from "../lib/format";
-import { usersListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { isCompleteDateInput, useDateInputDraft } from "../lib/date-filter";
 import { useDebounced } from "../lib/hooks";
@@ -33,8 +35,6 @@ import { TimeAgo } from "../components/shared/time-ago";
 import { ConfirmDialog } from "../components/shared/confirm-dialog";
 import { CreateUserDialog } from "../components/users/create-user-dialog";
 import { UserRowActions } from "../components/users/user-row-actions";
-
-const LIST_KEYS = ["banned", "locked", "mfa", "is_anonymous", "created_after", "created_before"];
 
 /** The label token from DESIGN.md: 0.75rem, weight 500, sentence case, muted. */
 const FILTER_LABEL = "text-[0.75rem] font-medium text-muted-foreground";
@@ -62,7 +62,7 @@ function dateInputToMs(value: string, endOfDay = false): number | null {
 }
 
 export default function UsersPage() {
-  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: LIST_KEYS });
+  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: userFilters });
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -100,22 +100,7 @@ export default function UsersPage() {
         ? "registered"
         : "all";
 
-  const path = usersListPath({
-    page: table.page,
-    limit: table.limit,
-    query: table.query,
-    orderBy: table.orderBy,
-    banned: status === "banned",
-    locked: status === "locked",
-    mfa: mfa === "mfa",
-    isAnonymous: accountType === "all" ? undefined : accountType === "guests",
-    createdAfter: table.filter("created_after") ? Number(table.filter("created_after")) : undefined,
-    createdBefore: table.filter("created_before") ? Number(table.filter("created_before")) : undefined,
-  });
-
-  const users = useApi<{ data: UserJSON[]; total_count: number }>(["users", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const users = useQuery({ ...usersQuery(table), placeholderData: keepPreviousData });
 
   const rows = users.data?.data ?? [];
   const total = users.data?.total_count ?? 0;
@@ -129,7 +114,7 @@ export default function UsersPage() {
     next.delete("page");
     if (value === "banned") next.set("banned", "true");
     if (value === "locked") next.set("locked", "true");
-    setSearchParams(next, { replace: true });
+    setSearchParams(next);
   }
 
   function toggleAll(checked: boolean) {
@@ -204,7 +189,7 @@ export default function UsersPage() {
           <UserAvatar name={userLabel(user)} imageUrl={user.image_url} size="sm" />
           <div className="min-w-0">
             <Link
-              to={`/users/${user.id}`}
+              to="/users/$id" params={{ id: user.id }}
               className="block max-w-[32ch] truncate text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {userLabel(user)}
@@ -442,7 +427,7 @@ export default function UsersPage() {
         sortKey={table.sortKey}
         sortDescending={table.sortDescending}
         onSort={table.toggleSort}
-        onRowClick={(user) => navigate(`/users/${user.id}`)}
+        onRowClick={(user) => void navigate({ to: "/users/$id", params: { id: user.id } })}
         empty={
           <EmptyState
             icon={Search}
