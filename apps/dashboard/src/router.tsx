@@ -1,4 +1,4 @@
-import { createRouter, useHydrated, type RouterHistory } from "@tanstack/react-router";
+import { createRouter, type RouterHistory } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 import { QueryClient } from "@tanstack/react-query";
 import { AuthProvider, CheckingSession, createSession, useAuth } from "./lib/auth";
@@ -19,8 +19,7 @@ declare module "@tanstack/react-router" {
 
 function RoutePending() {
   const { checking, authenticated } = useAuth();
-  // A completed inline check can already be in memory while the browser hydrates the blank shell.
-  if (!useHydrated() || checking) return <CheckingSession />;
+  if (checking) return <CheckingSession />;
   if (authenticated) return <PageSkeleton rows={2} label="Loading page" />;
   return (
     <div className="min-h-svh bg-background">

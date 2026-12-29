@@ -179,6 +179,16 @@ describe("orbitIdMiddleware", () => {
     expect(location.searchParams.get("redirect_url")).toBe("https://app.test/dashboard/settings");
   });
 
+  it("sends signed-out visitors to an explicit redirectUrl, as the server helper does", async () => {
+    const middleware = testMiddleware(
+      async (auth) => { await auth.protect({ redirectUrl: "/custom-login" }); },
+      { jwtKey: await jwtKey() },
+    );
+    const response = await middleware(req("/dashboard"));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("https://app.test/custom-login");
+  });
+
   it("passes auth data to the handler and lets it continue", async () => {
     const token = await signTestToken({
       sub: "user_42",

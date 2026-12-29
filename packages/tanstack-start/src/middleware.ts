@@ -205,7 +205,9 @@ export function orbitIdMiddleware(
               if (params.unauthenticated === "throw") {
                 throw new Error(`Not authenticated: ${state.reason ?? "no-session"}`);
               }
-              throw new MiddlewareResponseError(middlewareAuth.redirectToSignIn(params));
+              throw new MiddlewareResponseError(params.redirectUrl !== undefined
+                ? redirectResponse(toAbsoluteUrl(params.redirectUrl, request.url))
+                : middlewareAuth.redirectToSignIn(params));
             }
             throw new MiddlewareResponseError(unauthorizedResponse(request, params));
           },

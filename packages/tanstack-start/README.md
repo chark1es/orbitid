@@ -44,6 +44,22 @@ provider props, or include them in loader results.
 The internal URL never becomes a browser handshake destination. If you set the middleware's explicit
 `apiUrl` option it applies to both backend calls and the handshake, so use a public URL there.
 
+### Styles
+
+The prebuilt components use Tailwind v4 and the design tokens in `@orbitid/ui`. Install both, add the
+`@tailwindcss/vite` plugin, and load this stylesheet from the root route. The `@source` lines point from
+your CSS file to the installed packages, because Tailwind skips `node_modules` by default.
+
+```css
+/* src/styles.css */
+@import "tailwindcss";
+@import "@orbitid/ui/styles.css";
+@source "../node_modules/@orbitid/react/src";
+@source "../node_modules/@orbitid/ui/src";
+```
+
+You can skip this if you only use the hooks and server helpers.
+
 ## Global middleware
 
 `src/start.ts` is shared with the browser. Wrap the request middleware list in
@@ -152,7 +168,8 @@ Inside the middleware handler, `await auth.protect()` short-circuits with a plai
 visitor, or a 404 when an authenticated visitor fails a check. Return `auth.redirectToSignIn()` or
 `auth.redirectToSignUp()` to send your own redirect. Use trusted configuration for absolute URLs.
 Supported checks include `role`, `permission`, `feature`, and `has: (session) => boolean`.
-Use `unauthorizedUrl` for a custom denial page or `unauthenticated: "throw"` to raise an error.
+Use `redirectUrl` to send signed-out visitors somewhere other than the sign-in page,
+`unauthorizedUrl` for a custom denial page, or `unauthenticated: "throw"` to raise an error.
 
 ```ts
 // src/account.functions.ts

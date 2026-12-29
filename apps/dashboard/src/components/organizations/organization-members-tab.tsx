@@ -1,5 +1,5 @@
 import { useRecordForm } from "../../lib/form";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Button,
@@ -54,20 +54,13 @@ function AddMemberDialog({
     validate: ({ selected }) => !selected,
     onSubmit: submit,
   });
-  const { values: { selected, role }, pending, reset } = editor;
+  const { values: { selected, role }, pending } = editor;
   const { roles } = useOrganizationRoles(org.id);
   const users = useApi<{ data: UserJSON[] }>(
     ["member-user-search", debounced],
     `/users?query=${encodeURIComponent(debounced)}&limit=8&paginated=true`,
     { enabled: open && debounced.length >= 1 },
   );
-
-  useEffect(() => {
-    if (open) {
-      reset();
-      setSearch("");
-    }
-  }, [open, org.id, reset]);
 
   async function submit({ selected, role }: typeof defaults) {
     if (!selected) return;
@@ -76,6 +69,8 @@ function AddMemberDialog({
       toast.success(`${userLabel(selected)} added`);
       onAdded();
       onOpenChange(false);
+      setSearch("");
+      editor.setFieldValue("selected", null);
     } catch (error) {
       toast.error(errorMessage(error));
     }

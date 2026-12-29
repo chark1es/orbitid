@@ -1,6 +1,6 @@
 import { useRecordForm } from "../lib/form";
 import { organizationsQuery } from "../lib/page-queries";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -54,12 +54,6 @@ function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpe
     onSubmit: submit,
   });
   const { values: { name, slug, slugTouched }, pending, reset } = editor;
-  useEffect(() => {
-    if (open) {
-      reset();
-      setError(null);
-    }
-  }, [open, reset]);
 
   async function submit({ name, slug }: typeof defaults) {
     setError(null);
@@ -71,6 +65,7 @@ function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpe
       await queryClient.invalidateQueries({ queryKey: ["organizations"] });
       toast.success("Organization created");
       onOpenChange(false);
+      reset();
       if (created?.id) void navigate({ to: "/organizations/$id", params: { id: created.id } });
     } catch (cause) {
       setError(errorMessage(cause));

@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { Link, Outlet, useLocation } from "@tanstack/react-router";
+import { Link, Outlet, useLocation, useRouter } from "@tanstack/react-router";
 import {
   AppIcon,
   Sidebar,
@@ -63,6 +63,11 @@ function hostOf(url: string): string {
 
 export function AppSidebar() {
   const { pathname } = useLocation();
+  const router = useRouter();
+  // Fetch only the page's code. Data read before the click could miss a change made in between.
+  const preloadCode = (href: string) => {
+    for (const route of router.getMatchedRoutes(href)[0]) void router.loadRouteChunk(route)?.catch(() => undefined);
+  };
   const { data: instance } = useInstance();
   const instanceName = instance?.application?.name?.trim() || "OrbitID";
   const organizations = useShowOrganizations();
@@ -100,8 +105,8 @@ export function AppSidebar() {
                         to={item.href}
                         activeOptions={{ exact: item.href === "/", includeSearch: false }}
                         aria-current={isActivePath(pathname.toLowerCase(), item.href) ? "page" : undefined}
-                        preload="intent"
-                        preloadDelay={0}
+                        onPointerEnter={() => preloadCode(item.href)}
+                        onFocus={() => preloadCode(item.href)}
                       >
                         <item.icon aria-hidden />
                         <span className="truncate">{item.title}</span>

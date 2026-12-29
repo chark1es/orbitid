@@ -1,5 +1,5 @@
 import { useRecordForm } from "../../lib/form";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Button,
@@ -60,13 +60,6 @@ function AddToOrganizationDialog({
   );
   const { roles } = useOrganizationRoles(organization?.id);
 
-  useEffect(() => {
-    if (open) {
-      reset();
-      setSearch("");
-    }
-  }, [open, user.id, reset]);
-
   async function submit({ organization, role }: typeof defaults) {
     if (!organization) return;
     try {
@@ -74,6 +67,8 @@ function AddToOrganizationDialog({
       toast.success(`Added to ${organization.name}`);
       onAdded();
       onOpenChange(false);
+      setSearch("");
+      reset();
     } catch (error) {
       toast.error(errorMessage(error));
     }
@@ -266,6 +261,7 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
         }
       />
       <AddToOrganizationDialog
+        key={user.id}
         open={addOpen}
         onOpenChange={setAddOpen}
         user={user}

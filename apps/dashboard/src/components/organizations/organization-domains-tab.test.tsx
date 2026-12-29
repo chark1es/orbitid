@@ -34,6 +34,19 @@ describe("organization domain enrollment select", () => {
   });
 });
 
+it("keeps an unsent domain when the dialog is cancelled and clears it once added", async () => {
+  mockApi();
+  const dialog = (open: boolean) => <AddDomainDialog org={ORG} open={open} onOpenChange={() => {}} onAdded={() => {}} />;
+  const { rerender } = render(dialog(true));
+  const field = () => screen.getByLabelText("Domain") as HTMLInputElement;
+  fireEvent.change(field(), { target: { value: "example.com" } });
+  rerender(dialog(false));
+  rerender(dialog(true));
+  expect(field().value).toBe("example.com");
+  fireEvent.click(screen.getByRole("button", { name: "Add domain" }));
+  await waitFor(() => expect(field().value).toBe(""));
+});
+
 it("checks the domain suffix, retains the code after an error and resets when the domain changes", async () => {
   const calls = mockApi({ handle: (call) => {
     if (call.url.endsWith("/attempt_affiliation_verification")) {

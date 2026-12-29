@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import type { QueryClient } from "@tanstack/react-query";
-import { createRootRouteWithContext, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
+import { createRootRouteWithContext, HeadContent, Outlet, Scripts, useHydrated } from "@tanstack/react-router";
 import { ThemeProvider } from "@orbitid/ui";
 import { BootHead } from "../components/layout/boot-head";
 import { DashboardToaster } from "../components/layout/dashboard-toaster";
 import { FaviconSync } from "../components/layout/favicon-sync";
-import type { Session } from "../lib/auth";
+import { CheckingSession, type Session } from "../lib/auth";
 import stylesheet from "../index.css?url";
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient; session: Session }>()({
@@ -20,8 +20,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient; sess
     links: stylesheet ? [{ rel: "stylesheet", href: stylesheet }] : [],
   }),
   shellComponent: Document,
-  component: Outlet,
+  component: Root,
 });
+
+/** The page can be ready before React hydrates, so the first render has to repeat the prerendered shell. */
+function Root() {
+  return useHydrated() ? <Outlet /> : <CheckingSession />;
+}
 
 function Document({ children }: { children: ReactNode }) {
   return (

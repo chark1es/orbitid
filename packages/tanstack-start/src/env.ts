@@ -1,14 +1,10 @@
-import { frontendApiFromPublishableKey, getPublicEnv, stripTrailingSlash } from "./public-env";
+import { frontendApiFromPublishableKey, getPublicEnv, readRuntimeEnv, stripTrailingSlash } from "./public-env";
 import type { JwtKey } from "./token";
 
 const JWKS_PATH = "/.well-known/jwks.json";
 
-function readEnv(name: string): string | undefined {
-  return typeof process !== "undefined" ? process.env[name]?.trim() || undefined : undefined;
-}
-
 export function getWebhookSecret(): string | undefined {
-  return readEnv("ORBITID_WEBHOOK_SECRET");
+  return readRuntimeEnv("ORBITID_WEBHOOK_SECRET");
 }
 
 export function resolveJwksUrl(apiUrl: string): string {
@@ -64,15 +60,15 @@ export interface ResolvedServerEnv {
 export function getServerEnv(overrides: ServerEnvOverrides = {}): ResolvedServerEnv {
   const publicEnv = getPublicEnv(overrides);
   const { publishableKey } = publicEnv;
-  const apiUrl = stripTrailingSlash(overrides.apiUrl ?? readEnv("ORBITID_API_URL") ?? publicEnv.apiUrl);
+  const apiUrl = stripTrailingSlash(overrides.apiUrl ?? readRuntimeEnv("ORBITID_API_URL") ?? publicEnv.apiUrl);
   return {
     ...publicEnv,
-    secretKey: overrides.secretKey ?? readEnv("ORBITID_SECRET_KEY"),
-    jwtKey: overrides.jwtKey ?? readEnv("ORBITID_JWT_KEY"),
+    secretKey: overrides.secretKey ?? readRuntimeEnv("ORBITID_SECRET_KEY"),
+    jwtKey: overrides.jwtKey ?? readRuntimeEnv("ORBITID_JWT_KEY"),
     apiUrl,
     frontendApiUrl: publicEnv.apiUrl,
     jwksUrl: overrides.jwksUrl ?? resolveJwksUrl(apiUrl),
-    authorizedParties: parseAuthorizedParties(overrides.authorizedParties ?? readEnv("ORBITID_AUTHORIZED_PARTIES")),
+    authorizedParties: parseAuthorizedParties(overrides.authorizedParties ?? readRuntimeEnv("ORBITID_AUTHORIZED_PARTIES")),
     issuer: overrides.issuer ? stripTrailingSlash(overrides.issuer) : frontendApiFromPublishableKey(publishableKey) ?? apiUrl,
     clockSkewInMs: overrides.clockSkewInMs,
     expClockSkewInMs: overrides.expClockSkewInMs,

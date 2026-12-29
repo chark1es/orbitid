@@ -11,6 +11,7 @@ export function getRouter() {
   });
   const router = createRouter({
     routeTree,
+    caseSensitive: true,
     context: { queryClient },
     defaultStaleReloadMode: "blocking",
     defaultPreloadStaleTime: 0,

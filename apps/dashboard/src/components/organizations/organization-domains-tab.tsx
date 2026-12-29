@@ -1,5 +1,5 @@
 import { useRecordForm } from "../../lib/form";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Button,
   Dialog,
@@ -49,15 +49,8 @@ export function AddDomainDialog({
     validate: ({ name }) => !name.trim(),
     onSubmit: submit,
   });
-  const { values: { name, mode }, pending, reset } = editor;
+  const { values: { name, mode }, pending } = editor;
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      reset();
-      setError(null);
-    }
-  }, [open, org.id, reset]);
 
   async function submit({ name, mode }: typeof defaults) {
     setError(null);
@@ -66,6 +59,7 @@ export function AddDomainDialog({
       toast.success("Domain added");
       onAdded();
       onOpenChange(false);
+      editor.setFieldValue("name", "");
     } catch (cause) {
       setError(errorMessage(cause));
     }
@@ -242,6 +236,7 @@ export function OrganizationDomainsTab({ org, onChanged }: { org: OrganizationJS
       />
 
       <AddDomainDialog
+        key={org.id}
         org={org}
         open={addOpen}
         onOpenChange={setAddOpen}

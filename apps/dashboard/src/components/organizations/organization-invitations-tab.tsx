@@ -1,5 +1,5 @@
 import { useRecordForm } from "../../lib/form";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Button,
   Dialog,
@@ -57,16 +57,9 @@ function InviteDialog({
     validate: ({ email }) => !email.trim(),
     onSubmit: submit,
   });
-  const { values: { email, role }, pending, reset } = editor;
+  const { values: { email, role }, pending } = editor;
   const [error, setError] = useState<string | null>(null);
   const { roles } = useOrganizationRoles(org.id);
-
-  useEffect(() => {
-    if (open) {
-      reset();
-      setError(null);
-    }
-  }, [open, org.id, reset]);
 
   async function submit({ email, role }: typeof defaults) {
     setError(null);
@@ -78,6 +71,7 @@ function InviteDialog({
       });
       onCreated(invitation);
       onOpenChange(false);
+      editor.setFieldValue("email", "");
     } catch (cause) {
       setError(errorMessage(cause));
     }

@@ -1,7 +1,7 @@
 import { useRecordForm } from "../lib/form";
 import { statusFilters } from "../lib/table-search";
 import { invitationsQuery } from "../lib/page-queries";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -58,16 +58,9 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
     validate: (values) => !validInvitation(values),
     onSubmit: submit,
   });
-  const { values: { mode, email, emails, expiresInDays, notify }, pending, reset } = editor;
+  const { values: { mode, email, emails, expiresInDays, notify }, pending } = editor;
   const [error, setError] = useState<string | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      reset();
-      setError(null);
-    }
-  }, [open, reset]);
 
   async function submit({ mode, email, emails, expiresInDays, notify }: typeof defaults) {
     setError(null);
@@ -92,6 +85,9 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
       }
       await queryClient.invalidateQueries({ queryKey: ["invitations"] });
       onOpenChange(false);
+      // The mode, expiry and email choice carry over to the next invitation.
+      editor.setFieldValue("email", "");
+      editor.setFieldValue("emails", "");
     } catch (cause) {
       setError(errorMessage(cause));
     }

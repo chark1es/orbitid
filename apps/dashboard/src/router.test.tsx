@@ -67,6 +67,19 @@ describe("console routing", () => {
     await waitFor(() => expect(screen.getByTestId("location").textContent).toBe(`${path}?extra=1&query=ada`));
   });
 
+  it("reads a page's data when it opens, not while the pointer is over its sidebar link", async () => {
+    const calls = mockApi();
+    renderAt("/");
+    const link = await screen.findByRole("link", { name: "Sessions" });
+    const lists = () => calls.filter((call) => call.url.includes("/v1/sessions?"));
+    fireEvent.pointerEnter(link);
+    fireEvent.focus(link);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(lists()).toEqual([]);
+    fireEvent.click(link);
+    await waitFor(() => expect(lists()).toHaveLength(1));
+  });
+
   it("keeps unknown routes in the console and allows navigation back to the overview", async () => {
     mockApi();
     renderAt("/unknown/deep/link");

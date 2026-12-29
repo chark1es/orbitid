@@ -29,7 +29,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     // A client transition runs middleware on the RPC URL, not the destination.
     if (!import.meta.env.SSR && protectedPaths.test(location.pathname) && !initialState.userId) {
       const back = new URL(location.href, window.location.origin);
-      throw redirect({ href: buildAuthUrl(getPublicEnv().signInUrl, back.href) });
+      // Load the document: a sign-in widget that is already mounted keeps its old step and return URL.
+      throw redirect({ href: buildAuthUrl(getPublicEnv().signInUrl, back.href), reloadDocument: true });
     }
   },
   shellComponent: Document,

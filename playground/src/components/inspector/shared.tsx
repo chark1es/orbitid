@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useSession } from "@orbitid/react";
-import { frontendApiUrl } from "@/lib/client-env";
+import { getPublicEnv } from "@orbitid/tanstack-start";
 import { rawSessionsFrom, skipMarkerFor, type SkipMarker } from "@/lib/session-markers";
 
 export function DataRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -30,11 +30,7 @@ export function useSkipMarker(sessionId: string | null | undefined, signedIn: bo
       setError(null);
       return;
     }
-    const apiUrl = frontendApiUrl();
-    if (!apiUrl) {
-      setError("The publishable key is not readable in the browser.");
-      return;
-    }
+    const { apiUrl } = getPublicEnv();
     let cancelled = false;
     void (async () => {
       try {

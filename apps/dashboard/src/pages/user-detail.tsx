@@ -63,6 +63,7 @@ export default function UserDetailPage() {
     void queryClient.invalidateQueries({ queryKey: ["user", id] });
     void queryClient.invalidateQueries({ queryKey: ["users"] });
     void queryClient.invalidateQueries({ queryKey: ["user-sessions"] });
+    void queryClient.invalidateQueries({ queryKey: ["sessions"] });
     void queryClient.invalidateQueries({ queryKey: ["user-memberships", id] });
     void queryClient.invalidateQueries({ queryKey: ["user-activity"] });
   }

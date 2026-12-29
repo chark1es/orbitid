@@ -74,6 +74,11 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
+/** Widgets keep their own step while mounted, so leaving a step such as `/sign-in/password` needs a fresh page. */
+function leavesStep(pathname: string, href: string): boolean {
+  return pathname !== href && isActive(pathname, href);
+}
+
 function currentLabel(pathname: string): string {
   const match = NAV_GROUPS.flatMap((group) => group.items)
     .filter((item) => isActive(pathname, item.href))
@@ -97,14 +102,18 @@ function ThemeToggle() {
   );
 }
 
-function SessionIndicator() {
+function SessionIndicator({ pathname }: { pathname: string }) {
   const { isLoaded, isSignedIn, userId } = useAuth();
   if (!isLoaded) {
     return <span className="hidden h-4 w-20 animate-pulse rounded-sm bg-muted sm:block" aria-hidden="true" />;
   }
   if (!isSignedIn) {
     return (
-      <Link to="/sign-in" className="text-sm text-muted-foreground hover:text-foreground">
+      <Link
+        to="/sign-in"
+        reloadDocument={leavesStep(pathname, "/sign-in")}
+        className="text-sm text-muted-foreground hover:text-foreground"
+      >
         Sign in
       </Link>
     );
@@ -172,6 +181,7 @@ function RailNav({ pathname, variant }: { pathname: string; variant: "rail" | "p
                 <li key={item.href}>
                   <Link
                     to={item.href}
+                    reloadDocument={leavesStep(pathname, item.href)}
                     activeOptions={{ exact: item.href === "/" }}
                     aria-current={active ? "page" : undefined}
                     title={rail ? item.label : undefined}
@@ -261,7 +271,7 @@ export function AppShell({
               <span className="hidden md:inline">Test site, not for production</span>
             </span>
             <ThemeToggle />
-            {hasProvider ? <SessionIndicator /> : null}
+            {hasProvider ? <SessionIndicator pathname={pathname} /> : null}
           </div>
         </header>
 

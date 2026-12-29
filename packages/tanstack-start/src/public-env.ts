@@ -28,9 +28,15 @@ function readPublicEnvLiteral(): Record<string, string | undefined> {
   };
 }
 
+/** Read through `globalThis` so apps that compile this source do not need Node's types. */
+export function readRuntimeEnv(name: string): string | undefined {
+  const { process } = globalThis as { process?: { env?: Record<string, string | undefined> } };
+  return process?.env?.[name]?.trim() || undefined;
+}
+
 export function readPublicEnv(name: (typeof ENV_KEYS)[keyof typeof ENV_KEYS]): string | undefined {
-  const runtime = typeof window === "undefined" && typeof process !== "undefined" ? process.env[name] : undefined;
-  return runtime?.trim() || readPublicEnvLiteral()[name]?.trim() || undefined;
+  const runtime = typeof window === "undefined" ? readRuntimeEnv(name) : undefined;
+  return runtime || readPublicEnvLiteral()[name]?.trim() || undefined;
 }
 
 export function stripTrailingSlash(url: string): string {
