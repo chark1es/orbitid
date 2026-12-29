@@ -38,8 +38,8 @@ their choice to sign out every client. Nothing else ends a session:
   `setActive` still switches deliberately.
 - **Rotation and restarts keep sessions.** Signing keys live in the database and old public keys stay in the
   JWKS, so a key rotation does not invalidate outstanding tokens. `ORBITID_ENCRYPTION_KEY` must stay the same:
-  at boot every stored signing key is decrypted and a mismatch aborts startup with an explicit error instead of
-  generating a new key (which would invalidate every session).
+  startup validates all published public keys and decrypts the active and staged private keys.
+  A validation or decryption failure stops startup without replacing the signer.
 - **Nothing incidental revokes sessions.** An instance-role change applies on the next token mint (≤ 60 s) and
   leaves sessions alone; a password change signs out other devices only when the user or operator asks
   (`sign_out_of_other_sessions`, off by default); email/profile changes, reverification, organization switching

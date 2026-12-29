@@ -2,7 +2,8 @@
 
 Run database migrations 0025 and 0026 before serving the new release. Drain old replicas before the first
 rotation. Old servers cannot interpret pending or withdrawn keys. Make an encrypted backup first. Verify
-that the database has at most one active signing key, and that its original encryption key is available.
+that a nonempty signing key table has exactly one active signer and the original encryption key is available.
+An empty table bootstraps its first signer automatically.
 
 * Use `POST /v1/instance/signing_keys/rotate` with the admin API or `rotateSigningKey()`.
   The response describes a **pending** key (`active: false`, `activate_at` in epoch milliseconds).

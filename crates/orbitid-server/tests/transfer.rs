@@ -1228,5 +1228,31 @@ async fn restore_with_an_invalid_signing_key_set_rolls_back() {
     orbitid_credentials::assert_signing_keys_readable(&target)
         .await
         .unwrap();
+
+    // A legacy reactivated signer can be restored without replacing its key
+    // or assigning an expiry to tokens whose lifetimes were never tracked.
+    document.rows = original;
+    let key = document
+        .rows
+        .iter_mut()
+        .find(|row| row["t"] == "signing_keys")
+        .unwrap();
+    let kid = key["r"]["kid"].as_str().unwrap().to_owned();
+    let row = key["r"].as_object_mut().unwrap();
+    for field in ["activate_at", "retire_at", "revoked_at", "retain_until"] {
+        row.remove(field);
+    }
+    row.insert("rotated_at".into(), json!(1));
+    write_export(&document, &path);
+    import_database(&target, &path.to_string_lossy(), false, false, &|_| {})
+        .await
+        .unwrap();
+    let restored = orbitid_credentials::get_active_signing_key(&target)
+        .await
+        .unwrap()
+        .row;
+    assert_eq!(restored.kid, kid);
+    assert_eq!(restored.rotated_at, None);
+    assert_eq!(restored.retain_until, None);
     std::fs::remove_file(path).unwrap();
 }

@@ -274,21 +274,27 @@ pub fn validate_active_signer(rows: &[SigningKeyRow]) -> Result<()> {
     Ok(())
 }
 
-/// Boot-time guard: active and staged keys must decrypt with the configured
-/// encryption key. Runs before the server accepts traffic.
+/// Validate all published public keys and decrypt active and staged signers
+/// before the server accepts traffic.
 pub async fn assert_signing_keys_readable(state: &AppState) -> Result<()> {
     let rows = sqlx::query_as::<_, SigningKeyRow>("SELECT * FROM signing_keys")
         .fetch_all(&state.pool)
         .await?;
     validate_active_signer(&rows)?;
+    let at = now();
     for row in rows
-        .into_iter()
-        .filter(|row| row.active || row.activate_at.is_some())
+        .iter()
+        .filter(|row| row.revoked_at.is_none() && row.retire_at.is_none_or(|expiry| expiry > at))
     {
-        if let Err(cause) = validate_imported_key(&state.env.encryption_key, &row) {
+        if let Err(cause) = validate_imported_key(&state.env.encryption_key, row) {
+            let hint = if row.active || row.activate_at.is_some() {
+                UNREADABLE_KEY_HINT
+            } else {
+                "Check the stored public key before serving JWKS."
+            };
             return Err(OrbitError::internal(format!(
-                "Cannot decrypt signing key \"{}\" with the configured ORBITID_ENCRYPTION_KEY. {} ({})",
-                row.kid, UNREADABLE_KEY_HINT, cause.message
+                "Cannot validate signing key \"{}\": {}. {}",
+                row.kid, cause.message, hint
             )));
         }
     }

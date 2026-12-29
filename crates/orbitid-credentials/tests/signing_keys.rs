@@ -264,6 +264,25 @@ async fn rotation_keeps_old_public_keys_and_marks_them_inactive() {
 }
 
 #[tokio::test]
+async fn startup_checks_historical_public_keys_until_retirement() {
+    let context = test_state().await;
+    let state = &context.state;
+    insert_fixture_key(state).await;
+    sqlx::query(
+        "INSERT INTO signing_keys (kid, alg, public_jwk, private_jwk_enc, active, created_at, rotated_at)
+         VALUES ('oldkey', 'RS256', '{}', '', false, 1, 2)",
+    ).execute(&state.pool).await.unwrap();
+    let error = assert_signing_keys_readable(state).await.unwrap_err();
+    assert!(error.message.contains("oldkey"));
+    assert!(!error.message.contains("decrypt"));
+    sqlx::query("UPDATE signing_keys SET retire_at=3 WHERE kid='oldkey'")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    assert_signing_keys_readable(state).await.unwrap();
+}
+
+#[tokio::test]
 async fn unreadable_keys_fail_loudly_without_regenerating() {
     let context = test_state().await;
     let state = &context.state;
