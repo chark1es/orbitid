@@ -169,3 +169,27 @@ describe("verifyToken", () => {
     expect(claims.sub).toBeTruthy();
   });
 });
+
+it("pins both PEM and JWKS to RS256 unless explicitly verifying an ES256 template", async () => {
+  const ec = await generateKeyPair("ES256");
+  const jwtKey = await exportSPKI(ec.publicKey);
+  const template = await new SignJWT({ sid: "s", sub: "u", token_type: "jwt_template" })
+    .setProtectedHeader({ alg: "ES256" }).setIssuer(ISSUER).setIssuedAt().setExpirationTime("1m").sign(ec.privateKey);
+  for (const source of [{ jwtKey }, { jwksUrl }]) {
+    await expectReason(template, { ...source, issuer: ISSUER, templateAlgorithm: "ES256" }, "token-invalid");
+    await expectReason(template, { ...source, issuer: ISSUER, tokenType: "jwt_template" }, "token-invalid");
+    await expectReason("eyJhbGciOiJub25lIn0.e30.", { ...source, issuer: ISSUER }, "token-invalid");
+  }
+  await expect(verifyToken(template, { jwtKey, issuer: ISSUER, tokenType: "jwt_template", templateAlgorithm: "ES256" }))
+    .resolves.toMatchObject({ sid: "s" });
+});
+
+it("requires a known issuer, issued-at, expiry and session purpose", async () => {
+  await expectReason(await sign(), { jwksUrl }, "invalid-issuer");
+  const now = Math.floor(Date.now() / 1000);
+  for (const claims of [{ iat: now }, { exp: now + 60 }, { iat: now, exp: now + 60, token_type: "machine" }]) {
+    const token = await new SignJWT({ sid: "s", sub: "u", ...claims })
+      .setProtectedHeader({ alg: "RS256", kid: "key_1" }).setIssuer(ISSUER).sign(privateKey);
+    await expectReason(token, { jwksUrl, issuer: ISSUER }, "token-invalid");
+  }
+});

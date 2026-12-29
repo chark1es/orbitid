@@ -314,10 +314,11 @@ pub async fn verify_session_token(
         return Err(generic());
     };
     let now_seconds = now() / 1000;
-    if let Some(exp) = map.get("exp").and_then(Value::as_i64) {
-        if exp + SERVER_EXP_CLOCK_TOLERANCE_SECONDS < now_seconds {
-            return Err(generic());
-        }
+    let exp = map.get("exp").and_then(Value::as_i64).ok_or_else(generic)?;
+    if exp.saturating_add(SERVER_EXP_CLOCK_TOLERANCE_SECONDS) <= now_seconds
+        || map.get("iat").and_then(Value::as_i64).is_none()
+    {
+        return Err(generic());
     }
     for claim in ["nbf", "iat"] {
         if let Some(value) = map.get(claim).and_then(Value::as_i64) {
@@ -339,7 +340,7 @@ pub async fn verify_session_token(
             }
         }
         _ => {
-            if map.get("token_type").and_then(Value::as_str) == Some("jwt_template") {
+            if map.get("token_type").is_some_and(|kind| kind != "session") {
                 return Err(generic());
             }
         }

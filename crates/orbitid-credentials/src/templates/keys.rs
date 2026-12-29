@@ -86,6 +86,9 @@ pub async fn generate_template_signing_key(state: &AppState, algorithm: &str) ->
 
 /// Imports a sealed template key for signing.
 pub fn import_template_key(state: &AppState, encrypted: &str, algorithm: &str) -> Result<Jwk> {
+    if !SUPPORTED_SIGNING_ALGORITHMS.contains(&algorithm) {
+        return Err(OrbitError::internal("Unsupported template algorithm"));
+    }
     let plain = decrypt(&state.env.encryption_key, encrypted)
         .map_err(|_| OrbitError::internal("Could not decrypt template signing key"))?;
     if algorithm == "HS256" {
@@ -120,6 +123,9 @@ pub fn template_verification_key(state: &AppState, row: &JwtTemplateRow) -> Resu
     let Some(encrypted) = row.signing_key_enc.as_deref() else {
         return Ok(None);
     };
+    if !SUPPORTED_SIGNING_ALGORITHMS.contains(&row.signing_algorithm.as_str()) {
+        return Err(OrbitError::internal("Unsupported template algorithm"));
+    }
     let plain = decrypt(&state.env.encryption_key, encrypted)
         .map_err(|_| OrbitError::internal("Could not decrypt template signing key"))?;
     if row.signing_algorithm == "HS256" {

@@ -113,7 +113,7 @@ describe("verifyToken against the real instance JWKS", () => {
     decoded.alg = "ES256";
     const forged = `${Buffer.from(JSON.stringify(decoded)).toString("base64url")}.${payload}.${signature}`;
     // A per-token problem must stay a token problem, not become an outage.
-    await expect(orbit.verifyToken(forged)).rejects.toMatchObject({ code: "token_invalid", reason: "invalid-claims" });
+    await expect(orbit.verifyToken(forged)).rejects.toMatchObject({ code: "token_invalid_algorithm", reason: "invalid-algorithm" });
     await expect(orbit.authenticate({ headers: { authorization: `Bearer ${forged}` } })).resolves.toBeNull();
   });
 

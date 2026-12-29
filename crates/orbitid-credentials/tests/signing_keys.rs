@@ -238,3 +238,46 @@ async fn jwks_router_serves_the_keys_with_a_cache_header() {
     let value: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["keys"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn instance_policy_is_checked_even_after_cache_warmup() {
+    let context = test_state().await;
+    let state = &context.state;
+    insert_fixture_key(state).await;
+    let mut row = get_active_signing_key(state).await.unwrap().row;
+    assert!(sign_jwt(
+        state,
+        &Default::default(),
+        SignJwtOptions {
+            kid: Some("unknown".into()),
+            ..Default::default()
+        }
+    )
+    .await
+    .is_err());
+    for (field, value) in [
+        ("alg", "none"),
+        ("alg", "ES256"),
+        ("use", "enc"),
+        ("kid", "other"),
+        ("kty", "EC"),
+    ] {
+        let mut invalid = row.clone();
+        invalid.public_jwk.0[field] = value.into();
+        assert!(orbitid_credentials::keys::validate_imported_key(
+            &state.env.encryption_key,
+            &invalid
+        )
+        .is_err());
+    }
+    row.alg = "PS256".into();
+    assert!(
+        orbitid_credentials::keys::validate_imported_key(&state.env.encryption_key, &row).is_err()
+    );
+    sqlx::query("UPDATE signing_keys SET alg='PS256'")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    assert!(get_active_signing_key(state).await.is_err());
+    assert!(get_jwks(state).await.is_err());
+}

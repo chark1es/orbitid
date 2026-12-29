@@ -61,23 +61,33 @@ struct PreparedKey {
     created_at: i64,
 }
 
-async fn load_key(state: &AppState, row: &SigningKeyRow) -> Result<Arc<LoadedKey>> {
-    let cache_key = format!("{}\u{0}{}", row.kid, row.private_jwk_enc);
-    if let Some(cached) = key_cache()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .get(&cache_key)
-        .cloned()
+/// Only these public RSA fields may cross the JWKS boundary. A stored
+/// algorithm (including one from a backup) never selects the signing policy.
+fn public_key(row: &SigningKeyRow) -> Result<Value> {
+    let jwk = &row.public_jwk.0;
+    if row.alg != INSTANCE_KEY_ALGORITHM
+        || row.kid.is_empty()
+        || jwk["kty"] != "RSA"
+        || jwk["use"] != "sig"
+        || jwk["alg"] != INSTANCE_KEY_ALGORITHM
+        || jwk["kid"] != row.kid
     {
-        return Ok(cached);
+        return Err(OrbitError::internal(format!(
+            "Invalid RS256 signing key {}",
+            row.kid
+        )));
     }
-    let algorithm = JwsAlgorithm::parse(&row.alg).ok_or_else(|| {
-        OrbitError::internal(format!(
-            "Signing key \"{}\" uses unsupported algorithm {}",
-            row.kid, row.alg
-        ))
-    })?;
-    let plaintext = decrypt(&state.env.encryption_key, &row.private_jwk_enc).map_err(|_| {
+    let public = serde_json::json!({
+        "kty":"RSA", "use":"sig", "alg": INSTANCE_KEY_ALGORITHM,
+        "kid":row.kid, "n":jwk["n"], "e":jwk["e"]
+    });
+    Jwk::from_value(&public).map_err(jwt_error)?;
+    Ok(public)
+}
+
+fn parse_key(encryption_key: &str, row: &SigningKeyRow) -> Result<LoadedKey> {
+    let algorithm = JwsAlgorithm::RS256;
+    let plaintext = decrypt(encryption_key, &row.private_jwk_enc).map_err(|_| {
         OrbitError::internal(format!(
             "Cannot decrypt signing key \"{}\" with the configured ORBITID_ENCRYPTION_KEY",
             row.kid
@@ -95,13 +105,48 @@ async fn load_key(state: &AppState, row: &SigningKeyRow) -> Result<Arc<LoadedKey
             row.kid
         ))
     })?;
-    if !key.supports(algorithm) {
+    if !matches!(
+        &key,
+        Jwk::Rsa {
+            private: Some(_),
+            ..
+        }
+    ) || !key.supports(algorithm)
+        || value
+            .get("alg")
+            .is_some_and(|alg| alg != INSTANCE_KEY_ALGORITHM)
+        || value.get("kid").is_some_and(|kid| kid != &row.kid)
+        || value.get("use").is_some_and(|usage| usage != "sig")
+        || value["n"] != row.public_jwk.0["n"]
+        || value["e"] != row.public_jwk.0["e"]
+    {
         return Err(OrbitError::internal(format!(
             "Signing key \"{}\" does not match algorithm {}",
             row.kid, row.alg
         )));
     }
-    let loaded = Arc::new(LoadedKey { algorithm, key });
+    Ok(LoadedKey { algorithm, key })
+}
+
+/// Validate an imported key inside the restore transaction, before committing.
+pub fn validate_imported_key(encryption_key: &str, row: &SigningKeyRow) -> Result<()> {
+    public_key(row)?;
+    parse_key(encryption_key, row)?;
+    Ok(())
+}
+
+fn load_key(state: &AppState, row: &SigningKeyRow) -> Result<Arc<LoadedKey>> {
+    let public = public_key(row)?;
+    let cache_key = format!("{}\0{}\0{}", row.kid, row.private_jwk_enc, public);
+    if let Some(cached) = key_cache()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(&cache_key)
+        .cloned()
+    {
+        return Ok(cached);
+    }
+    let loaded = Arc::new(parse_key(&state.env.encryption_key, row)?);
     let mut cache = key_cache()
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -184,8 +229,8 @@ pub async fn generate_signing_key(state: &AppState, active: bool) -> Result<Gene
 /// lock; the generated key of a loser is discarded.
 pub async fn get_active_signing_key(state: &AppState) -> Result<ActiveSigningKey> {
     if let Some(row) = active_row(&state.pool).await? {
-        let public_jwk = row.public_jwk.0.clone();
-        let _ = load_key(state, &row).await?;
+        let public_jwk = public_key(&row)?;
+        let _ = load_key(state, &row)?;
         return Ok(ActiveSigningKey { row, public_jwk });
     }
     let prepared = prepare_key(state).await?;
@@ -227,8 +272,8 @@ pub async fn get_active_signing_key(state: &AppState) -> Result<ActiveSigningKey
     }
     .await;
     let row = orbitid_core::db::finish_transaction(tx, outcome).await?;
-    let public_jwk = row.public_jwk.0.clone();
-    let _ = load_key(state, &row).await?;
+    let public_jwk = public_key(&row)?;
+    let _ = load_key(state, &row)?;
     Ok(ActiveSigningKey { row, public_jwk })
 }
 
@@ -288,7 +333,7 @@ pub async fn get_jwks(state: &AppState) -> Result<Vec<Value>> {
         .fetch_all(&state.pool)
         .await?;
     }
-    Ok(rows.into_iter().map(|row| row.public_jwk.0).collect())
+    rows.iter().map(public_key).collect()
 }
 
 /// Boot-time guard: every stored key must decrypt and parse with the configured
@@ -298,7 +343,7 @@ pub async fn assert_signing_keys_readable(state: &AppState) -> Result<()> {
         .fetch_all(&state.pool)
         .await?;
     for row in rows {
-        if let Err(cause) = load_key(state, &row).await {
+        if let Err(cause) = validate_imported_key(&state.env.encryption_key, &row) {
             return Err(OrbitError::internal(format!(
                 "Cannot decrypt signing key \"{}\" with the configured ORBITID_ENCRYPTION_KEY. {} ({})",
                 row.kid, UNREADABLE_KEY_HINT, cause.message
@@ -315,26 +360,11 @@ pub(crate) async fn sign_with_instance_key(
     kid: Option<&str>,
 ) -> Result<String> {
     let active = get_active_signing_key(state).await?;
-    let (row, loaded) = if kid.is_some_and(|kid| kid != active.row.kid) {
-        let kid = kid.unwrap_or_default();
-        let row = sqlx::query_as::<_, SigningKeyRow>("SELECT * FROM signing_keys WHERE kid = $1")
-            .bind(kid)
-            .fetch_optional(&state.pool)
-            .await?;
-        match row {
-            Some(row) => {
-                let loaded = load_key(state, &row).await?;
-                (row, loaded)
-            }
-            None => {
-                let loaded = load_key(state, &active.row).await?;
-                (active.row, loaded)
-            }
-        }
-    } else {
-        let loaded = load_key(state, &active.row).await?;
-        (active.row, loaded)
-    };
+    let row = active.row;
+    if kid.is_some_and(|kid| kid != row.kid) {
+        return Err(OrbitError::internal("Requested signing key is not active"));
+    }
+    let loaded = load_key(state, &row)?;
     crate::jwt::sign_jws(claims, loaded.algorithm, &loaded.key, Some(&row.kid)).map_err(jwt_error)
 }
 

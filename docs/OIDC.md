@@ -472,6 +472,15 @@ error envelope. `invalid_client` also sets `WWW-Authenticate: Basic realm="orbit
   `default-src 'none'; script-src 'self'; style-src 'self'; frame-ancestors 'none'`, with no inline script or
   style. Every interpolated value — application name, scopes, codes — is HTML-escaped.
 
+### Verifying session tokens
+
+OrbitID instance keys sign with RS256. A restore validates the algorithm, key ID, usage and RSA key pair
+before commit. Check custom exports for incompatible keys before upgrading. Session verification requires
+the expected issuer and signed `iat` and `exp` claims. Set `issuer` or `apiUrl` even when supplying only
+a JWKS URL to the backend SDK. An explicit JWT template verification can select
+`tokenType: "jwt_template", templateAlgorithm: "ES256"` for an EC template key. The default is RS256.
+Use the template's own verification key for custom signatures. HMAC secrets do not belong in JWKS.
+
 ### Upstream login providers
 
 The confidential adapters for [Discord](https://docs.discord.com/developers/topics/oauth2),
