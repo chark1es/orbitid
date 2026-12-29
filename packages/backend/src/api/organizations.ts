@@ -188,14 +188,14 @@ export function createOrganizationsApi(http: BackendHttp) {
         query: params.query,
       });
     },
-    createOrganizationRole(params: { organizationId?: string; name: string; key: string; description?: string; permissions?: string[]; isCreatorEligible?: boolean }) {
+    createOrganizationRole(params: { organizationId?: string | null; name: string; key: string; description?: string; permissions?: string[]; isCreatorEligible?: boolean }) {
       return http.post<Role>("/v1/roles", {
-        body: { key: params.key, name: params.name, description: params.description, permissions: params.permissions, is_creator_eligible: params.isCreatorEligible },
+        body: { organization_id: params.organizationId, key: params.key, name: params.name, description: params.description, permissions: params.permissions, is_creator_eligible: params.isCreatorEligible },
       });
     },
-    updateOrganizationRole(params: { organizationId?: string; roleId: string; name?: string; description?: string; permissions?: string[]; isCreatorEligible?: boolean }) {
+    updateOrganizationRole(params: { organizationId?: string | null; roleId: string; name?: string; description?: string; permissions?: string[]; isCreatorEligible?: boolean }) {
       return http.patch<Role>(`/v1/roles/${params.roleId}`, {
-        body: { name: params.name, description: params.description, permissions: params.permissions, is_creator_eligible: params.isCreatorEligible },
+        body: { organization_id: params.organizationId, name: params.name, description: params.description, permissions: params.permissions, is_creator_eligible: params.isCreatorEligible },
       });
     },
     deleteOrganizationRole(params: { organizationId?: string; roleId: string }) {

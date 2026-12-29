@@ -15,6 +15,7 @@ export interface CommonOrgProps {
 export type RedirectUrl<T> = string | ((resource: T) => string);
 
 export interface RoleOption {
+  shared: boolean;
   key: string;
   name: string;
 }

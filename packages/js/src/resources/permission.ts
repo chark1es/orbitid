@@ -31,6 +31,7 @@ export class Role {
   key: string;
   name: string;
   description: string;
+  organizationId: string | null;
   isCreatorEligible: boolean;
   permissions: Permission[];
   createdAt: number;
@@ -41,6 +42,7 @@ export class Role {
     this.key = json.key;
     this.name = json.name;
     this.description = json.description;
+    this.organizationId = json.organization_id ?? null;
     this.isCreatorEligible = json.is_creator_eligible ?? false;
     this.permissions = (json.permissions ?? []).map(Permission.fromJSON);
     this.createdAt = json.created_at;

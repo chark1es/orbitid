@@ -169,6 +169,7 @@ export interface RoleResource {
   name?: string;
   description?: string;
   permissions?: PermissionResource[];
+  organizationId?: string | null;
   isCreatorEligible?: boolean;
   [key: string]: unknown;
 }

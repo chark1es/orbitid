@@ -72,7 +72,7 @@ describe("<CreateOrganization />", () => {
     fireEvent.keyDown(emailInput, { key: "Enter" });
 
     fireEvent.click(screen.getByRole("combobox", { name: "Role" }));
-    fireEvent.click(await screen.findByRole("option", { name: "Admin" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Admin All organizations" }));
     fireEvent.click(screen.getByRole("button", { name: "Send invitations" }));
 
     await waitFor(() =>

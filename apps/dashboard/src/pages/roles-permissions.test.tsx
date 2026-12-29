@@ -33,6 +33,81 @@ describe("role scopes", () => {
     await waitFor(() => expect(calls.find((call) => call.method === "POST")?.body).toMatchObject({ key: "app:reviewer", is_creator_eligible: false }));
   });
 
+  it("filters by organization, marks shared roles and scopes creation to the selected organization", async () => {
+    const calls = mockApi({
+      instance: instanceBody((settings) => { settings.organizations.enabled = true; }),
+      handle: (call) => {
+        if (call.method !== "GET") return;
+        if (call.url.includes("/v1/organizations?")) return Response.json({ data: [
+          { id: "org_a", name: "Alpha" }, { id: "org_b", name: "Beta" },
+        ] });
+        if (call.url.includes("/v1/roles?")) return Response.json({ data: [
+          role("org:shared"),
+          { ...role("org:editor"), organization_id: "org_a" },
+          { ...role("org:reviewer"), organization_id: "org_b" },
+        ] });
+      },
+    });
+    renderPage(<Page />);
+    await screen.findByRole("option", { name: "Organization" });
+    fireEvent.change(screen.getByLabelText("Role scope"), { target: { value: "org" } });
+    await screen.findByRole("option", { name: "Alpha (org_a)" });
+    expect(await screen.findByText("org:reviewer")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Filter roles by organization"), { target: { value: "org_a" } });
+    expect(screen.queryByText("org:reviewer")).toBeNull();
+    expect(screen.getByText("org:editor")).toBeTruthy();
+    expect(screen.getByText("All organizations")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Role" }));
+    expect((screen.getByLabelText(/Available in/) as HTMLSelectElement).value).toBe("org_a");
+    fireEvent.change(screen.getByLabelText(/Role key/), { target: { value: "org:billing" } });
+    fireEvent.change(screen.getByLabelText(/Name/, { selector: "input" }), { target: { value: "Billing" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create role" }));
+    await waitFor(() => expect(calls.find((call) => call.method === "POST")?.body).toMatchObject({
+      key: "org:billing", organization_id: "org_a", is_creator_eligible: false,
+    }));
+  });
+
+  it("can restrict a previously shared role even when its immutable key has multiple segments", async () => {
+    const calls = mockApi({
+      instance: instanceBody((settings) => { settings.organizations.enabled = true; }),
+      handle: (call) => {
+        if (call.method !== "GET") return;
+        if (call.url.includes("/v1/organizations?")) return Response.json({ data: [{ id: "org_a", name: "Alpha" }] });
+        if (call.url.includes("/v1/roles?")) return Response.json({ data: [role("org:reports:read")] });
+      },
+    });
+    renderPage(<Page />);
+    await screen.findByRole("option", { name: "Organization" });
+    fireEvent.change(screen.getByLabelText("Role scope"), { target: { value: "org" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit ORG:REPORTS:READ" }));
+    const available = screen.getByLabelText(/Available in/) as HTMLSelectElement;
+    expect(available.value).toBe("all");
+    fireEvent.change(available, { target: { value: "org_a" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({
+      organization_id: "org_a",
+    }));
+  });
+
+  it("requires an explicit choice before a new role can be shared", async () => {
+    const calls = setup(true);
+    renderPage(<Page />);
+    await screen.findByRole("option", { name: "Organization" });
+    fireEvent.change(screen.getByLabelText("Role scope"), { target: { value: "org" } });
+    await screen.findByText("org:auditor");
+    fireEvent.click(screen.getByRole("button", { name: "Role" }));
+    fireEvent.change(screen.getByLabelText(/Role key/), { target: { value: "org:viewer" } });
+    fireEvent.change(screen.getByLabelText(/Name/, { selector: "input" }), { target: { value: "Viewer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create role" }));
+    expect(await screen.findByText("Choose where this role is available.")).toBeTruthy();
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+    fireEvent.change(screen.getByLabelText(/Available in/), { target: { value: "all" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create role" }));
+    await waitFor(() => expect(calls.find((call) => call.method === "POST")?.body).toMatchObject({
+      key: "org:viewer", organization_id: null,
+    }));
+  });
+
   it("shows organization roles only when that scope is selected and enabled", async () => {
     setup(true);
     renderPage(<Page />);

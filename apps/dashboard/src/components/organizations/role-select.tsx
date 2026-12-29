@@ -1,9 +1,18 @@
 import { useState } from "react";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
+import { Badge, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
 import { toast } from "sonner";
 import { api } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
-import { roleLabel, useOrganizationRoles } from "../../lib/organizations";
+import { type OrganizationRoleOption, roleLabel, useOrganizationRoles } from "../../lib/organizations";
+
+export function OrganizationRoleItems({ roles }: { roles: OrganizationRoleOption[] }) {
+  return roles.map((option) => (
+    <SelectItem key={option.key} value={option.key} textValue={option.name || roleLabel(option.key)}>
+      {option.name || roleLabel(option.key)}
+      {option.organization_id == null ? <Badge variant="secondary">All organizations</Badge> : null}
+    </SelectItem>
+  ));
+}
 
 export function OrganizationRoleSelect({
   orgId,
@@ -36,15 +45,10 @@ export function OrganizationRoleSelect({
   return (
     <Select value={role} onValueChange={(value) => void change(value)} disabled={pending}>
       <SelectTrigger size="sm" className="w-[150px]" aria-label="Membership role">
-        <SelectValue />
+        <SelectValue>{roles.find((option) => option.key === role)?.name || roleLabel(role)}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        {roles.map((option) => (
-          <SelectItem key={option.key} value={option.key}>
-            {option.name || roleLabel(option.key)}
-          </SelectItem>
-        ))}
-        {!roles.some((option) => option.key === role) ? <SelectItem value={role}>{roleLabel(role)}</SelectItem> : null}
+        <OrganizationRoleItems roles={roles} />
       </SelectContent>
     </Select>
   );

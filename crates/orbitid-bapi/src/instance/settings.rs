@@ -156,7 +156,7 @@ fn assert_email_settings(patch: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
-async fn assert_organization_roles(state: &AppState, patch: &Map<String, Value>) -> Result<()> {
+fn assert_organization_roles(patch: &Map<String, Value>) -> Result<()> {
     let Some(organizations) = patch.get("organizations").and_then(Value::as_object) else {
         return Ok(());
     };
@@ -170,28 +170,12 @@ async fn assert_organization_roles(state: &AppState, patch: &Map<String, Value>)
                 format!("organizations.{field} must be a role key"),
             ));
         };
-        // Scope is a pure policy check; do it here as well because this handler
-        // queries the database before `settings.update` runs the policy.
+        // Existence and availability are checked in the settings transaction.
         if !key.starts_with("org:") {
             return Err(invalid_param(
                 &format!("organizations.{field}"),
-                format!(
-                    "organizations.{field} must be an organization role key (\"org:...\"), not \"{key}\"."
-                ),
+                format!("organizations.{field} must be an organization role key (\"org:...\"), not \"{key}\"."),
             ));
-        }
-        let exists: Option<String> = sqlx::query_scalar("SELECT id FROM roles WHERE key = $1")
-            .bind(key)
-            .fetch_optional(&state.pool)
-            .await?;
-        if exists.is_none() {
-            return Err(OrbitError::unprocessable(
-                error_codes::ORG_ROLE_NOT_FOUND,
-                format!(
-                    "organizations.{field} names \"{key}\", which does not exist. Create the role first."
-                ),
-            )
-            .with_meta(json!({ "param_name": format!("organizations.{field}") })));
         }
     }
     Ok(())
@@ -264,7 +248,7 @@ pub(super) async fn update(
     };
     assert_instance_urls(patch_object)?;
     assert_email_settings(patch_object)?;
-    assert_organization_roles(&state, patch_object).await?;
+    assert_organization_roles(patch_object)?;
     assert_instance_default_role(&state, patch_object).await?;
     state.settings.update(patch.clone()).await?;
     audit(

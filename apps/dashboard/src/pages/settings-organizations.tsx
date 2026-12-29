@@ -1,7 +1,7 @@
 import type { PaginatedList, RoleJSON } from "@orbitid/shared";
 import { Page as PageLayout } from "../components/shared/page";
 import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
-import { useApi } from "../lib/api";
+import { apiAllPages, useApi } from "../lib/api";
 import { unwrapList } from "./_config/data";
 import {
   ErrorAlert,
@@ -23,8 +23,11 @@ const FALLBACK_ROLES = [
 export default function Page() {
   const editor = useSettingsEditor();
   const settings = editor.settings;
-  const rolesQuery = useApi<PaginatedList<RoleJSON>>(["roles", "roles-for-organizations"], "/roles?limit=100");
-  const roles = unwrapList<RoleJSON>(rolesQuery.data).filter((role) => role.key.startsWith("org:"));
+  const rolesPath = "/roles?query=org%3A&order_by=key";
+  const rolesQuery = useApi<PaginatedList<RoleJSON>>(["roles", "roles-for-organizations"], rolesPath, {
+    queryFn: ({ signal }) => apiAllPages<RoleJSON>(rolesPath, { signal }),
+  });
+  const roles = unwrapList<RoleJSON>(rolesQuery.data).filter((role) => role.key.startsWith("org:") && role.organization_id == null);
   const roleOptions = roles.length > 0 ? roles.map((role) => ({ key: role.key, name: role.name })) : FALLBACK_ROLES;
 
   if (editor.isLoading) return <LoadingPage rows={4} />;
@@ -124,6 +127,7 @@ export default function Page() {
               />
             </Field>
           </div>
+          <p className="text-xs text-muted-foreground">Only roles available in all organizations can be defaults.</p>
           <div className="grid gap-4 sm:grid-cols-2">
             {roleSelect("org-creator-role", orgs.creatorRole, (creatorRole) => editor.patch({ organizations: { creatorRole } }), "Creator role", !orgs.enabled)}
             {roleSelect("org-default-role", orgs.defaultRole, (defaultRole) => editor.patch({ organizations: { defaultRole } }), "Default member role", !orgs.enabled)}

@@ -8263,7 +8263,7 @@
         ],
         "summary": "List assignable roles",
         "operationId": "listOrganizationRoles",
-        "description": "Every role with its permissions, for the member role dropdown.",
+        "description": "Returns shared organization roles and roles owned by the requested organization, with their permissions.",
         "security": [
           {
             "ClientCookie": []
@@ -10498,7 +10498,8 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
-        }
+        },
+        "description": "Returns shared organization roles and roles owned by the requested organization, with their permissions."
       }
     },
     "/v1/roles": {
@@ -10601,7 +10602,7 @@
                   },
                   "is_creator_eligible": {
                     "type": "boolean",
-                    "description": "Organization roles only: may be picked as `organizations.creatorRole`."
+                    "description": "Only shared organization roles can be creator eligible."
                   },
                   "permissions": {
                     "type": "array",
@@ -10609,6 +10610,13 @@
                       "type": "string"
                     },
                     "description": "Permission keys to grant; they must be in the same scope as the role."
+                  },
+                  "organization_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "For org: roles, the organization that can assign this role. Omit or set to null to share it across all organizations."
                   }
                 },
                 "required": [
@@ -10727,13 +10735,21 @@
                     "type": "string"
                   },
                   "is_creator_eligible": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "Only shared organization roles can be creator eligible."
                   },
                   "permissions": {
                     "type": "array",
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "organization_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Omit to preserve availability, set to null to share, or supply an organization ID. Other organizations cannot have memberships or pending invitations using this role."
                   }
                 }
               }
@@ -23527,6 +23543,13 @@
           "updated_at": {
             "type": "integer",
             "description": "Epoch milliseconds."
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Owning organization ID. Null for shared organization roles and instance roles."
           }
         },
         "required": [
@@ -23540,7 +23563,8 @@
           "is_creator_eligible",
           "permissions",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "organization_id"
         ]
       },
       "Permission": {

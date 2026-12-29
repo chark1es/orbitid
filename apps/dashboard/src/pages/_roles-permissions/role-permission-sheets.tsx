@@ -47,6 +47,28 @@ export function RoleSheet({ ctl }: { ctl: RolesPermissionsController }) {
       }
     >
       <div className="space-y-4">
+        {scope === "org" ? (
+          <Field label="Available in" htmlFor="role-organization" required>
+            <select
+              id="role-organization"
+              className="h-[34px] w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              value={roleForm.organizationId === null ? "all" : roleForm.organizationId ?? ""}
+              onChange={(event) => {
+                const organizationId = event.target.value === "all" ? null : event.target.value;
+                setRoleForm((current) => ({ ...current, organizationId, creatorEligible: false }));
+              }}
+            >
+              <option value="" disabled>Choose an organization</option>
+              <option value="all">All organizations</option>
+              {roleForm.organizationId && !ctl.organizations.some((org) => org.id === roleForm.organizationId) ? (
+                <option value={roleForm.organizationId}>{roleForm.organizationId}</option>
+              ) : null}
+              {ctl.organizations.map((org) => (
+                <option key={org.id} value={org.id}>{org.name} ({org.slug || org.id})</option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Role key" htmlFor="role-key" required error={roleForm.key !== "org:" && keyError ? keyError : null}>
             <Input
@@ -75,9 +97,9 @@ export function RoleSheet({ ctl }: { ctl: RolesPermissionsController }) {
             onChange={(event) => setRoleForm((current) => ({ ...current, description: event.target.value }))}
           />
         </Field>
-        {scope === "org" ? <CheckboxRow
+        {scope === "org" && roleForm.organizationId === null ? <CheckboxRow
           label="Creator eligible"
-          description="Users may select this role when they create an organization."
+          description="Mark this role as suitable for organization creators. Choose the default in Organization settings."
           checked={roleForm.creatorEligible}
           onCheckedChange={(creatorEligible) => setRoleForm((current) => ({ ...current, creatorEligible }))}
         /> : null}

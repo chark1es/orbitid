@@ -59,6 +59,7 @@ pub(super) async fn list(State(state): State<AppState>, query: QueryPairs) -> Re
 
 #[derive(Debug, Deserialize)]
 pub(super) struct CreateBody {
+    organization_id: Option<String>,
     key: String,
     name: String,
     description: Option<String>,
@@ -80,6 +81,7 @@ pub(super) async fn create(
             &state,
             &orbitid_identity::rbac::CreateRoleInput {
                 key: body.key.clone(),
+                organization_id: body.organization_id,
                 name,
                 description: body.description.clone(),
                 is_creator_eligible: body.is_creator_eligible.unwrap_or(false),
@@ -112,6 +114,11 @@ pub(super) async fn read(
 
 #[derive(Debug, Deserialize)]
 pub(super) struct UpdateBody {
+    #[serde(
+        default,
+        deserialize_with = "crate::shared::deserialize_opt_nullable_string"
+    )]
+    organization_id: Option<Option<String>>,
     name: Option<String>,
     description: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_bool")]
@@ -140,10 +147,13 @@ pub(super) async fn update(
             &mut tx,
             &state,
             &role,
-            name.as_deref(),
-            body.description.as_deref(),
-            body.is_creator_eligible,
-            body.permissions.as_deref(),
+            orbitid_identity::rbac::UpdateRoleInput {
+                name: name.as_deref(),
+                description: body.description.as_deref(),
+                is_creator_eligible: body.is_creator_eligible,
+                permission_keys: body.permissions.as_deref(),
+                organization_id: body.organization_id.as_ref().map(|id| id.as_deref()),
+            },
         )
         .await?;
         tx.commit().await?;

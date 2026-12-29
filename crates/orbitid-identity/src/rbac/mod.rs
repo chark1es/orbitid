@@ -2,8 +2,8 @@
 //! `services/rbac.ts`.
 //!
 //! Organization roles live on `organization_memberships.role_key`; instance
-//! roles live in `user_roles`. The key prefix is the source of truth for the
-//! scope, so no extra column can drift from it.
+//! roles live in `user_roles`. The key prefix determines the namespace.
+//! An organization role with an owner can only be assigned in that organization.
 
 use std::collections::HashMap;
 
@@ -346,20 +346,30 @@ pub fn assert_permission(
 /// organization role.
 pub async fn assert_organization_role(
     state: &AppState,
+    org_id: &str,
     role_key: &str,
     param_name: &str,
 ) -> Result<RoleRow> {
     let mut conn = state.pool.acquire().await?;
-    assert_organization_role_on(&mut conn, role_key, param_name).await
+    assert_organization_role_on(&mut conn, org_id, role_key, param_name).await
 }
 
 /// [`assert_organization_role`] on a caller-owned connection.
 pub async fn assert_organization_role_on(
     conn: &mut sqlx::PgConnection,
+    org_id: &str,
     role_key: &str,
     param_name: &str,
 ) -> Result<RoleRow> {
-    let Some(role) = role_by_key_on(conn, role_key).await? else {
+    // Hold the scope stable through the membership or invitation write. A
+    // concurrent restriction or deletion must recheck usage after we commit.
+    let Some(role) = sqlx::query_as::<_, RoleRow>(
+        "SELECT * FROM roles WHERE key = $1 AND (organization_id IS NULL OR organization_id = $2) FOR SHARE",
+    )
+    .bind(role_key)
+    .bind(org_id)
+    .fetch_optional(&mut *conn)
+    .await? else {
         return Err(OrbitError::unprocessable(
             error_codes::ORG_ROLE_NOT_FOUND,
             format!("Role {role_key} does not exist"),
@@ -527,7 +537,7 @@ mod custom_permissions;
 
 pub use custom_permissions::{
     create_permission_on, create_role_on, delete_permission_on, delete_role_on,
-    update_permission_on, update_role_on, CreatePermissionInput, CreateRoleInput,
+    update_permission_on, update_role_on, CreatePermissionInput, CreateRoleInput, UpdateRoleInput,
 };
 pub use roles::{
     add_role_permission, add_role_permission_on, assert_creator_eligible, assert_custom_key,

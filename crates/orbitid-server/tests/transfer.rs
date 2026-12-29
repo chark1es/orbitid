@@ -1114,3 +1114,62 @@ async fn a_current_export_must_list_organizations_before_their_applications() {
     );
     let _ = tokio::fs::remove_file(&exported).await;
 }
+
+#[tokio::test]
+async fn an_export_from_before_role_ownership_imports_roles_first() {
+    let source_db = EphemeralDb::create().await.expect("source db");
+    let target_db = EphemeralDb::create().await.expect("target db");
+    let source = state(&source_db.url).await;
+    let target = state(&target_db.url).await;
+    sqlx::query(
+        "INSERT INTO roles (id, key, name, created_at, updated_at)
+                 VALUES ('role_pre24', 'org:legacy', 'Legacy', 1, 1)",
+    )
+    .execute(&source.pool)
+    .await
+    .expect("legacy role");
+    let exported = temp_file();
+    let path = exported.to_string_lossy();
+    export_database(&source, &path, &|_| {})
+        .await
+        .expect("export");
+
+    // Before 0024 roles had no parent and could appear first. There is no
+    // new table in 0024 to distinguish these files from a current export.
+    let mut document = read_export(&exported);
+    let order = document.header["tables"].as_array_mut().expect("tables");
+    order.retain(|table| table != "roles");
+    order.insert(0, json!("roles"));
+    document.rows.sort_by_key(|row| row["t"] != "roles");
+    // Relaxing the header check must not bypass the actual foreign key.
+    let custom = document
+        .rows
+        .iter_mut()
+        .find(|row| row["r"]["id"] == "role_pre24")
+        .expect("custom role");
+    custom["r"]["organization_id"] = json!("org_missing");
+    write_export(&document, &exported);
+    let error = import_database(&target, &path, false, false, &|_| {})
+        .await
+        .expect_err("missing role owner");
+    assert!(error.contains("roles_organization_id_fkey"), "{error}");
+
+    for row in document.rows.iter_mut().filter(|row| row["t"] == "roles") {
+        row["r"]
+            .as_object_mut()
+            .expect("role")
+            .remove("organization_id");
+    }
+    write_export(&document, &exported);
+    let result = import_database(&target, &path, false, false, &|_| {})
+        .await
+        .expect("restore pre-0024 export");
+    assert!(result.ok);
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT organization_id FROM roles WHERE id = 'role_pre24'")
+            .fetch_one(&target.pool)
+            .await
+            .expect("restored role");
+    assert_eq!(owner, None);
+    let _ = tokio::fs::remove_file(&exported).await;
+}

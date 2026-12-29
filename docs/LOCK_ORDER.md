@@ -7,7 +7,7 @@ explains it, audits every transaction and covers request-level retry.
 
 | Rank | Rows | Rule |
 | --- | --- | --- |
-| 1 | `instance` | the settings row; never combined with domain rows |
+| 1 | `instance` | settings row before role defaults |
 | 2 | `clients` | ascending `id` |
 | 3 | `users`, then the rows a user owns: `email_addresses`, `phone_numbers`, `external_accounts`, `trusted_devices`, `passkeys`, `api_keys` | user row first, then its child rows in ascending `id` |
 | 4 | `sign_ups` | |
@@ -166,7 +166,7 @@ violation.
 | `organization_membership_requests.user_id` (3), `.organization_id` (8) | `create_membership_request_on`, `accept_membership_request_on` | user key-share, organization, then the request row | OK |
 | `organization_invitations.organization_id` → `organizations` (8) | `create_organization_invitation_on` | organization locked first | OK |
 | `organization_domains.organization_id` → `organizations` (8) | FAPI/BAPI domain create | organization `FOR UPDATE`, then duplicate check + insert | OK |
-| `role_permissions.role_id` → `roles`, `.permission_id` → `permissions` (10) | `authorization::replace_role_permissions`, `rbac::roles` (`add_role_permission_on`), `seed_rbac` | role locked first, then every referenced permission `FOR KEY SHARE` (ascending) **before** any `role_permissions` row is deleted or inserted; `delete_permission_on` locks the permission, then its `role_permissions` rows ascending. Replacement versus permission deletion used to cycle (replacer holds the child row and waits for the parent key-share, deleter holds the parent and waits for the child via the cascade). Test: `orbitid-identity/tests/lock_order_rbac.rs`. `seed_rbac` is a startup insert with `ON CONFLICT DO NOTHING` and is not concurrent with deletions | OK (fixed) |
+| `role_permissions.role_id` → `roles`, `.permission_id` → `permissions` (10) | `authorization::replace_role_permissions`, `rbac::roles` (`add_role_permission_on`), `seed_rbac` | role locked first, then every referenced permission `FOR KEY SHARE` (ascending) **before** any `role_permissions` row is deleted or inserted; `delete_permission_on` locks the permission, then its `role_permissions` rows ascending. This avoids a cycle between permission deletion and role edits or organization deletion. See `orbitid-identity/tests/lock_order_rbac.rs`. `seed_rbac` is a startup insert with `ON CONFLICT DO NOTHING` and is not concurrent with deletions | OK (fixed) |
 | `actor_tokens.user_id`, `sign_in_tokens.user_id` → `users` (3) | none in `crates/*/src` | n/a | no writer |
 | `*.application_id` → 10a | see 10a | | OK |
 | `webhook_deliveries.*`, `m2m_tokens.machine_id` | | unranked | OK |
@@ -228,7 +228,7 @@ in this pass.
 | `retention::delete_simple` (device_codes, oauth_states, sign_ins, sign_ups, clients, webhook_*, audit_logs, uploads) | advisory→one table: candidate page without a lock, then `ORDER BY key FOR UPDATE SKIP LOCKED`; cursor advances past busy rows; a batch with no further candidates ends the operation | OK (fixed) |
 | `retention::expire_stale_sessions` | advisory→clients→sessions→grant families→`webhook_events` inserts | OK (fixed) |
 | `orgs::on_user_deleted_on` | orgs (including request organizations, sorted, locked)→membership requests→memberships (ordered)→uploads | OK (fixed) |
-| `orgs::delete_organization_on` | members' users `FOR UPDATE` (ascending; members re-read under the organization lock)→org→memberships (ordered)→invitations (ordered)→membership requests (ordered)→grant families→uploads→`organizations` delete | OK (fixed) |
+| `orgs::delete_organization_on` | users → org (recheck members) → memberships → invites → requests → local roles → permission links (each by ID) → grants → org delete → uploads | OK (fixed) |
 | `orgs::leave_organization_on` | user (`FOR UPDATE`)→organization→memberships (ordered)→grants (the user lock serializes with token issuance, see above) | OK (fixed). Test: `orbitid-identity/tests/lock_order_orgs.rs` |
 | `orgs::create_membership_request_on` | user key-share (FK rank 3)→organization→membership request | OK (fixed) |
 | `orgs::accept_membership_request_on` | user key-share→organization→membership request→membership insert→status | OK (fixed) |
@@ -280,7 +280,7 @@ in this pass.
 | `oidc device` (approve, deny, poll) | user key-share (not on deny)→app `FOR SHARE`→device row→grants | OK (fixed) |
 | `oidc revocation`, `api_keys` | advisory→oauth_grants / one table | OK |
 | `credentials::keys` | signing-key advisory→signing_keys | OK |
-| `core::settings` | instance only | OK |
+| `core::settings` | instance → newly selected organization defaults (`FOR SHARE`) | OK |
 | `platform webhooks` | `FOR UPDATE SKIP LOCKED` claim, deliveries | OK |
 | `server::transfer::import` | one destination row/table per statement inside the import transaction | OK |
 

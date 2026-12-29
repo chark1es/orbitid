@@ -1,4 +1,5 @@
 import {
+  Badge,
   Select,
   SelectContent,
   SelectItem,
@@ -6,6 +7,7 @@ import {
   SelectValue,
   cn,
 } from "@orbitid/ui";
+import { useLocalizations } from "../../../localization";
 import type { RoleOption } from "./types";
 import { usePortalClass } from "../../auth/_shared/appearance";
 
@@ -36,7 +38,7 @@ export function RoleSelect({
   className,
 }: RoleSelectProps) {
   const portalClass = usePortalClass();
-  const options = roles.length > 0 ? roles : [{ key: value, name: value }];
+  const { t } = useLocalizations();
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
       {label ? (
@@ -51,12 +53,13 @@ export function RoleSelect({
           aria-label={ariaLabel ?? label}
           className="w-full min-w-[7rem]"
         >
-          <SelectValue placeholder={value} />
+          <SelectValue>{roles.find((role) => role.key === value)?.name ?? value}</SelectValue>
         </SelectTrigger>
         <SelectContent className={portalClass()}>
-          {options.map((role) => (
-            <SelectItem key={role.key} value={role.key}>
+          {roles.map((role) => (
+            <SelectItem key={role.key} value={role.key} textValue={role.name}>
               {role.name}
+              {role.shared ? <Badge variant="secondary">{t("membershipRole__allOrganizations")}</Badge> : null}
             </SelectItem>
           ))}
         </SelectContent>

@@ -339,6 +339,7 @@ async fn role_and_permission_crud_helpers_commit_events_with_the_rows() {
         &mut tx,
         state,
         &orbitid_identity::rbac::CreateRoleInput {
+            organization_id: None,
             key: "app:helper".into(),
             name: "Helper".into(),
             description: None,
@@ -361,10 +362,11 @@ async fn role_and_permission_crud_helpers_commit_events_with_the_rows() {
         &mut tx,
         state,
         &role,
-        Some("Renamed"),
-        None,
-        None,
-        Some(&[]),
+        orbitid_identity::rbac::UpdateRoleInput {
+            name: Some("Renamed"),
+            permission_keys: Some(&[]),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();

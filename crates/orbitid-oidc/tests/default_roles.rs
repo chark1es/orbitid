@@ -14,6 +14,7 @@ async fn create_role(h: &Harness, key: &str) {
         &mut tx,
         h.state(),
         &orbitid_identity::rbac::CreateRoleInput {
+            organization_id: None,
             key: key.into(),
             name: key.into(),
             description: None,

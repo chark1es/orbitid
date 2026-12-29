@@ -14,7 +14,7 @@ use orbitid_core::resources::{
 };
 use orbitid_core::state::AppState;
 
-use crate::rbac::{role_by_key, role_by_key_on};
+use crate::rbac::role_by_key_on;
 use crate::serializers::{serialize_organization, verified_verification};
 
 pub use crate::rbac::{serialize_permission, serialize_role};
@@ -42,31 +42,8 @@ pub async fn serialize_organization_invitation(
     backend: bool,
     url: Option<&str>,
 ) -> Result<OrganizationInvitationJson> {
-    let role_name = role_by_key(state, &row.role_key)
-        .await?
-        .map(|role| role.name)
-        .unwrap_or_else(|| row.role_key.clone());
-    let org: Option<(String, Option<String>)> =
-        sqlx::query_as("SELECT name, image_url FROM organizations WHERE id = $1")
-            .bind(&row.organization_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    Ok(OrganizationInvitationJson {
-        object: "organization_invitation".into(),
-        id: row.id.clone(),
-        email_address: row.email.clone(),
-        organization_id: row.organization_id.clone(),
-        organization_name: org.as_ref().map(|(name, _)| name.clone()),
-        organization_image_url: org.and_then(|(_, image)| image),
-        role: row.role_key.clone(),
-        role_name,
-        status: effective_invitation_status(row),
-        public_metadata: row.public_metadata.0.clone(),
-        private_metadata: backend.then(|| row.private_metadata.0.clone()),
-        url: url.map(str::to_string),
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-    })
+    let mut conn = state.pool.acquire().await?;
+    serialize_organization_invitation_on(&mut conn, row, backend, url).await
 }
 
 /// [`serialize_organization_invitation`] on a caller-owned connection, for
@@ -79,6 +56,11 @@ pub async fn serialize_organization_invitation_on(
 ) -> Result<OrganizationInvitationJson> {
     let role_name = role_by_key_on(conn, &row.role_key)
         .await?
+        .filter(|role| {
+            role.organization_id
+                .as_ref()
+                .is_none_or(|id| id == &row.organization_id)
+        })
         .map(|role| role.name)
         .unwrap_or_else(|| row.role_key.clone());
     let org: Option<(String, Option<String>)> =
@@ -124,13 +106,18 @@ pub(crate) async fn serialize_invitation_page(
         return Ok(Vec::new());
     }
     let role_keys: Vec<String> = rows.iter().map(|row| row.role_key.clone()).collect();
-    let role_names: std::collections::HashMap<String, String> =
-        sqlx::query_as::<_, (String, String)>("SELECT key, name FROM roles WHERE key = ANY($1)")
-            .bind(&role_keys)
-            .fetch_all(&state.pool)
-            .await?
-            .into_iter()
-            .collect();
+    // Historical invitations retain their key even when the definition has
+    // moved to another organization or been deleted and recreated.
+    let role_names: std::collections::HashMap<_, _> =
+        sqlx::query_as::<_, (String, String, Option<String>)>(
+            "SELECT key, name, organization_id FROM roles WHERE key = ANY($1)",
+        )
+        .bind(&role_keys)
+        .fetch_all(&state.pool)
+        .await?
+        .into_iter()
+        .map(|(key, name, owner)| (key, (name, owner)))
+        .collect();
     let orgs = if let Some(org) = org {
         std::collections::HashMap::from([(
             org.id.clone(),
@@ -162,7 +149,8 @@ pub(crate) async fn serialize_invitation_page(
                 role: row.role_key.clone(),
                 role_name: role_names
                     .get(&row.role_key)
-                    .cloned()
+                    .filter(|(_, owner)| owner.as_ref().is_none_or(|id| id == &row.organization_id))
+                    .map(|(name, _)| name.clone())
                     .unwrap_or_else(|| row.role_key.clone()),
                 status: invitation_status_at(row, at),
                 public_metadata: row.public_metadata.0.clone(),

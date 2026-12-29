@@ -183,6 +183,7 @@ async fn insert_membership_on(
     if let Some(existing) = existing {
         return Ok((existing, false));
     }
+    crate::rbac::assert_organization_role_on(conn, organization_id, role_key, "role").await?;
     if check_capacity {
         assert_organization_capacity_on(conn, &org, false, lock).await?;
     }

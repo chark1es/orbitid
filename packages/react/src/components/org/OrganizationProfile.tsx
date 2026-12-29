@@ -138,6 +138,7 @@ function OrganizationProfileView({
       label: t("organizationProfile.navbar.members"),
       content: (
         <MembersSection
+          key={organization.id}
           organization={organization}
           scope={scope}
           roles={roles}

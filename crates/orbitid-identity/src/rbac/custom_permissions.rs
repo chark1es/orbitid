@@ -14,10 +14,37 @@ use super::roles::{
 #[derive(Debug, Clone, Default)]
 pub struct CreateRoleInput {
     pub key: String,
+    pub organization_id: Option<String>,
     pub name: String,
     pub description: Option<String>,
     pub is_creator_eligible: bool,
     pub permission_keys: Vec<String>,
+}
+
+async fn lock_role_organization(
+    conn: &mut sqlx::PgConnection,
+    key: &str,
+    org_id: &str,
+) -> Result<()> {
+    if !key.starts_with(super::ORG_KEY_PREFIX) {
+        return Err(invalid_organization(
+            "Only organization roles can be restricted to an organization",
+        ));
+    }
+    let found: Option<String> =
+        sqlx::query_scalar("SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE")
+            .bind(org_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    if found.is_none() {
+        return Err(invalid_organization("Organization not found"));
+    }
+    Ok(())
+}
+
+fn invalid_organization(message: &str) -> OrbitError {
+    OrbitError::unprocessable(error_codes::FORM_PARAM_VALUE_INVALID, message)
+        .with_meta(serde_json::json!({ "param_name": "organization_id" }))
 }
 
 /// Creates a custom role, its permission links and the `role.created` event in
@@ -28,7 +55,14 @@ pub async fn create_role_on(
     input: &CreateRoleInput,
 ) -> Result<RoleRow> {
     assert_custom_key(&input.key, "role")?;
-    assert_creator_eligible(&input.key, input.is_creator_eligible)?;
+    assert_creator_eligible(
+        &input.key,
+        input.organization_id.as_deref(),
+        input.is_creator_eligible,
+    )?;
+    if let Some(org_id) = &input.organization_id {
+        lock_role_organization(conn, &input.key, org_id).await?;
+    }
     if crate::rbac::role_by_key_on(conn, &input.key)
         .await?
         .is_some()
@@ -44,7 +78,7 @@ pub async fn create_role_on(
     let id = new_id(id_prefix::ROLE);
     let row = sqlx::query_as::<_, RoleRow>(
         "INSERT INTO roles (id, key, name, description, is_creator_eligible, is_system, \
-         created_at, updated_at) VALUES ($1,$2,$3,$4,$5,false,$6,$6) RETURNING *",
+         created_at, updated_at, organization_id) VALUES ($1,$2,$3,$4,$5,false,$6,$6,$7) RETURNING *",
     )
     .bind(&id)
     .bind(&input.key)
@@ -52,6 +86,7 @@ pub async fn create_role_on(
     .bind(input.description.clone().unwrap_or_default())
     .bind(input.is_creator_eligible)
     .bind(now_ms)
+    .bind(&input.organization_id)
     .fetch_one(&mut *conn)
     .await?;
     let ids: Vec<String> = requested.iter().map(|row| row.id.clone()).collect();
@@ -65,16 +100,23 @@ pub async fn create_role_on(
     Ok(fresh)
 }
 
+#[derive(Default)]
+pub struct UpdateRoleInput<'a> {
+    pub name: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub is_creator_eligible: Option<bool>,
+    pub permission_keys: Option<&'a [String]>,
+    /// Omitted preserves the current scope, explicit null shares the role.
+    pub organization_id: Option<Option<&'a str>>,
+}
+
 /// Updates a role's fields and/or permissions and emits `role.updated` in the
 /// caller's transaction. System roles cannot be modified.
 pub async fn update_role_on(
     conn: &mut sqlx::PgConnection,
     state: &AppState,
     role: &RoleRow,
-    name: Option<&str>,
-    description: Option<&str>,
-    is_creator_eligible: Option<bool>,
-    permission_keys: Option<&[String]>,
+    input: UpdateRoleInput<'_>,
 ) -> Result<RoleRow> {
     if role.is_system {
         return Err(OrbitError::forbidden(
@@ -82,26 +124,62 @@ pub async fn update_role_on(
             "System roles cannot be modified",
         ));
     }
-    if is_creator_eligible == Some(true) {
-        assert_creator_eligible(&role.key, true)?;
+    if let Some(Some(org_id)) = input.organization_id {
+        lock_role_organization(conn, &role.key, org_id).await?;
     }
-    if let Some(permissions) = permission_keys {
+    let role = sqlx::query_as::<_, RoleRow>("SELECT * FROM roles WHERE id = $1 FOR UPDATE")
+        .bind(&role.id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| OrbitError::not_found(error_codes::RESOURCE_NOT_FOUND, "Role not found"))?;
+    let organization_id = input
+        .organization_id
+        .unwrap_or(role.organization_id.as_deref());
+    let eligible = input
+        .is_creator_eligible
+        .unwrap_or(role.is_creator_eligible);
+    assert_creator_eligible(&role.key, organization_id, eligible)?;
+    if let Some(org_id) = organization_id.filter(|id| Some(*id) != role.organization_id.as_deref())
+    {
+        if super::roles::is_organization_default_on(conn, &role.key).await? {
+            return Err(invalid_organization(
+                "Choose another creator or default role before restricting this role",
+            ));
+        }
+        let used_elsewhere: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM organization_memberships WHERE role_key = $1 AND organization_id <> $2)
+                 OR EXISTS(SELECT 1 FROM organization_invitations WHERE role_key = $1 AND organization_id <> $2
+                           AND status = 'pending' AND (expires_at IS NULL OR expires_at > $3))",
+        )
+        .bind(&role.key)
+        .bind(org_id)
+        .bind(orbitid_core::http::now())
+        .fetch_one(&mut *conn)
+        .await?;
+        if used_elsewhere {
+            return Err(invalid_organization(
+                "Another organization has members or pending invitations using this role",
+            ));
+        }
+    }
+    if let Some(permissions) = input.permission_keys {
         let resolved = resolve_permissions_on(conn, permissions).await?;
         assert_permission_scopes(&role.key, &resolved)?;
     }
     sqlx::query(
-        "UPDATE roles SET name = $1, description = $2, is_creator_eligible = $3, updated_at = $4 \
-         WHERE id = $5",
+        "UPDATE roles SET name = $1, description = $2, is_creator_eligible = $3, \
+         updated_at = $4, organization_id = $5 WHERE id = $6",
     )
-    .bind(name.unwrap_or(&role.name))
-    .bind(description.unwrap_or(&role.description))
-    .bind(is_creator_eligible.unwrap_or(role.is_creator_eligible))
+    .bind(input.name.unwrap_or(&role.name))
+    .bind(input.description.unwrap_or(&role.description))
+    .bind(eligible)
     .bind(orbitid_core::http::now())
+    .bind(organization_id)
     .bind(&role.id)
     .execute(&mut *conn)
     .await?;
-    if let Some(permissions) = permission_keys {
-        set_role_permissions_on(conn, state, role, permissions).await?;
+    if let Some(permissions) = input.permission_keys {
+        set_role_permissions_on(conn, state, &role, permissions).await?;
     }
     let updated = sqlx::query_as::<_, RoleRow>("SELECT * FROM roles WHERE id = $1")
         .bind(&role.id)

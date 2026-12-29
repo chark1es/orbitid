@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { PaginatedList, PermissionJSON, RoleJSON } from "@orbitid/shared";
 import { toast } from "sonner";
+import { useAllOrganizations } from "../../lib/app-ownership";
 import { useShowOrganizations } from "../../lib/features";
-import { api, useApi } from "../../lib/api";
+import { api, apiAllPages, useApi } from "../../lib/api";
 import { useInstance } from "../../lib/instance";
 import { unwrapList } from "../_config/data";
 import { errorMessage, permissionFeature, permissionKeyError, roleKeyError } from "../_config/settings";
@@ -19,9 +21,23 @@ export function useRolesPermissions() {
   const [selectedScope, setScope] = useState<"app" | "org">("app");
   const scope = showOrganizations ? selectedScope : "app";
   const prefix = `${scope}:`;
-  const rolesQuery = useApi<PaginatedList<RoleJSON>>(["roles", scope], `/roles?limit=100&query=${encodeURIComponent(prefix)}`);
+  const client = useQueryClient();
+  const [organizationFilter, setOrganizationFilter] = useState("");
+  const organizationsQuery = useAllOrganizations(scope === "org");
+  const organizations = organizationsQuery.organizations;
+  const rolesPath = `/roles?query=${encodeURIComponent(prefix)}&order_by=key`;
+  const rolesQuery = useApi<PaginatedList<RoleJSON>>(["roles", scope], rolesPath, {
+    queryFn: ({ signal }) => apiAllPages<RoleJSON>(rolesPath, { signal }),
+  });
+  const refreshRoles = () => Promise.all([
+    client.invalidateQueries({ queryKey: ["roles"] }),
+    client.invalidateQueries({ queryKey: ["org-roles"] }),
+  ]);
   const permissionsQuery = useApi<PaginatedList<PermissionJSON>>(["permissions", scope], `/permissions?limit=100&query=${encodeURIComponent(prefix)}`);
-  const roles = unwrapList<RoleJSON>(rolesQuery.data).filter((role) => role.key.startsWith(prefix));
+  const catalog = unwrapList<RoleJSON>(rolesQuery.data).filter((role) => role.key.startsWith(prefix));
+  const roles = scope === "org" && organizationFilter
+    ? catalog.filter((role) => role.organization_id == null || role.organization_id === organizationFilter)
+    : catalog;
   const instance = useInstance();
   // The role new users hold in this scope: the instance default (`roles.defaultRole`, may be none) or the
   // organization member default (`organizations.defaultRole`).
@@ -44,12 +60,14 @@ export function useRolesPermissions() {
   }, {});
 
   const openCreateRole = () => {
-    setRoleForm({ ...EMPTY_ROLE, key: prefix });
+    setRoleForm({ ...EMPTY_ROLE, key: prefix, organizationId: organizationFilter || undefined });
     setRoleOpen(true);
   };
   const openEditRole = (role: RoleJSON) => {
     setRoleForm({
       id: role.id,
+      organizationId: role.organization_id ?? null,
+      initialOrganizationId: role.organization_id ?? null,
       key: role.key,
       name: role.name,
       description: role.description ?? "",
@@ -68,11 +86,13 @@ export function useRolesPermissions() {
   };
 
   const roleErrors: string[] = [];
-  const keyError = roleKeyError(roleForm.key);
+  // Existing keys are immutable and may use additional segments accepted by the API.
+  const keyError = roleForm.id ? null : roleKeyError(roleForm.key);
   if (keyError) roleErrors.push(keyError);
   if (!roleForm.key.startsWith(prefix)) roleErrors.push(`Use a ${prefix} key for this scope.`);
   if (!roleForm.name.trim()) roleErrors.push("Role name is required.");
-  if (roles.some((role) => role.key === roleForm.key.trim() && role.id !== roleForm.id)) roleErrors.push("A role with this key already exists.");
+  if (scope === "org" && roleForm.organizationId === undefined) roleErrors.push("Choose where this role is available.");
+  if (catalog.some((role) => role.key === roleForm.key.trim() && role.id !== roleForm.id)) roleErrors.push("A role with this key already exists.");
 
   const permissionErrors: string[] = [];
   const permissionError = permissionKeyError(permissionForm.key);
@@ -90,11 +110,15 @@ export function useRolesPermissions() {
         key: roleForm.key.trim(),
         name: roleForm.name.trim(),
         description: roleForm.description.trim(),
-        is_creator_eligible: scope === "org" && roleForm.creatorEligible,
+        // A stale edit of the name or permissions must not re-share a role.
+        organization_id: scope === "org" && roleForm.organizationId !== roleForm.initialOrganizationId
+          ? roleForm.organizationId
+          : undefined,
+        is_creator_eligible: scope === "org" && roleForm.organizationId === null && roleForm.creatorEligible,
         permissions: roleForm.permissionKeys,
       };
       await api(roleForm.id ? "PATCH" : "POST", roleForm.id ? `/roles/${roleForm.id}` : "/roles", body);
-      await rolesQuery.refetch();
+      await refreshRoles();
       toast.success(roleForm.id ? "Role updated" : "Role created");
       setRoleOpen(false);
     } catch (error) {
@@ -126,7 +150,7 @@ export function useRolesPermissions() {
     try {
       if (deleteRole) {
         await api("DELETE", `/roles/${deleteRole.id}`);
-        await rolesQuery.refetch();
+        await refreshRoles();
         toast.success("Role deleted");
         setDeleteRole(null);
       } else if (deletePermission) {
@@ -171,6 +195,10 @@ export function useRolesPermissions() {
     scope,
     prefix,
     rolesQuery,
+    organizations,
+    organizationsQuery,
+    organizationFilter,
+    setOrganizationFilter,
     permissionsQuery,
     roles,
     permissions,

@@ -1,4 +1,5 @@
 import { useRef, useState, type ChangeEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import {
   Button,
@@ -10,6 +11,7 @@ import { ImagePlus, Loader2, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { OrganizationJSON } from "@orbitid/shared";
 import { api } from "../../lib/api";
+import { deleteOrganization } from "../../lib/organizations";
 import { errorMessage } from "../../lib/errors";
 import { uploadOrganizationLogo } from "../../lib/uploads";
 import { billingPortalUrlError, billingPortalUrlValue } from "../../lib/billing";
@@ -19,6 +21,7 @@ import { Panel, Section } from "../shared/section";
 
 export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJSON; onChanged: () => void }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [name, setName] = useState(org.name);
   const [slug, setSlug] = useState(org.slug);
   const [maxMemberships, setMaxMemberships] = useState(String(org.max_allowed_memberships));
@@ -76,10 +79,10 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
     }
   }
 
-  async function deleteOrganization() {
+  async function handleDelete() {
     setDeleting(true);
     try {
-      await api("DELETE", `/organizations/${org.id}`);
+      await deleteOrganization(queryClient, org.id);
       toast.success("Organization deleted");
       navigate("/organizations", { replace: true });
     } catch (error) {
@@ -176,7 +179,7 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
 
       <Section
         title="Danger zone"
-        description="Deleting an organization removes memberships, invitations and domains permanently."
+        description="Deleting an organization permanently removes its memberships, invitations, domains and organization-specific roles."
       >
         <Panel className="border-signal/40 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -197,11 +200,11 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title="Delete this organization permanently?"
-        description={`${org.name} and every membership, invitation and domain will be removed.`}
+        description={`${org.name} and its memberships, invitations, domains and organization-specific roles will be deleted.`}
         confirmLabel="Delete organization"
         destructive
         pending={deleting}
-        onConfirm={() => void deleteOrganization()}
+        onConfirm={() => void handleDelete()}
       />
     </div>
   );

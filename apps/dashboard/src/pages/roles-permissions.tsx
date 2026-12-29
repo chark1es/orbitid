@@ -58,6 +58,7 @@ export default function Page() {
 
       {scope === "app" ? <DefaultRoleField roles={roles} current={defaultRoleKey} loading={rolesQuery.isLoading || instanceLoading} /> : null}
 
+      {scope === "org" && ctl.organizationsQuery.error ? <ErrorAlert error={errorMessage(ctl.organizationsQuery.error)} onRetry={() => void ctl.organizationsQuery.refetch()} /> : null}
       {rolesQuery.error ? <ErrorAlert error={errorMessage(rolesQuery.error)} onRetry={() => void rolesQuery.refetch()} /> : null}
       {permissionsQuery.error ? <ErrorAlert error={errorMessage(permissionsQuery.error)} onRetry={() => void permissionsQuery.refetch()} /> : null}
 

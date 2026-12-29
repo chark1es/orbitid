@@ -1,7 +1,7 @@
 # Roles and permissions
 
-OrbitID has two role namespaces. They are separated by the role **key prefix**, which is the single source of truth
-for a role's scope — there is no column that can drift from it.
+The **key prefix** determines whether a role belongs to a membership or a user. For membership roles,
+`organization_id` determines where the role can be assigned.
 
 | Scope | Key prefix | Assigned to | Stored on | Claims |
 | --- | --- | --- | --- | --- |
@@ -14,6 +14,24 @@ entries, and the two system roles `org:admin` / `org:member` cannot be edited, d
 Which OAuth applications a user may sign in to is a separate rule, not a role or permission: an application owned
 by an organization is open to that organization's members and to users an operator granted access to it. See
 [APP_ACCESS.md](APP_ACCESS.md).
+
+## Organization role availability
+
+In **Roles & permissions**, set **Role scope** to **Organization**. Filter by an organization to see its
+local and shared roles. When creating or editing a role, choose one organization under **Available in**
+or select **All organizations**. Shared roles carry that badge in the role list and assignment menus.
+Every organization has access to the built-in Admin and Member roles. Sharing a role definition does
+not assign it to anyone.
+
+- `POST /v1/roles` accepts an `organization_id` for an `org:` role. A null or omitted ID makes it shared.
+  Role keys remain unique across the instance. The backend SDK accepts `organizationId`.
+- `PATCH /v1/roles/{id}` preserves availability when the field is omitted. Set it to an organization ID
+  to restrict the role or to `null` to share it. Move any memberships and pending invitations in other
+  organizations to another role first. Only shared roles can be creator eligible or used as organization defaults.
+- `GET /v1/organizations/{id}/roles` and `GET /v1/client/organizations/{id}/roles` return only roles
+  available in that organization. The operator catalog at `GET /v1/roles` includes all definitions.
+- Deleting an organization removes its local roles and leaves shared roles intact. Webhook consumers
+  should remove those local roles on `organization.deleted`. The cascade sends no separate `role.deleted` events.
 
 ## Seeded organization permissions
 
@@ -36,7 +54,7 @@ example `{ "key": "org:billing", "name": "Billing", "permissions": ["org:sys_bil
 
 ```http
 POST /v1/roles
-{ "key": "org:billing", "name": "Billing", "permissions": ["org:sys_memberships:read"] }
+{ "key": "org:billing", "name": "Billing", "organization_id": "org_acme", "permissions": ["org:sys_memberships:read"] }
 
 POST /v1/roles
 { "key": "app:support", "name": "Support" }
@@ -52,8 +70,8 @@ A permission attached to a role must live in the same namespace as the role: att
 `org:billing` answers `422 form_param_value_invalid`. `GET /v1/roles` and `GET /v1/permissions` report `scope` on
 every object.
 
-`is_creator_eligible` and the `organizations.creatorRole` / `organizations.defaultRole` settings apply to organization
-roles only; a save naming an `app:` key there is refused.
+`is_creator_eligible` and the `organizations.creatorRole` / `organizations.defaultRole` settings apply only to
+shared organization roles.
 
 ## Assigning roles
 
@@ -209,6 +227,7 @@ wildcard) and are never parsed into SQL or a route, so a hyphen is only a charac
 | Key without `org:`/`app:`, uppercase, or with a reserved `sys_` prefix | `422 form_param_format_invalid`, `meta.param_name = "key"` |
 | Permission from the other namespace | `422 form_param_value_invalid`, `meta.param_name = "permissions"` (checked **before** any insert/update, so nothing is half-written) |
 | `is_creator_eligible` on an `app:` role | `422 form_param_value_invalid`, `meta.param_name = "is_creator_eligible"` |
+| Role owned by another organization on a membership or invitation | `422 org_role_not_found`, `meta.param_name = "role"` |
 | Instance role on a membership/invitation | `422 form_param_value_invalid`, `meta.param_name = "role"` |
 | Instance role that does not exist, or a system role | `422` (`org_role_not_found` / `form_param_value_invalid`) |
 | `organizations.creatorRole` / `defaultRole` naming a missing or `app:` role | `422` (`org_role_not_found` / `form_param_format_invalid`), `meta.param_name = "organizations.creatorRole"` |

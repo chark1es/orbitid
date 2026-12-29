@@ -284,7 +284,20 @@ async fn existing_drizzle_database_is_baselined() {
     let db = EphemeralDb::create_empty().await;
     apply_drizzle(&db.url, 10).await;
     let pool = pool(&db.url).await;
+    sqlx::query(
+        "INSERT INTO roles (id, key, name, created_at, updated_at)
+         VALUES ('role_legacy', 'org:legacy', 'Legacy', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     db::run_migrations(&pool).await.unwrap();
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT organization_id FROM roles WHERE id = 'role_legacy'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(owner, None);
     let versions: Vec<i64> =
         sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
             .fetch_all(&pool)
@@ -292,7 +305,7 @@ async fn existing_drizzle_database_is_baselined() {
             .unwrap();
     assert_eq!(
         versions,
-        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     );
     assert!(tables(&pool)
         .await
@@ -418,7 +431,7 @@ async fn concurrent_starts_on_a_fresh_database_all_succeed() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(versions, 23);
+    assert_eq!(versions, 24);
     pool.close().await;
 }
 

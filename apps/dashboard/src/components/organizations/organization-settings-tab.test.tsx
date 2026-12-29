@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, Routes } from "react-router-dom";
@@ -63,6 +64,7 @@ describe("organization settings tab", () => {
   });
 
   it("deletes the organization only after the confirmation", async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     const { calls } = renderTab();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete organization" }));
@@ -74,6 +76,8 @@ describe("organization settings tab", () => {
 
     await waitFor(() => {
       expect(calls.some((call) => call.method === "DELETE" && call.url.endsWith("/v1/organizations/org_1"))).toBe(true);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["roles"] });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["organizations"] });
     });
     expect(await screen.findByText("Organization list")).toBeTruthy();
   });

@@ -7,11 +7,11 @@ use sqlx::{PgConnection, PgPool};
 use tokio::task::JoinHandle;
 
 use crate::crypto;
-use crate::error::{OrbitError, Result};
+use crate::error::{error_codes, OrbitError, Result};
 use crate::settings::policy::{
     assert_settings_update_usable, normalize_settings, DeliveryEnvironment,
 };
-use crate::settings::types::InstanceSettings;
+use crate::settings::types::{InstanceSettings, OrganizationsSettings};
 
 use super::migration::{parse_settings, rescue_sessions_from_legacy_default};
 use super::*;
@@ -154,6 +154,38 @@ async fn lock_instance(
         .fetch_optional(&mut *conn)
         .await?
         .ok_or_else(|| OrbitError::internal("Could not initialize instance settings"))
+}
+
+/// Keep newly selected organization defaults shared through the settings
+/// commit. A concurrent restriction or deletion takes FOR UPDATE on the role
+/// and checks the persisted defaults after acquiring that lock.
+async fn lock_organization_defaults(
+    conn: &mut PgConnection,
+    previous: &OrganizationsSettings,
+    next: &OrganizationsSettings,
+) -> Result<()> {
+    for (field, old, key) in [
+        ("creatorRole", &previous.creator_role, &next.creator_role),
+        ("defaultRole", &previous.default_role, &next.default_role),
+    ] {
+        if old == key {
+            continue;
+        }
+        let found: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM roles WHERE key = $1 AND organization_id IS NULL FOR SHARE",
+        )
+        .bind(key)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if found.is_none() {
+            return Err(OrbitError::unprocessable(
+                error_codes::ORG_ROLE_NOT_FOUND,
+                format!("organizations.{field} names a role unavailable to all organizations. Choose a shared role."),
+            )
+            .with_meta(serde_json::json!({ "param_name": format!("organizations.{field}") })));
+        }
+    }
+    Ok(())
 }
 
 impl SettingsStore {
@@ -314,6 +346,7 @@ impl SettingsStore {
             normalize_settings(&mut served);
             assert_settings_update_usable(&mut served, &self.node_env, &self.env, Some(&stored))?;
 
+            lock_organization_defaults(&mut tx, &stored.organizations, &next.organizations).await?;
             let tree = sealed_tree(&self.encryption_key, &next);
             // The row lock is already held; incrementing the revision in the same
             // statement is what makes the commit's version strictly greater than

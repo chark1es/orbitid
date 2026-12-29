@@ -4,8 +4,8 @@
 //!
 //! Rank, low to high:
 //!
-//! 1. `instance` (the settings row; always alone, never combined with domain
-//!    rows)
+//! 1. `instance` (settings writers then take rank 10 shared locks on newly
+//!    selected organization defaults)
 //! 2. `clients`, ascending `id`
 //! 3. `users`, then the rows a user owns (`email_addresses`, `phone_numbers`,
 //!    `external_accounts`, `trusted_devices`, `passkeys`, `api_keys`),

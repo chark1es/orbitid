@@ -322,8 +322,9 @@ async fn custom_key_syntax_matches_the_ts_validator() {
     ] {
         assert!(assert_custom_key(key, "role").is_err(), "{key}");
     }
-    assert!(assert_creator_eligible("app:support", true).is_err());
-    assert!(assert_creator_eligible("org:owner", true).is_ok());
+    assert!(assert_creator_eligible("app:support", None, true).is_err());
+    assert!(assert_creator_eligible("org:owner", None, true).is_ok());
+    assert!(assert_creator_eligible("org:owner", Some("org_1"), true).is_err());
 }
 
 #[tokio::test]
