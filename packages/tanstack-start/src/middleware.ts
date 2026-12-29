@@ -1,3 +1,4 @@
+import { COOKIES } from "@orbitid/shared";
 import { createMiddleware, type RequestMiddlewareAfterServer } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { satisfiesProtectChecks, type AuthObject, type ProtectParams } from "./auth-state";
@@ -7,6 +8,7 @@ import { rememberRequest } from "./request-state";
 import { getAuth } from "./server-auth";
 import { resolveRequestAuthState } from "./resolve";
 import {
+  HANDSHAKE_API_TRANSIENT,
   completeHandshake,
   handshakeUnavailableFor,
   hasHandshakeMarker,
@@ -28,8 +30,6 @@ export interface ContentSecurityPolicyOptions {
 export type ContentSecurityPolicy = string | ContentSecurityPolicyOptions;
 
 export interface OrbitIdMiddlewareOptions extends ServerEnvOverrides {
-  /** Consumed by `orbitIdClient()` in server helpers, not by the middleware itself. */
-  secretKey?: string;
   debug?: boolean;
   contentSecurityPolicy?: ContentSecurityPolicy;
   /**
@@ -167,12 +167,14 @@ export function orbitIdMiddleware(
         const completed = await completeHandshake(request, env, handshake);
         if (completed) return completed.response;
       } else if (canHandshake && request.method === "GET" && hasHandshakeMarker(request)
-        && new URL(request.url).searchParams.get("__orbit_handshake") === "transient") {
+        && new URL(request.url).searchParams.get(COOKIES.handshake) === HANDSHAKE_API_TRANSIENT) {
         // Preserve the JSON outage response without accepting tokens or issuing redirects on fetches.
         return handshakeUnavailableFor(request, request.url);
       }
 
-      let state = await resolveRequestAuthState(request.headers, request.url, env);
+      // An RPC URL can include serialized arguments and is never a useful browser return destination.
+      const returnUrl = handlerType === "serverFn" ? new URL("/", request.url).href : request.url;
+      let state = await resolveRequestAuthState(request.headers, returnUrl, env);
       if (options.debug) {
         console.debug(`[orbitid] ${request.method} ${pathname} → ${state.status}`, state.reason ?? "");
       }
@@ -187,10 +189,10 @@ export function orbitIdMiddleware(
         }
       }
 
-      rememberRequest(request, { state, env });
+      rememberRequest(request, state, env);
       const auth = await getAuth(request);
       if (handler) {
-        const location = (target: string, back = request.url) =>
+        const location = (target: string, back = returnUrl) =>
           redirectResponse(buildAuthUrl(toAbsoluteUrl(target, request.url), back));
         const middlewareAuth: MiddlewareAuthObject = {
           ...auth,

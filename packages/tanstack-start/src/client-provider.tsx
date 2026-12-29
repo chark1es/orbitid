@@ -22,8 +22,8 @@ export type ClientOrbitIDProviderProps = Omit<
   afterSignInUrl?: string;
   /** Deprecated alias for `signUpFallbackRedirectUrl`. */
   afterSignUpUrl?: string;
-  /** Hydration snapshot returned by initialAuthState() in the root loader. */
   apiUrl?: string;
+  /** Hydration snapshot returned by initialAuthState() in the root loader. */
   initialState?: InitialAuthState;
 };
 

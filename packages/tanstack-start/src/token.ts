@@ -10,13 +10,7 @@ import {
 import type { SessionClaims } from "@orbitid/shared";
 import { stripTrailingSlash } from "./public-env";
 
-/**
- * Offline verification of OrbitID session JWTs (`__session`).
- *
- * Mirrors what `@orbitid/backend#verifyToken` does, kept local (jose only) so the Start
- * middleware stays edge-compatible and does not import the Node-flavoured backend SDK.
- */
-
+/** Local session JWT verification with a configured key or a cached remote JWKS. */
 export type JwtKey = string | Uint8Array | KeyLike;
 
 export interface VerifySessionTokenOptions {

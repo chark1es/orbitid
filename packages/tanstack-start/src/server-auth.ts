@@ -1,15 +1,17 @@
 import { getRequest, setResponseHeader } from "@tanstack/react-start/server";
 import { createAuthObject, redirectTo, toInitialAuthState, type AuthObject, type InitialAuthState } from "./auth-state";
 import { clientFor } from "./backend-client";
-import { getServerEnv, toAbsoluteUrl } from "./env";
+import { toAbsoluteUrl } from "./env";
 import { buildAuthUrl } from "./public-env";
-import { requestState } from "./request-state";
+import { requestContext, requestEnv } from "./request-state";
 
 export type { AuthObject, AuthStatus, InitialAuthState, ProtectParams } from "./auth-state";
 
 /** Accept a Fetch Request, including requests outside Start's middleware pipeline. */
 export async function getAuth(request: Request): Promise<AuthObject> {
-  const { state, env } = await requestState(request);
+  const context = requestContext(request);
+  const { env } = context;
+  const state = await context.state;
   return createAuthObject({
     ...state,
     env,
@@ -34,14 +36,16 @@ export async function auth(): Promise<AuthObject> {
 /** Only the snapshot should cross a loader or server function boundary. */
 export async function initialAuthState(): Promise<InitialAuthState> {
   const session = await auth();
-  const { state } = await requestState(getRequest());
+  const state = await requestContext(getRequest()).state;
   return toInitialAuthState(session, state.status, state.reason);
 }
 
 export function redirectToSignIn(opts: { returnBackUrl?: string } = {}): never {
-  redirectTo(buildAuthUrl(toAbsoluteUrl(getServerEnv().signInUrl, getRequest().url), opts.returnBackUrl));
+  const request = getRequest();
+  redirectTo(buildAuthUrl(toAbsoluteUrl(requestEnv(request).signInUrl, request.url), opts.returnBackUrl));
 }
 
 export function redirectToSignUp(opts: { returnBackUrl?: string } = {}): never {
-  redirectTo(buildAuthUrl(toAbsoluteUrl(getServerEnv().signUpUrl, getRequest().url), opts.returnBackUrl));
+  const request = getRequest();
+  redirectTo(buildAuthUrl(toAbsoluteUrl(requestEnv(request).signUpUrl, request.url), opts.returnBackUrl));
 }

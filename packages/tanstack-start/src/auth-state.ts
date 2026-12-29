@@ -5,7 +5,6 @@ import type {
   SessionClaims,
 } from "@orbitid/shared";
 import { toAbsoluteUrl, type ResolvedServerEnv } from "./env";
-
 import type { AUTH_REASONS, AuthStatus } from "./status";
 import { buildAuthUrl } from "./public-env";
 
@@ -49,14 +48,7 @@ export interface AuthObject extends BaseAuthObject {
   redirectToSignUp: (opts?: { returnBackUrl?: string }) => never;
 }
 
-export interface CreateAuthObjectParams {
-  claims: SessionClaims | null;
-  token: string | null;
-  status: AuthStatus;
-  reason?: AuthReason;
-  message?: string;
-  /** Absolute URL of the current request (for `redirect_url`). */
-  url: string;
+export interface CreateAuthObjectParams extends RequestAuthState {
   env: ResolvedServerEnv;
   /** Overrides the default `__session` token, e.g. for custom JWT templates. */
   getTokenOverride?: (opts?: { template?: string }) => Promise<string | null>;

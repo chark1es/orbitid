@@ -96,3 +96,23 @@ describe("buildAuthUrl", () => {
     expect(buildAuthUrl("/sign-in")).toBe("/sign-in");
   });
 });
+
+describe("Start environment boundaries", () => {
+  it("uses runtime server overrides for backend calls and JWKS while keeping the public handshake origin", () => {
+    process.env.VITE_ORBITID_PUBLISHABLE_KEY = encodePublishableKey("https://issuer.test");
+    process.env.VITE_ORBITID_API_URL = "https://public.test/";
+    process.env.ORBITID_API_URL = "https://backend.internal/";
+    process.env.ORBITID_SECRET_KEY = "sk_test_secret";
+    process.env.ORBITID_AUTHORIZED_PARTIES = "https://app.test/, https://admin.test";
+    expect(getServerEnv()).toMatchObject({
+      apiUrl: "https://backend.internal",
+      jwksUrl: "https://backend.internal/.well-known/jwks.json",
+      frontendApiUrl: "https://public.test",
+      issuer: "https://issuer.test",
+      authorizedParties: ["https://app.test", "https://admin.test"],
+    });
+    expect(getPublicEnv().apiUrl).toBe("https://public.test");
+    expect(getPublicEnv()).not.toHaveProperty("secretKey");
+    expect(getPublicEnv()).not.toHaveProperty("authorizedParties");
+  });
+});
