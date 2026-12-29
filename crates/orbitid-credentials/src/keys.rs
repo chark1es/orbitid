@@ -264,15 +264,27 @@ pub async fn verification_keys(state: &AppState) -> Result<Vec<Value>> {
     visible_keys(state, false).await
 }
 
+/// Only a completely empty installation can bootstrap its first signing key.
+pub fn validate_active_signer(rows: &[SigningKeyRow]) -> Result<()> {
+    if !rows.is_empty() && rows.iter().filter(|row| row.active).count() != 1 {
+        return Err(OrbitError::internal(
+            "A nonempty signing key set must contain exactly one active signer",
+        ));
+    }
+    Ok(())
+}
+
 /// Boot-time guard: active and staged keys must decrypt with the configured
 /// encryption key. Runs before the server accepts traffic.
 pub async fn assert_signing_keys_readable(state: &AppState) -> Result<()> {
-    let rows = sqlx::query_as::<_, SigningKeyRow>(
-        "SELECT * FROM signing_keys WHERE active OR activate_at IS NOT NULL",
-    )
-    .fetch_all(&state.pool)
-    .await?;
-    for row in rows {
+    let rows = sqlx::query_as::<_, SigningKeyRow>("SELECT * FROM signing_keys")
+        .fetch_all(&state.pool)
+        .await?;
+    validate_active_signer(&rows)?;
+    for row in rows
+        .into_iter()
+        .filter(|row| row.active || row.activate_at.is_some())
+    {
         if let Err(cause) = validate_imported_key(&state.env.encryption_key, &row) {
             return Err(OrbitError::internal(format!(
                 "Cannot decrypt signing key \"{}\" with the configured ORBITID_ENCRYPTION_KEY. {} ({})",

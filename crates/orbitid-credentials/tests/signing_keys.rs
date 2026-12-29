@@ -387,4 +387,5 @@ async fn emergency_withdrawal_cannot_resurrect_a_cached_key() {
     .await
     .unwrap();
     assert!(get_active_signing_key(state).await.is_err());
+    assert!(assert_signing_keys_readable(state).await.is_err());
 }

@@ -190,6 +190,8 @@ async fn import_into(
             .fetch_all(&mut *tx)
             .await
             .map_err(db)?;
+    orbitid_credentials::keys::validate_active_signer(&keys)
+        .map_err(|error| format!("Cannot import signing keys: {}", error.message))?;
     for row in &keys {
         orbitid_credentials::keys::validate_imported_key(encryption_key, row)
             .map_err(|error| format!("Cannot import signing key {}: {}", row.kid, error.message))?;

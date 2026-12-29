@@ -1173,3 +1173,35 @@ async fn an_export_from_before_role_ownership_imports_roles_first() {
     assert_eq!(owner, None);
     let _ = tokio::fs::remove_file(&exported).await;
 }
+
+#[tokio::test]
+async fn restore_without_an_active_signing_key_rolls_back() {
+    let source_db = EphemeralDb::create().await.unwrap();
+    let target_db = EphemeralDb::create().await.unwrap();
+    let source = state(&source_db.url).await;
+    let target = state(&target_db.url).await;
+    orbitid_credentials::get_active_signing_key(&source)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE signing_keys SET active = false WHERE active")
+        .execute(&source.pool)
+        .await
+        .unwrap();
+    let path = temp_file();
+    export_database(&source, &path.to_string_lossy(), &|_| {})
+        .await
+        .unwrap();
+    let error = import_database(&target, &path.to_string_lossy(), false, false, &|_| {})
+        .await
+        .unwrap_err();
+    assert!(error.contains("exactly one active signer"), "{error}");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM signing_keys")
+        .fetch_one(&target.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    orbitid_credentials::assert_signing_keys_readable(&target)
+        .await
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+}
