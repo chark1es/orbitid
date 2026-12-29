@@ -1206,6 +1206,8 @@ async fn restore_with_an_invalid_signing_key_set_rolls_back() {
     for (field, value, expected) in [
         ("active", json!(false), "exactly one active signer"),
         ("alg", json!("ES256"), "Invalid RS256 signing key"),
+        // A modern export must obey the lifecycle constraint even when its new columns are null.
+        ("rotated_at", json!(1), "signing_keys_active_state"),
     ] {
         document.rows.clone_from(&original);
         let key = document

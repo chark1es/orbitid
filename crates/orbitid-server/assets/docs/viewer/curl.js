@@ -53,8 +53,13 @@ export function curlFor(operation, path, method) {
   var security = operation.security || [];
   var scheme = security.length && security[0] ? Object.keys(security[0])[0] : null;
   var lines = ["curl -X " + method.toUpperCase() + " " + shellQuote(url)];
-  if (scheme === "SecretKey" || scheme === "MachineSecret") {
-    lines.push("  -H " + shellQuote("Authorization: Bearer " + (scheme === "SecretKey" ? "sk_live_..." : "mk_...")));
+  if (scheme === "MachineSecret") {
+    // HTTP Basic alone requests a token with default settings.
+    lines.push("  -u " + shellQuote("<machine_id>:<machine_secret>"));
+    return lines.join(" \\\n");
+  }
+  if (scheme === "SecretKey") {
+    lines.push("  -H " + shellQuote("Authorization: Bearer sk_live_..."));
   } else if (scheme === "SessionToken") {
     lines.push("  -H " + shellQuote("Authorization: Bearer <session jwt>"));
   } else if (scheme === "OAuth2") {

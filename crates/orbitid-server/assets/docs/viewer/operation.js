@@ -15,7 +15,8 @@ function securityChips(operation) {
   security.forEach(function (requirement) {
     var names = Object.keys(requirement);
     if (!names.length) {
-      chips.push(el("span", { class: "chip", "data-kind": "none" }, [el("span", { class: "dot" }), "public"]));
+      var bodyAuth = operation["x-body-authentication"];
+      chips.push(el("span", { class: "chip", "data-kind": bodyAuth ? "backend" : "none" }, [el("span", { class: "dot" }), bodyAuth || "public"]));
       return;
     }
     names.forEach(function (name) {

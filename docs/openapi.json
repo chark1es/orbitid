@@ -20321,11 +20321,12 @@
         ],
         "summary": "Mint a machine token with client credentials",
         "operationId": "machineClientCredentials",
-        "description": "`client_credentials` grant for a machine: `machine_id` + `machine_secret` (body or HTTP Basic). Equivalent to `POST /v1/m2m/tokens` without the secret key, so a machine can mint its own tokens. HTTP 429 uses the OrbitID error envelope and includes Retry-After. HTTP Basic alone with an empty body uses the default token settings.",
+        "description": "Send the machine ID and secret together using HTTP Basic or the machine_id and machine_secret body fields. Credentials are required. Use only one method. With HTTP Basic, omit the body for default token settings. HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [
           {
             "MachineSecret": []
-          }
+          },
+          {}
         ],
         "requestBody": {
           "required": false,
@@ -20421,7 +20422,8 @@
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
-        }
+        },
+        "x-body-authentication": "Machine ID and secret in the request body"
       }
     },
     "/v1/oauth_applications": {
@@ -27230,9 +27232,8 @@
       },
       "MachineSecret": {
         "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "mk_...",
-        "description": "Machine secret from `POST /v1/m2m/machines`. Only `/oauth/m2m/token` accepts it."
+        "scheme": "basic",
+        "description": "Use the machine ID as the username and its secret as the password. Only /oauth/m2m/token accepts these credentials."
       }
     }
   }

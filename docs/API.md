@@ -136,7 +136,8 @@ Every JSON endpoint answers errors with the same envelope:
 | 429 | Rate limited; see `Retry-After`. |
 
 OAuth protocol endpoints (`/oauth/token`, `/oauth/revoke`, `/oauth/introspect`, `/oauth/m2m/token`) use the OAuth
-error shape instead: `{ "error": "invalid_request", "error_description": "..." }`.
+error shape `{ "error": "invalid_request", "error_description": "..." }`. HTTP 429 uses the standard OrbitID
+error envelope and includes a `Retry-After` header.
 
 ### Pagination
 
