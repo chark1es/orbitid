@@ -121,3 +121,30 @@ describe("user identifiers tab", () => {
     expect(calls.some((call) => call.method !== "GET")).toBe(false);
   });
 });
+
+it("retains the user draft and clears the server error on a successful retry", async () => {
+  let attempts = 0;
+  const calls = mockApi({ handle: (call) => {
+    if (call.method === "POST" && call.url.endsWith("/v1/users") && ++attempts === 1) {
+      return Response.json({ errors: [{ long_message: "Email already taken" }] }, { status: 422 });
+    }
+  } });
+  let closed = false;
+  renderPage(<CreateUserDialog open onOpenChange={(open) => { closed = !open; }} />);
+  await screen.findByText("(required)");
+  const email = screen.getByLabelText(/Email address/) as HTMLInputElement;
+  const button = screen.getByRole("button", { name: "Create user" });
+  expect(button.closest("form")).toBe(email.form);
+  fireEvent.change(email, { target: { value: "taken@example.com" } });
+  fireEvent.submit(email.form!);
+  expect(await screen.findByText(/Email already taken/)).toBeTruthy();
+  expect(email.value).toBe("taken@example.com");
+  expect(closed).toBe(false);
+  fireEvent.change(email, { target: { value: "new@example.com" } });
+  fireEvent.click(button);
+  await waitFor(() => expect(closed).toBe(true));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(calls.filter((call) => call.method === "POST").map((call) => call.body)).toEqual([
+    { email_address: ["taken@example.com"] }, { email_address: ["new@example.com"] },
+  ]);
+});
