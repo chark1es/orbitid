@@ -301,6 +301,55 @@ describe("users table", () => {
     );
   });
 
+  it("retains selected ids on refetch and clears them while the next page keeps previous rows", async () => {
+    const other = { ...USER, id: "user_2", first_name: "Grace", last_name: "Hopper" };
+    let firstPage = [USER, other];
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    const requests: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (!url.includes("/v1/users?")) return Response.json({});
+      requests.push(url);
+      if (url.includes("offset=20")) return pending;
+      return Response.json({ data: firstPage, total_count: 42 });
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <TestRouter initialEntries={["/users?order_by=-username&mfa=true"]}>
+          <UsersPage />
+        </TestRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Ada Lovelace" }));
+    const all = () => screen.getByRole("checkbox", { name: "Select all users on this page" });
+    expect(all().getAttribute("aria-checked")).toBe("mixed");
+    firstPage = [other, { ...USER, first_name: "Augusta" }];
+    await client.invalidateQueries({ queryKey: ["users"] });
+    expect((await screen.findByRole("checkbox", { name: "Select Augusta Lovelace" })).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(all());
+    expect(screen.getByText("2 selected")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(requests.at(-1)).toContain("offset=20"));
+    expect(requests.at(-1)).toContain("order_by=-username");
+    expect(requests.at(-1)).toContain("mfa=true");
+    expect(screen.getByText("Augusta Lovelace")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+    expect(all().getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByText("Showing 21–40 of 42")).toBeTruthy();
+    finish(Response.json({ data: [other], total_count: 42 }));
+    await waitFor(() => expect(screen.queryByText("Augusta Lovelace")).toBeNull());
+    expect(all().getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(screen.getByRole("button", { name: "Sort by Username" }));
+    await waitFor(() => expect(requests.at(-1)).toContain("order_by=username"));
+    expect(requests.at(-1)).toContain("offset=0");
+    expect(screen.getByText("Showing 1–20 of 42")).toBeTruthy();
+  });
+
   it("confirms a bulk delete against the selected user", async () => {
     sessionStorage.setItem("orbitid.apiUrl", "http://localhost:4000");
     const methods: string[] = [];

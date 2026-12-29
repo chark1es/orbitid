@@ -1,4 +1,5 @@
-import { useCallback } from "react";
+import { functionalUpdate, type OnChangeFn, type SortingState } from "@tanstack/react-table";
+import { useCallback, useMemo } from "react";
 import { useSearchParams } from "./use-search-params";
 import { tableValues, type TableStateOptions } from "./table-search";
 
@@ -13,7 +14,13 @@ export function useTableState(options: TableStateOptions = {}) {
   const defaultLimit = options.limit ?? 20;
   const defaultOrderBy = options.orderBy ?? "-created_at";
 
-  const { page, limit, query, orderBy, filters } = tableValues(searchParams, options);
+  const { page, limit, query, orderBy, filters } = useMemo(
+    () => tableValues(searchParams, { limit: defaultLimit, orderBy: defaultOrderBy, filterKeys: options.filterKeys }),
+    [searchParams, defaultLimit, defaultOrderBy, options.filterKeys],
+  );
+  const columnFilters = useMemo(() => Object.entries(filters)
+    .filter(([, value]) => value !== "")
+    .map(([id, value]) => ({ id, value })), [filters]);
 
   const apply = useCallback(
     (patch: Record<string, string | number | boolean | null | undefined>, opts: { keepPage?: boolean } = {}) => {
@@ -36,14 +43,13 @@ export function useTableState(options: TableStateOptions = {}) {
   const setQuery = useCallback((value: string) => apply({ query: value.trim() || null }), [apply]);
   const setFilter = useCallback((key: string, value: string | null) => apply({ [key]: value }), [apply]);
 
-  const toggleSort = useCallback(
-    (key: string) => {
-      const current = orderBy.replace(/^-/, "");
-      const ascending = orderBy.startsWith("-") === false;
-      apply({ order_by: current === key && ascending ? `-${key}` : key });
-    },
-    [apply, orderBy],
-  );
+  const sorting = useMemo<SortingState>(() => orderBy
+    ? [{ id: orderBy.replace(/^-/, ""), desc: orderBy.startsWith("-") }]
+    : [], [orderBy]);
+  const onSortingChange = useCallback<OnChangeFn<SortingState>>((update) => {
+    const [sort] = functionalUpdate(update, sorting);
+    if (sort) apply({ order_by: sort.desc ? `-${sort.id}` : sort.id });
+  }, [apply, sorting]);
 
   const reset = useCallback(() => {
     const next = new URLSearchParams();
@@ -63,13 +69,13 @@ export function useTableState(options: TableStateOptions = {}) {
     offset: (page - 1) * limit,
     query,
     orderBy,
-    sortKey: orderBy.replace(/^-/, ""),
-    sortDescending: orderBy.startsWith("-"),
+    sorting,
+    columnFilters,
     setPage,
     setLimit,
     setQuery,
     setFilter,
-    toggleSort,
+    onSortingChange,
     reset,
     filter,
     filters,

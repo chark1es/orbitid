@@ -1,11 +1,84 @@
-import { Button, Switch, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@orbitid/ui";
+import { useDataTable, useRowAction, type DataTableColumn } from "../../components/shared/table-model";
+import { useMemo } from "react";
+import { Button, Switch, TableCell } from "@orbitid/ui";
 import { Building2, Eye, Plus, Trash2 } from "lucide-react";
 import { formatDate } from "../_config/settings";
 import { EmptyState, RuledTable, StatusBadge, TableSkeleton } from "../_config/ui";
 import type { EnterpriseSsoController } from "./use-enterprise-sso";
 
 export function ConnectionsTable({ ctl }: { ctl: EnterpriseSsoController }) {
-  const { setDetail, setSelected, query, connections, openWizard, toggleActive } = ctl;
+  const { setDetail, setSelected, query, connections, openWizard } = ctl;
+  const toggleActive = useRowAction(ctl.toggleActive);
+
+  const columns = useMemo<DataTableColumn<(typeof connections)[number]>[]>(() => [
+    {
+      id: "connection",
+      header: "Connection",
+      cell: ({ row: { original: connection } }) => (
+        <TableCell className="text-sm font-medium">
+          <span className="block max-w-[32ch] truncate" title={connection.name}>{connection.name}</span>
+        </TableCell>
+      ),
+    },
+    {
+      id: "protocol",
+      header: "Protocol",
+      meta: { headerClassName: "hidden xl:table-cell" },
+      cell: ({ row: { original: connection } }) => (
+        <TableCell className="hidden text-xs font-medium xl:table-cell">{connection.protocol}</TableCell>
+      ),
+    },
+    {
+      id: "domains",
+      header: "Domains",
+      meta: { headerClassName: "hidden lg:table-cell" },
+      cell: ({ row: { original: connection } }) => (
+        <TableCell className="hidden lg:table-cell">
+          <span className="block max-w-[22rem] truncate text-xs text-muted-foreground" title={connection.domains.join(", ")}>{connection.domains.join(", ")}</span>
+        </TableCell>
+      ),
+    },
+    {
+      id: "status",
+      header: "Status",
+      cell: ({ row: { original: connection } }) => (
+        <TableCell>
+          <div className="flex items-center gap-2.5">
+            <Switch checked={connection.active} onCheckedChange={() => void toggleActive(connection)} aria-label="Connection active" />
+            <StatusBadge status={connection.active ? "active" : "disabled"} />
+          </div>
+        </TableCell>
+      ),
+    },
+    {
+      id: "created",
+      header: "Created",
+      meta: { headerClassName: "hidden xl:table-cell" },
+      cell: ({ row: { original: connection } }) => (
+        <TableCell className="hidden font-data text-xs text-muted-foreground xl:table-cell">{formatDate(connection.created_at)}</TableCell>
+      ),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      meta: { headerClassName: "w-24 text-right" },
+      cell: ({ row: { original: connection } }) => (
+        <TableCell>
+          <div className="flex items-center justify-end gap-1">
+            <Button variant="ghost" size="icon-sm" onClick={() => setDetail(connection)} title="Details">
+              <Eye className="size-4" aria-hidden />
+              <span className="sr-only">Details for {connection.name}</span>
+            </Button>
+            <Button variant="ghost" size="icon-sm" className="text-destructive" onClick={() => setSelected(connection)} title="Delete">
+              <Trash2 className="size-4" aria-hidden />
+              <span className="sr-only">Delete {connection.name}</span>
+            </Button>
+          </div>
+        </TableCell>
+      ),
+    },
+  ], [toggleActive, setDetail, setSelected]);
+  const grid = useDataTable({ columns, rows: connections, rowKey: (connection) => connection.id });
 
   return (
     <section className="space-y-3">
@@ -28,50 +101,7 @@ export function ConnectionsTable({ ctl }: { ctl: EnterpriseSsoController }) {
           }
         />
       ) : (
-        <RuledTable>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Connection</TableHead>
-              <TableHead className="hidden xl:table-cell">Protocol</TableHead>
-              <TableHead className="hidden lg:table-cell">Domains</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="hidden xl:table-cell">Created</TableHead>
-              <TableHead className="w-24 text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {connections.map((connection) => (
-              <TableRow key={connection.id}>
-                <TableCell className="text-sm font-medium">
-                  <span className="block max-w-[32ch] truncate" title={connection.name}>{connection.name}</span>
-                </TableCell>
-                <TableCell className="hidden text-xs font-medium xl:table-cell">{connection.protocol}</TableCell>
-                <TableCell className="hidden lg:table-cell">
-                  <span className="block max-w-[22rem] truncate text-xs text-muted-foreground" title={connection.domains.join(", ")}>{connection.domains.join(", ")}</span>
-                </TableCell>
-                <TableCell>
-                  <div className="flex items-center gap-2.5">
-                    <Switch checked={connection.active} onCheckedChange={() => void toggleActive(connection)} aria-label="Connection active" />
-                    <StatusBadge status={connection.active ? "active" : "disabled"} />
-                  </div>
-                </TableCell>
-                <TableCell className="hidden font-data text-xs text-muted-foreground xl:table-cell">{formatDate(connection.created_at)}</TableCell>
-                <TableCell>
-                  <div className="flex items-center justify-end gap-1">
-                    <Button variant="ghost" size="icon-sm" onClick={() => setDetail(connection)} title="Details">
-                      <Eye className="size-4" aria-hidden />
-                      <span className="sr-only">Details for {connection.name}</span>
-                    </Button>
-                    <Button variant="ghost" size="icon-sm" className="text-destructive" onClick={() => setSelected(connection)} title="Delete">
-                      <Trash2 className="size-4" aria-hidden />
-                      <span className="sr-only">Delete {connection.name}</span>
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </RuledTable>
+        <RuledTable table={grid} virtualize />
       )}
     </section>
   );

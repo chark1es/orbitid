@@ -1,5 +1,5 @@
 import { useRecordForm } from "../../lib/form";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Button,
@@ -27,7 +27,7 @@ import { useDebounced } from "../../lib/hooks";
 import { useOrganizationRoles } from "../../lib/organizations";
 import { buildListPath } from "../../lib/query";
 import { asList } from "../../lib/types";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
 import { TablePagination } from "../shared/table-pagination";
 import { EmptyState } from "../shared/empty-state";
 import { UserAvatar } from "../shared/user-avatar";
@@ -183,11 +183,11 @@ export function OrganizationMembersTab({ org, onChanged }: { org: OrganizationJS
     }
   }
 
-  const columns: DataTableColumn<OrganizationMembershipJSON>[] = [
+  const columns = useMemo<DataTableColumn<OrganizationMembershipJSON>[]>(() => [
     {
       id: "member",
       header: "Member",
-      cell: (membership) => {
+      cell: ({ row: { original: membership } }) => {
         const name = [membership.public_user_data.first_name, membership.public_user_data.last_name].filter(Boolean).join(" ") || membership.public_user_data.user_id;
         return (
           <div className="flex items-center gap-2.5">
@@ -205,7 +205,7 @@ export function OrganizationMembersTab({ org, onChanged }: { org: OrganizationJS
     {
       id: "role",
       header: "Role",
-      cell: (membership) => (
+      cell: ({ row: { original: membership } }) => (
         <OrganizationRoleSelect
           orgId={org.id}
           userId={membership.public_user_data.user_id}
@@ -220,22 +220,21 @@ export function OrganizationMembersTab({ org, onChanged }: { org: OrganizationJS
     {
       id: "joined",
       header: "Joined",
-      cell: (membership) => <span className="font-data text-xs text-muted-foreground">{formatDate(membership.created_at)}</span>,
+      cell: ({ row: { original: membership } }) => <span className="font-data text-xs text-muted-foreground">{formatDate(membership.created_at)}</span>,
     },
     {
       id: "permissions",
       header: "Permissions",
-      headerClassName: "hidden xl:table-cell",
-      className: "hidden xl:table-cell",
-      cell: (membership) => (
+      meta: { headerClassName: "hidden xl:table-cell", className: "hidden xl:table-cell" },
+      cell: ({ row: { original: membership } }) => (
         <span className="font-data text-xs text-muted-foreground">{membership.permissions.length} granted</span>
       ),
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-24 text-right",
-      cell: (membership) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-24 text-right" },
+      cell: ({ row: { original: membership } }) => (
         <Button
           size="sm"
           variant="ghost"
@@ -246,7 +245,19 @@ export function OrganizationMembersTab({ org, onChanged }: { org: OrganizationJS
         </Button>
       ),
     },
-  ];
+  ], [org.id, memberships.refetch, onChanged]);
+  const grid = useDataTable({
+    columns, rows, rowKey: (membership) => membership.id,
+    total,
+    controls: {
+      page, limit, setPage,
+      query: debounced,
+      setLimit: (value) => {
+        setLimit(value);
+        setPage(1);
+      },
+    },
+  });
 
   return (
     <Section
@@ -272,9 +283,7 @@ export function OrganizationMembersTab({ org, onChanged }: { org: OrganizationJS
     >
       <div className="space-y-3">
         <DataTable
-          columns={columns}
-          rows={rows}
-          rowKey={(membership) => membership.id}
+          table={grid}
           isLoading={memberships.isLoading}
           error={memberships.error}
           onRetry={() => void memberships.refetch()}
@@ -287,17 +296,7 @@ export function OrganizationMembersTab({ org, onChanged }: { org: OrganizationJS
             />
           }
         />
-        <TablePagination
-          page={page}
-          limit={limit}
-          total={total}
-          onPageChange={setPage}
-          onLimitChange={(value) => {
-            setLimit(value);
-            setPage(1);
-          }}
-          disabled={memberships.isFetching}
-        />
+        <TablePagination table={grid} disabled={memberships.isFetching} />
       </div>
 
       <AddMemberDialog

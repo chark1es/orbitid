@@ -1,6 +1,6 @@
 import { sessionFilters } from "../lib/table-search";
 import { sessionsQuery } from "../lib/page-queries";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { Link } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -23,7 +23,7 @@ import { formatSessionExpiry } from "../lib/format";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
-import { DataTable, type DataTableColumn } from "../components/shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../components/shared/data-table";
 import { TablePagination } from "../components/shared/table-pagination";
 import { EmptyState } from "../components/shared/empty-state";
 import { StatusBadge } from "../components/shared/status-badge";
@@ -61,16 +61,16 @@ export default function SessionsPage() {
     }
   }
 
-  const columns: DataTableColumn<SessionJSON>[] = [
+  const columns = useMemo<DataTableColumn<SessionJSON>[]>(() => [
     {
       id: "status",
       header: "Status",
-      cell: (session) => <StatusBadge status={session.status} />,
+      cell: ({ row: { original: session } }) => <StatusBadge status={session.status} />,
     },
     {
       id: "user",
       header: "User",
-      cell: (session) =>
+      cell: ({ row: { original: session } }) =>
         session.public_user_data ? (
           <div className="min-w-0">
             <Link
@@ -89,32 +89,28 @@ export default function SessionsPage() {
         ),
     },
     {
-      id: "created",
+      accessorKey: "created_at",
       header: "Started",
-      sortKey: "created_at",
-      cell: (session) => <TimeAgo value={session.created_at} className="font-data text-xs text-muted-foreground" />,
+      cell: ({ row: { original: session } }) => <TimeAgo value={session.created_at} className="font-data text-xs text-muted-foreground" />,
     },
     {
-      id: "last_active",
+      accessorKey: "last_active_at",
       header: "Last active",
-      sortKey: "last_active_at",
-      cell: (session) => <TimeAgo value={session.last_active_at} className="font-data text-xs text-muted-foreground" />,
+      cell: ({ row: { original: session } }) => <TimeAgo value={session.last_active_at} className="font-data text-xs text-muted-foreground" />,
     },
     {
       id: "expires",
       header: "Expires",
-      headerClassName: "hidden lg:table-cell",
-      className: "hidden lg:table-cell",
-      cell: (session) => (
+      meta: { headerClassName: "hidden lg:table-cell", className: "hidden lg:table-cell" },
+      cell: ({ row: { original: session } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatSessionExpiry(session.expire_at)}</span>
       ),
     },
     {
       id: "device",
       header: "IP / browser",
-      headerClassName: "hidden xl:table-cell",
-      className: "hidden xl:table-cell",
-      cell: (session) => (
+      meta: { headerClassName: "hidden xl:table-cell", className: "hidden xl:table-cell" },
+      cell: ({ row: { original: session } }) => (
         <div className="min-w-0 text-xs text-muted-foreground">
           <p className="truncate font-data" title={session.latest_activity?.ip_address ?? undefined}>{session.latest_activity?.ip_address || "No activity recorded"}</p>
           <p className="truncate" title={session.latest_activity?.browser_name ?? undefined}>{session.latest_activity?.browser_name || "Unknown browser"}</p>
@@ -123,9 +119,9 @@ export default function SessionsPage() {
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-24 text-right",
-      cell: (session) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-24 text-right" },
+      cell: ({ row: { original: session } }) => (
         <Button
           size="xs"
           variant="outline"
@@ -137,7 +133,11 @@ export default function SessionsPage() {
         </Button>
       ),
     },
-  ];
+  ], []);
+  const grid = useDataTable({
+    columns, rows, rowKey: (session) => session.id,
+    controls: table, total: sessions.data?.total_count ?? 0,
+  });
 
   return (
     <PageLayout>
@@ -182,15 +182,10 @@ export default function SessionsPage() {
       </div>
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(session) => session.id}
+        table={grid}
         isLoading={sessions.isLoading}
         error={sessions.error}
         onRetry={() => void sessions.refetch()}
-        sortKey={table.sortKey}
-        sortDescending={table.sortDescending}
-        onSort={table.toggleSort}
         empty={
           <EmptyState
             icon={MonitorSmartphone}
@@ -204,14 +199,7 @@ export default function SessionsPage() {
         }
       />
 
-      <TablePagination
-        page={table.page}
-        limit={table.limit}
-        total={sessions.data?.total_count ?? 0}
-        onPageChange={table.setPage}
-        onLimitChange={table.setLimit}
-        disabled={sessions.isFetching}
-      />
+      <TablePagination table={grid} disabled={sessions.isFetching} />
 
       <ConfirmDialog
         open={!!revoking}

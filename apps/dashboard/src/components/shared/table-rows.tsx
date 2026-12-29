@@ -1,0 +1,110 @@
+import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { defaultRangeExtractor, useWindowVirtualizer, type Range } from "@tanstack/react-virtual";
+
+// Keep complete pages and ordinary lists in the DOM for keyboard navigation and find-in-page.
+export const VIRTUAL_THRESHOLD = 150;
+
+interface RowProps {
+  ref?: (node: HTMLElement | null) => void;
+  "data-index"?: number;
+  "aria-rowindex"?: number;
+  "aria-posinset"?: number;
+  "aria-setsize"?: number;
+  onFocus?: () => void;
+  onBlur?: () => void;
+}
+
+interface RowsProps<T> {
+  rows: T[];
+  stacked?: boolean;
+  children: (row: T, props: RowProps) => ReactNode;
+}
+
+export function TableRows<T extends { id: string }>(props: RowsProps<T> & { virtual: boolean }) {
+  if (!props.virtual) return props.rows.map((row) => props.children(row, {}));
+  return <VirtualRows {...props} />;
+}
+
+function VirtualRows<T extends { id: string }>({ rows, stacked, children }: RowsProps<T>) {
+  const start = useRef<HTMLElement | null>(null);
+  const anchor = useCallback((node: HTMLElement | null) => { start.current = node; }, []);
+  const [margin, setMargin] = useState(0);
+  const [focused, setFocused] = useState<string>();
+  const focusIndex = focused === undefined ? -1 : rows.findIndex((row) => row.id === focused);
+
+  // Both M2M sections scroll with the document. The second offset also changes
+  // when the first section loads or its measured height changes.
+  useLayoutEffect(() => {
+    const measure = () => {
+      if (start.current) setMargin(start.current.getBoundingClientRect().top + window.scrollY);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(document.body);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  const rangeExtractor = useCallback((range: Range) => {
+    const indexes = defaultRangeExtractor(range);
+    if (focusIndex < 0) return indexes;
+    // Keep the active control mounted even when the user scrolls away. Include
+    // its neighbours so Tab and Shift+Tab can continue in document order.
+    const retained = new Set(indexes);
+    for (let i = Math.max(0, focusIndex - 1); i <= Math.min(range.count - 1, focusIndex + 1); i++) retained.add(i);
+    return [...retained].sort((a, b) => a - b);
+  }, [focusIndex]);
+
+  const virtualizer = useWindowVirtualizer<HTMLElement>({
+    count: rows.length,
+    getItemKey: useCallback((index: number) => rows[index].id, [rows]),
+    estimateSize: () => stacked ? 180 : 40,
+    scrollMargin: margin,
+    overscan: 8,
+    rangeExtractor,
+    initialRect: { width: 1024, height: 768 },
+    useFlushSync: false,
+  });
+
+  // Spacer rows preserve native table layout, horizontal scrolling and the
+  // document's scroll height, including gaps around a retained focused row.
+  const spacer = (height: number, first = false) => {
+    if (!first && height <= 0) return null;
+    const style = { height: Math.max(0, height), border: 0 };
+    const ref = first ? anchor : undefined;
+    return stacked
+      ? <li aria-hidden ref={ref} style={style} />
+      : <tr aria-hidden ref={ref} style={style} />;
+  };
+
+  let end = margin;
+  const items = virtualizer.getVirtualItems();
+  return (
+    <>
+      {spacer((items[0]?.start ?? margin) - margin, true)}
+      {items.map((item, position) => {
+        const gap = item.start - end;
+        end = item.end;
+        const row = rows[item.index];
+        return (
+          <Fragment key={row.id}>
+            {position > 0 && spacer(gap)}
+            {children(row, {
+              ref: virtualizer.measureElement,
+              "data-index": item.index,
+              ...(stacked
+                ? { "aria-posinset": item.index + 1, "aria-setsize": rows.length }
+                : { "aria-rowindex": item.index + 2 }),
+              onFocus: () => setFocused(row.id),
+              onBlur: () => setFocused(undefined),
+            })}
+          </Fragment>
+        );
+      })}
+      {spacer(virtualizer.getTotalSize() + margin - end)}
+    </>
+  );
+}

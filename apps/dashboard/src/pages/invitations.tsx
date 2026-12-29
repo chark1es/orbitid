@@ -1,7 +1,7 @@
 import { useRecordForm } from "../lib/form";
 import { statusFilters } from "../lib/table-search";
 import { invitationsQuery } from "../lib/page-queries";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -33,7 +33,7 @@ import { formatDate } from "../lib/format";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
-import { DataTable, type DataTableColumn } from "../components/shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../components/shared/data-table";
 import { TablePagination } from "../components/shared/table-pagination";
 import { EmptyState } from "../components/shared/empty-state";
 import { StatusBadge } from "../components/shared/status-badge";
@@ -222,11 +222,11 @@ export default function InvitationsPage() {
     }
   }
 
-  const columns: DataTableColumn<InvitationJSON>[] = [
+  const columns = useMemo<DataTableColumn<InvitationJSON>[]>(() => [
     {
       id: "email",
       header: "Email",
-      cell: (invitation) => (
+      cell: ({ row: { original: invitation } }) => (
         <span className="block max-w-[36ch] truncate text-[0.8125rem]" title={invitation.email_address}>
           {invitation.email_address}
         </span>
@@ -235,28 +235,27 @@ export default function InvitationsPage() {
     {
       id: "status",
       header: "Status",
-      cell: (invitation) => <StatusBadge status={invitation.status} />,
+      cell: ({ row: { original: invitation } }) => <StatusBadge status={invitation.status} />,
     },
     {
-      id: "created",
+      accessorKey: "created_at",
       header: "Created",
-      sortKey: "created_at",
-      cell: (invitation) => (
+      cell: ({ row: { original: invitation } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(invitation.created_at)}</span>
       ),
     },
     {
       id: "expires",
       header: "Expires",
-      cell: (invitation) => (
+      cell: ({ row: { original: invitation } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(invitation.expires_at)}</span>
       ),
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-32 text-right",
-      cell: (invitation) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-32 text-right" },
+      cell: ({ row: { original: invitation } }) => (
         <div className="flex justify-end gap-1">
           {invitation.url ? <CopyButton value={invitation.url} label="Copy invitation URL" size="icon-sm" /> : null}
           <Button
@@ -271,7 +270,11 @@ export default function InvitationsPage() {
         </div>
       ),
     },
-  ];
+  ], []);
+  const grid = useDataTable({
+    columns, rows, rowKey: (invitation) => invitation.id,
+    controls: table, total: invitations.data?.total_count ?? 0,
+  });
 
   return (
     <PageLayout>
@@ -308,15 +311,10 @@ export default function InvitationsPage() {
       </div>
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(invitation) => invitation.id}
+        table={grid}
         isLoading={invitations.isLoading}
         error={invitations.error}
         onRetry={() => void invitations.refetch()}
-        sortKey={table.sortKey}
-        sortDescending={table.sortDescending}
-        onSort={table.toggleSort}
         empty={
           <EmptyState
             icon={MailPlus}
@@ -335,14 +333,7 @@ export default function InvitationsPage() {
         }
       />
 
-      <TablePagination
-        page={table.page}
-        limit={table.limit}
-        total={invitations.data?.total_count ?? 0}
-        onPageChange={table.setPage}
-        onLimitChange={table.setLimit}
-        disabled={invitations.isFetching}
-      />
+      <TablePagination table={grid} disabled={invitations.isFetching} />
 
       <CreateInvitationsDialog open={createOpen} onOpenChange={setCreateOpen} />
       <ConfirmDialog

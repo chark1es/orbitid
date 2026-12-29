@@ -1,7 +1,8 @@
 import { useRecordForm } from "../lib/form";
+import { useDataTable, useRowAction, type DataTableColumn } from "../components/shared/table-model";
 import { useQuery } from "@tanstack/react-query";
 import { jwtTemplatesQuery } from "../lib/page-queries";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import type { JwtTemplateJSON } from "@orbitid/shared";
 import {
@@ -16,11 +17,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  TableBody,
   TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "@orbitid/ui";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -181,6 +178,64 @@ export default function Page() {
     }
   };
 
+  const editTemplate = useRowAction(openEdit);
+  const columns = useMemo<DataTableColumn<(typeof templates)[number]>[]>(() => [
+    {
+      id: "name",
+      header: "Name",
+      cell: ({ row: { original: template } }) => (
+        <TableCell>
+          <div className="flex min-w-0 items-center gap-2">
+            <code className="max-w-[28ch] truncate font-data text-xs font-medium" title={template.name}>{template.name}</code>
+            {template.custom_signing_key ? <MetaChip>Custom key</MetaChip> : null}
+          </div>
+        </TableCell>
+      ),
+    },
+    {
+      id: "lifetime",
+      header: "Lifetime",
+      cell: ({ row: { original: template } }) => <TableCell className="font-data text-xs">{template.lifetime}s</TableCell>,
+    },
+    {
+      id: "clock_skew",
+      header: "Clock skew",
+      cell: ({ row: { original: template } }) => <TableCell className="font-data text-xs">{template.allowed_clock_skew}s</TableCell>,
+    },
+    {
+      id: "algorithm",
+      header: "Algorithm",
+      cell: ({ row: { original: template } }) => <TableCell className="font-data text-xs">{template.signing_algorithm}</TableCell>,
+    },
+    {
+      id: "updated",
+      header: "Updated",
+      cell: ({ row: { original: template } }) => (
+        <TableCell className="font-data text-xs text-muted-foreground">{formatDate(template.updated_at)}</TableCell>
+      ),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      meta: { headerClassName: "w-24 text-right" },
+      cell: ({ row: { original: template } }) => (
+        <TableCell>
+          <div className="flex items-center justify-end gap-1">
+            <Button variant="ghost" size="icon-sm" onClick={() => editTemplate(template)} title="Edit">
+              <Pencil className="size-4" aria-hidden />
+              <span className="sr-only">Edit {template.name}</span>
+            </Button>
+            <Button variant="ghost" size="icon-sm" className="text-destructive" onClick={() => setSelected(template)} title="Delete">
+              <Trash2 className="size-4" aria-hidden />
+              <span className="sr-only">Delete {template.name}</span>
+            </Button>
+          </div>
+        </TableCell>
+      ),
+    },
+  ], [editTemplate, setSelected]);
+  const grid = useDataTable({ columns, rows: templates, rowKey: (template) => template.id });
+
   return (
     <PageLayout>
       <PageHeader
@@ -215,46 +270,7 @@ export default function Page() {
             }
           />
         ) : (
-          <RuledTable>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Lifetime</TableHead>
-                <TableHead>Clock skew</TableHead>
-                <TableHead>Algorithm</TableHead>
-                <TableHead>Updated</TableHead>
-                <TableHead className="w-24 text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {templates.map((template) => (
-                <TableRow key={template.id}>
-                  <TableCell>
-                    <div className="flex min-w-0 items-center gap-2">
-                      <code className="max-w-[28ch] truncate font-data text-xs font-medium" title={template.name}>{template.name}</code>
-                      {template.custom_signing_key ? <MetaChip>Custom key</MetaChip> : null}
-                    </div>
-                  </TableCell>
-                  <TableCell className="font-data text-xs">{template.lifetime}s</TableCell>
-                  <TableCell className="font-data text-xs">{template.allowed_clock_skew}s</TableCell>
-                  <TableCell className="font-data text-xs">{template.signing_algorithm}</TableCell>
-                  <TableCell className="font-data text-xs text-muted-foreground">{formatDate(template.updated_at)}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center justify-end gap-1">
-                      <Button variant="ghost" size="icon-sm" onClick={() => openEdit(template)} title="Edit">
-                        <Pencil className="size-4" aria-hidden />
-                        <span className="sr-only">Edit {template.name}</span>
-                      </Button>
-                      <Button variant="ghost" size="icon-sm" className="text-destructive" onClick={() => setSelected(template)} title="Delete">
-                        <Trash2 className="size-4" aria-hidden />
-                        <span className="sr-only">Delete {template.name}</span>
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </RuledTable>
+          <RuledTable table={grid} />
         )}
       </section>
 

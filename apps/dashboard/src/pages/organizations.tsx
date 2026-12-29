@@ -1,6 +1,6 @@
 import { useRecordForm } from "../lib/form";
 import { organizationsQuery } from "../lib/page-queries";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,7 +27,7 @@ import { formatNumber } from "../lib/format";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
-import { DataTable, type DataTableColumn } from "../components/shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../components/shared/data-table";
 import { TablePagination } from "../components/shared/table-pagination";
 import { EmptyState } from "../components/shared/empty-state";
 import { UserAvatar } from "../components/shared/user-avatar";
@@ -144,11 +144,11 @@ export default function OrganizationsPage() {
   const organizations = useQuery({ ...organizationsQuery(table), placeholderData: keepPreviousData });
   const rows = organizations.data?.data ?? [];
 
-  const columns: DataTableColumn<OrganizationJSON>[] = [
+  const columns = useMemo<DataTableColumn<OrganizationJSON>[]>(() => [
     {
       id: "name",
       header: "Organization",
-      cell: (org) => (
+      cell: ({ row: { original: org } }) => (
         <div className="flex items-center gap-2.5">
           <UserAvatar name={org.name} imageUrl={org.image_url} size="sm" />
           <div className="min-w-0">
@@ -169,33 +169,30 @@ export default function OrganizationsPage() {
     {
       id: "members",
       header: "Members",
-      cell: (org) => (
+      cell: ({ row: { original: org } }) => (
         <span className="font-data text-xs tabular-nums">{formatNumber(org.members_count ?? 0)}</span>
       ),
     },
     {
       id: "invitations",
       header: "Pending invitations",
-      cell: (org) => (
+      cell: ({ row: { original: org } }) => (
         <span className="font-data text-xs tabular-nums text-muted-foreground">
           {formatNumber(org.pending_invitations_count ?? 0)}
         </span>
       ),
     },
     {
-      id: "created",
+      accessorKey: "created_at",
       header: "Created",
-      sortKey: "created_at",
-      headerClassName: "hidden lg:table-cell",
-      className: "hidden lg:table-cell",
-      cell: (org) => <TimeAgo value={org.created_at} className="font-data text-xs text-muted-foreground" />,
+      meta: { headerClassName: "hidden lg:table-cell", className: "hidden lg:table-cell" },
+      cell: ({ row: { original: org } }) => <TimeAgo value={org.created_at} className="font-data text-xs text-muted-foreground" />,
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-9 text-right",
-      headerClassName: "w-9",
-      cell: (org) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-9 text-right", headerClassName: "w-9" },
+      cell: ({ row: { original: org } }) => (
         <Button
           size="icon-sm"
           variant="ghost"
@@ -209,7 +206,11 @@ export default function OrganizationsPage() {
         </Button>
       ),
     },
-  ];
+  ], []);
+  const grid = useDataTable({
+    columns, rows, rowKey: (org) => org.id,
+    controls: table, total: organizations.data?.total_count ?? 0,
+  });
 
   return (
     <PageLayout>
@@ -234,15 +235,10 @@ export default function OrganizationsPage() {
       </div>
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(org) => org.id}
+        table={grid}
         isLoading={organizations.isLoading}
         error={organizations.error}
         onRetry={() => void organizations.refetch()}
-        sortKey={table.sortKey}
-        sortDescending={table.sortDescending}
-        onSort={table.toggleSort}
         onRowClick={(org) => void navigate({ to: "/organizations/$id", params: { id: org.id } })}
         empty={
           <EmptyState
@@ -268,14 +264,7 @@ export default function OrganizationsPage() {
         }
       />
 
-      <TablePagination
-        page={table.page}
-        limit={table.limit}
-        total={organizations.data?.total_count ?? 0}
-        onPageChange={table.setPage}
-        onLimitChange={table.setLimit}
-        disabled={organizations.isFetching}
-      />
+      <TablePagination table={grid} disabled={organizations.isFetching} />
 
       <CreateOrganizationDialog open={createOpen} onOpenChange={setCreateOpen} />
       <ConfirmDialog

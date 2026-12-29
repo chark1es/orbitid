@@ -1,10 +1,11 @@
+import { useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@orbitid/ui";
 import { AppWindow } from "lucide-react";
 import type { OAuthApplicationJSON, OrganizationJSON } from "@orbitid/shared";
 import { apiAllPages, useApi } from "../../lib/api";
 import { formatDate } from "../../lib/format";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
 import { EmptyState } from "../shared/empty-state";
 import { Section } from "../shared/section";
 
@@ -16,11 +17,11 @@ export function OrganizationApplicationsTab({ org }: { org: OrganizationJSON }) 
   });
   const rows = query.data?.data ?? [];
 
-  const columns: DataTableColumn<OAuthApplicationJSON>[] = [
+  const columns = useMemo<DataTableColumn<OAuthApplicationJSON>[]>(() => [
     {
       id: "name",
       header: "Application",
-      cell: (application) => (
+      cell: ({ row: { original: application } }) => (
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{application.name}</p>
           <code className="block max-w-[34ch] truncate font-data text-[0.6875rem] text-muted-foreground">
@@ -32,22 +33,23 @@ export function OrganizationApplicationsTab({ org }: { org: OrganizationJSON }) 
     {
       id: "type",
       header: "Type",
-      headerClassName: "hidden md:table-cell",
-      className: "hidden md:table-cell",
-      cell: (application) => (
+      meta: { headerClassName: "hidden md:table-cell", className: "hidden md:table-cell" },
+      cell: ({ row: { original: application } }) => (
         <span className="text-xs text-muted-foreground">{application.public ? "Public" : "Confidential"}</span>
       ),
     },
     {
       id: "created",
       header: "Created",
-      headerClassName: "hidden md:table-cell",
-      className: "hidden md:table-cell",
-      cell: (application) => (
+      meta: { headerClassName: "hidden md:table-cell", className: "hidden md:table-cell" },
+      cell: ({ row: { original: application } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(application.created_at)}</span>
       ),
     },
-  ];
+  ], []);
+  const grid = useDataTable({
+    columns, rows, rowKey: (application) => application.id,
+  });
 
   return (
     <Section
@@ -61,9 +63,7 @@ export function OrganizationApplicationsTab({ org }: { org: OrganizationJSON }) 
       className="border-t-0 pt-0"
     >
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(application) => application.id}
+        table={grid} virtualize
         isLoading={query.isLoading}
         error={query.error}
         onRetry={() => void query.refetch()}

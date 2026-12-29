@@ -35,12 +35,13 @@ import {
   Field,
   MetaChip,
   PageHeader,
+  RuledTable,
   SecretReveal,
   TableSkeleton,
   ValidationSummary,
 } from "./_config/ui";
 import { ConfirmDialog } from "../components/shared/confirm-dialog";
-import { ApiKeysTable } from "./_api-keys/keys-table";
+import { useApiKeysTable } from "./_api-keys/keys-table";
 
 type SubjectType = "user" | "org";
 type FilterType = "all" | SubjectType;
@@ -100,17 +101,7 @@ export default function Page() {
     { enabled: createOpen && showOrganizations && subjectType === "org" && debouncedSearch.length > 0 },
   );
 
-  const filteredKeys = keys.filter((key) => {
-    const isOrg = key.subject.startsWith("org_");
-    if (filterType === "user" && isOrg) return false;
-    if (filterType === "org" && !isOrg) return false;
-    if (!filterText.trim()) return true;
-    const needle = filterText.trim().toLowerCase();
-    return key.name.toLowerCase().includes(needle) || key.subject.toLowerCase().includes(needle) || key.prefix.toLowerCase().includes(needle);
-  });
-  const totalPages = Math.max(1, Math.ceil(filteredKeys.length / table.limit));
-  const currentPage = Math.min(table.page, totalPages);
-  const pageKeys = filteredKeys.slice((currentPage - 1) * table.limit, currentPage * table.limit);
+  const grid = useApiKeysTable(keys, table, filterType, filterText, setRevoking);
 
   const resetCreate = () => {
     editor.reset();
@@ -235,7 +226,7 @@ export default function Page() {
 
       {keysQuery.isLoading ? (
         <TableSkeleton />
-      ) : filteredKeys.length === 0 ? (
+      ) : grid.getRowCount() === 0 ? (
         <EmptyState
           compact
           title={keys.length === 0 ? "No API keys" : "No matching API keys"}
@@ -253,18 +244,11 @@ export default function Page() {
           }
         />
       ) : (
-        <ApiKeysTable keys={pageKeys} onRevoke={setRevoking} />
+        <RuledTable table={grid} />
       )}
 
       {keys.length > 0 ? (
-        <TablePagination
-          page={currentPage}
-          limit={table.limit}
-          total={filteredKeys.length}
-          onPageChange={table.setPage}
-          onLimitChange={table.setLimit}
-          disabled={keysQuery.isFetching}
-        />
+        <TablePagination table={grid} disabled={keysQuery.isFetching} />
       ) : null}
 
       <section className="grid gap-4 border-t border-border pt-5 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
