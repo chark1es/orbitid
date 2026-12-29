@@ -1,49 +1,66 @@
 import { QueryObserver } from "@tanstack/react-query";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { createQueryClient } from "./query-client";
 
 const refused = () => Promise.reject(new ApiError(429, "too_many_requests", "Slow down"));
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it.each([["without data", undefined], ["with stale data", 30_000]])(
-  "does not repeat a loader's refused request when the page mounts (%s)",
+  "shows a loader's refused request once instead of repeating it when the page mounts (%s)",
   async (_name, age) => {
     const client = createQueryClient();
     if (age) client.setQueryData(["users"], "old", { updatedAt: Date.now() - age });
     const queryFn = vi.fn(refused);
+    const mount = () => {
+      const observer = new QueryObserver(client, { queryKey: ["users"], queryFn });
+      return { observer, unmount: observer.subscribe(() => {}) };
+    };
     await client.prefetchQuery({ queryKey: ["users"], queryFn });
-    const observer = new QueryObserver(client, { queryKey: ["users"], queryFn });
-    const stop = observer.subscribe(() => {});
-    await Promise.resolve();
+    // However long the page's code takes to arrive.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
+    const page = mount();
+    await settle();
     expect(queryFn).toHaveBeenCalledTimes(1);
-    expect(observer.getCurrentResult().status).toBe("error");
-    // Asking again still works, and so does a later visit.
-    await observer.refetch();
+    expect(page.observer.getCurrentResult().status).toBe("error");
+    // Asking again still works, and so does opening a page that has no loader for it.
+    await page.observer.refetch();
     expect(queryFn).toHaveBeenCalledTimes(2);
-    stop();
-    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5_000);
-    new QueryObserver(client, { queryKey: ["users"], queryFn }).subscribe(() => {})();
+    page.unmount();
+    await settle();
+    mount().unmount();
     expect(queryFn).toHaveBeenCalledTimes(3);
   },
 );
 
-it("drops an answer that was requested before a write, so the page does not show it as fresh", async () => {
-  const client = createQueryClient();
-  const answers: Array<(value: string) => void> = [];
-  const queryFn = vi.fn(() => new Promise<string>((resolve) => { answers.push(resolve); }));
-  // Navigation starts the read, then the revocation finishes, then the old answer arrives.
-  const prefetch = client.prefetchQuery({ queryKey: ["sessions", "all"], queryFn });
-  const invalidated = client.invalidateQueries({ queryKey: ["sessions"] });
-  answers[0]!("active");
-  await Promise.all([prefetch, invalidated]);
-
-  const observer = new QueryObserver(client, { queryKey: ["sessions", "all"], queryFn });
-  const stop = observer.subscribe(() => {});
-  expect(observer.getCurrentResult().data).toBeUndefined();
-  answers[1]!("revoked");
-  await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("revoked"));
-  stop();
-});
+it.each(["before", "after"])(
+  "drops an answer requested before a write when the page mounts %s the write finishes",
+  async (order) => {
+    const client = createQueryClient();
+    const answers: Array<(value: string) => void> = [];
+    const queryFn = vi.fn(() => new Promise<string>((resolve) => { answers.push(resolve); }));
+    const observer = new QueryObserver(client, { queryKey: ["sessions", "all"], queryFn });
+    let stop = () => {};
+    // Navigation starts the read, the revocation finishes, then the old answer arrives.
+    void client.prefetchQuery({ queryKey: ["sessions", "all"], queryFn });
+    if (order === "before") stop = observer.subscribe(() => {});
+    const invalidated = client.invalidateQueries({ queryKey: ["sessions"] });
+    answers[0]!("active");
+    if (order === "after") {
+      await invalidated;
+      stop = observer.subscribe(() => {});
+    }
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    answers[1]!("revoked");
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("revoked"));
+    stop();
+  },
+);
 
 it("refetches what is on screen after a write", async () => {
   const client = createQueryClient();

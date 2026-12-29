@@ -239,8 +239,9 @@ export async function loadInstanceSnapshot(): Promise<InstanceSnapshot | undefin
 
 /** Origin of the running playground, used for webhook receiver URLs and ticket links. */
 export async function currentOrigin(): Promise<string> {
-  const requestHeaders = getRequest().headers;
+  const request = getRequest();
+  const requestHeaders = request.headers;
   const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "localhost:3300";
-  const proto = requestHeaders.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
+  const proto = requestHeaders.get("x-forwarded-proto") ?? new URL(request.url).protocol.slice(0, -1);
   return `${proto}://${host}`;
 }

@@ -62,8 +62,8 @@ Set these on the server side of your own app: the Next.js or TanStack Start serv
 
 | Variable | Required | Read by | Meaning |
 | --- | --- | --- | --- |
-| `ORBITID_SECRET_KEY` | **yes** | `@orbitid/nextjs`, `@orbitid/tanstack-start`, `@orbitid/node`, `@orbitid/backend` | Backend API key (`sk_…`). Retrieve it explicitly with `orbitid keys` (from source: `cargo run -q -p orbitid-server -- keys`). The dashboard and startup logs do not reveal it. |
-| `ORBITID_API_URL` | **yes**, unless a publishable key is given | `@orbitid/node`, `@orbitid/backend` | URL of your OrbitID server (`https://auth.example.com`). There is no hosted default, so the SDK refuses to start without it (or `ORBITID_PUBLISHABLE_KEY`, which carries the URL). |
+| `ORBITID_SECRET_KEY` | **yes**, except in `@orbitid/tanstack-start` apps that only verify sessions | `@orbitid/nextjs`, `@orbitid/tanstack-start`, `@orbitid/node`, `@orbitid/backend` | Backend API key (`sk_…`). Retrieve it explicitly with `orbitid keys` (from source: `cargo run -q -p orbitid-server -- keys`). The dashboard and startup logs do not reveal it. |
+| `ORBITID_API_URL` | **yes**, unless a publishable key is given | `@orbitid/tanstack-start`, `@orbitid/node`, `@orbitid/backend` | URL of your OrbitID server (`https://auth.example.com`). There is no hosted default, so the SDK refuses to start without it (or `ORBITID_PUBLISHABLE_KEY`, which carries the URL). |
 | `ORBITID_WEBHOOK_SECRET` | only to receive webhooks | all backend SDKs | Signing secret (`whsec_…`) of the webhook endpoint you registered in the dashboard. |
 | `ORBITID_JWT_KEY` | no | `@orbitid/nextjs`, `@orbitid/tanstack-start` | PEM public key (SPKI, X.509 certificate or a private key, whose public half is used) to verify session tokens without fetching the key set. A bare string without a PEM header is refused rather than treated as an HMAC secret; for HMAC, opt in explicitly with the `hs256:` prefix (`hs256:<secret>`, ≥16 characters). |
 | `ORBITID_JWKS_URL` | no | `@orbitid/node` | Key set URL when it is not `<api url>/.well-known/jwks.json`. |

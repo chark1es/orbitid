@@ -8,7 +8,7 @@ import { api, apiAllPages, getApiUrl } from "./api";
 import type { RecentSession } from "./activity";
 import type { InstanceStatsJSON } from "./types";
 import { buildListPath, usersListPath } from "./query";
-import type { TableValues } from "./table-search";
+import type { SessionFilter, StatusFilter, TableValues, UserFilter } from "./table-search";
 
 function resource<T>(queryKey: string[], path: string) {
   return queryOptions({ queryKey, queryFn: ({ signal }) => api<T>("GET", path, undefined, signal) });
@@ -37,7 +37,7 @@ function list<T>(key: string, path: string) {
   return resource<{ data: T[]; total_count: number }>([key, path], path);
 }
 
-export function usersQuery({ page, limit, query, orderBy, filters }: TableValues) {
+export function usersQuery({ page, limit, query, orderBy, filters }: TableValues<UserFilter>) {
   const banned = filters.banned === "true";
   const anonymous = filters.is_anonymous;
   return list<UserJSON>("users", usersListPath({
@@ -51,18 +51,18 @@ export function usersQuery({ page, limit, query, orderBy, filters }: TableValues
   }));
 }
 
-function statusFilter(table: TableValues) {
+function statusFilter(table: TableValues<StatusFilter>) {
   const status = table.filters.status;
   return status === "all" ? undefined : status;
 }
 
-export const sessionsQuery = (table: TableValues) => list<SessionJSON>("sessions", buildListPath("/sessions", {
+export const sessionsQuery = (table: TableValues<SessionFilter>) => list<SessionJSON>("sessions", buildListPath("/sessions", {
   ...table, extra: { status: statusFilter(table), user_id: table.filters.user_id },
 }));
-export const invitationsQuery = (table: TableValues) => list<InvitationJSON>("invitations", buildListPath("/invitations", {
+export const invitationsQuery = (table: TableValues<StatusFilter>) => list<InvitationJSON>("invitations", buildListPath("/invitations", {
   ...table, extra: { status: statusFilter(table) },
 }));
-export const waitlistQuery = (table: TableValues) => list<WaitlistEntryJSON>("waitlist", buildListPath("/waitlist_entries", {
+export const waitlistQuery = (table: TableValues<StatusFilter>) => list<WaitlistEntryJSON>("waitlist", buildListPath("/waitlist_entries", {
   ...table, extra: { status: statusFilter(table) },
 }));
 export const organizationsQuery = (table: TableValues) => list<OrganizationJSON>("organizations", buildListPath("/organizations", table));

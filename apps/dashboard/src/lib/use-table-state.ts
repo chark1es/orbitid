@@ -9,7 +9,7 @@ export type { TableStateOptions } from "./table-search";
  * URL-as-state for paginated tables: page, limit, search, sort and filters live in the query string so
  * links, reloads and the back button all preserve the view.
  */
-export function useTableState(options: TableStateOptions = {}) {
+export function useTableState<Filter extends string = never>(options: TableStateOptions<Filter> = {}) {
   const [searchParams, setSearchParams] = useSearchParams();
   const defaultLimit = options.limit ?? 20;
   const defaultOrderBy = options.orderBy ?? "-created_at";
@@ -18,7 +18,7 @@ export function useTableState(options: TableStateOptions = {}) {
     () => tableValues(searchParams, { limit: defaultLimit, orderBy: defaultOrderBy, filterKeys: options.filterKeys }),
     [searchParams, defaultLimit, defaultOrderBy, options.filterKeys],
   );
-  const columnFilters = useMemo(() => Object.entries(filters)
+  const columnFilters = useMemo(() => Object.entries<string>(filters)
     .filter(([, value]) => value !== "")
     .map(([id, value]) => ({ id, value })), [filters]);
 
@@ -41,7 +41,7 @@ export function useTableState(options: TableStateOptions = {}) {
   );
   const setLimit = useCallback((value: number) => apply({ limit: value === defaultLimit ? null : value }), [apply, defaultLimit]);
   const setQuery = useCallback((value: string) => apply({ query: value.trim() || null }), [apply]);
-  const setFilter = useCallback((key: string, value: string | null) => apply({ [key]: value }), [apply]);
+  const setFilter = useCallback((key: Filter, value: string | null) => apply({ [key]: value }), [apply]);
 
   const sorting = useMemo<SortingState>(() => orderBy
     ? [{ id: orderBy.replace(/^-/, ""), desc: orderBy.startsWith("-") }]
@@ -58,7 +58,7 @@ export function useTableState(options: TableStateOptions = {}) {
     setSearchParams(next);
   }, [defaultOrderBy, defaultLimit, limit, setSearchParams]);
 
-  const filter = useCallback((key: string) => searchParams.get(key) ?? "", [searchParams]);
+  const filter = useCallback((key: Filter) => searchParams.get(key) ?? "", [searchParams]);
   const filterKeys = options.filterKeys ?? [];
   const hasFilters = filterKeys.some((key) => !!filter(key)) || !!query;
 

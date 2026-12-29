@@ -13,6 +13,9 @@ function Probe() {
   const grid = useDataTable<{ name: string }>({ controls: table, columns, rows: [], rowKey: (row) => row.name });
   const location = useLocation();
   const router = useRouter();
+  // @ts-expect-error A table only edits the filters it owns, so a misspelled key does not compile.
+  const misspelled = () => table.setFilter("statsu", "active");
+  void misspelled;
   return createElement(
     "div",
     null,

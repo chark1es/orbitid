@@ -9,7 +9,7 @@ import type { useTableState } from "../../lib/use-table-state";
 
 export function useApiKeysTable(
   keys: ApiKeyJSON[],
-  controls: ReturnType<typeof useTableState>,
+  controls: ReturnType<typeof useTableState<never>>,
   filterType: string,
   filterText: string,
   onRevoke: (key: ApiKeyJSON) => void,

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detailSearch, parseSearch, publicSearch, sessionsSearch, stringifySearch, tableDeps, usersSearch } from "./search";
-import { sessionFilters, userFilters } from "./table-search";
+import { detailSearch, parseSearch, publicSearch, sessionsSearch, stringifySearch, sessionDeps, userDeps, usersSearch } from "./search";
 
 describe("dashboard search strings", () => {
   it.each(["123", "true", "null", "false", "001", "[1]", '{"key":5}'])("preserves %s as text", (query) => {
@@ -22,11 +21,11 @@ describe("dashboard search strings", () => {
 
   it("uses the same paging defaults and first filter value in loader dependencies as in the table", () => {
     const search = usersSearch.parse(parseSearch("?page=-5&limit=105&query=123&locked=true&locked=false&sdk=1"));
-    expect(tableDeps(userFilters)({ search })).toMatchObject({
+    expect(userDeps({ search })).toMatchObject({
       page: 1, limit: 20, query: "123", orderBy: "-created_at", filters: { locked: "true" },
     });
     const sessions = sessionsSearch.parse(parseSearch("?page=3.5&limit=50&user_id=null&status=active"));
-    expect(tableDeps(sessionFilters)({ search: sessions })).toEqual({
+    expect(sessionDeps({ search: sessions })).toEqual({
       page: 3, limit: 50, query: "", orderBy: "-created_at", filters: { user_id: "null", status: "active" },
     });
     expect(detailSearch.parse({ tab: {} }).tab).toBeUndefined();
