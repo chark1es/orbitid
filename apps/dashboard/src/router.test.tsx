@@ -49,7 +49,7 @@ describe("console routing", () => {
     expect(screen.getByTestId("location").textContent).toBe(entry);
   });
 
-  it("shares a single request for the loader and table on mixed-case deep links", async () => {
+  it("requests the table of a mixed-case deep link once", async () => {
     const calls = mockApi();
     renderAt("/UsErS/?query=123&page=2&is_anonymous=false");
     await screen.findByLabelText("Search");

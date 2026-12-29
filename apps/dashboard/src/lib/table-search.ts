@@ -19,7 +19,7 @@ export type UserFilter = (typeof userFilters)[number];
 export type StatusFilter = (typeof statusFilters)[number];
 export type SessionFilter = (typeof sessionFilters)[number];
 
-/** Shared by route loaders and table controls, including the first-value rule for repeated filters. */
+/** The table state in a page's search. The first value of a repeated filter counts. */
 export function tableValues<Filter extends string = never>(params: URLSearchParams, options: TableStateOptions<Filter> = {}) {
   return {
     page: pageFromParam(params.get("page")),

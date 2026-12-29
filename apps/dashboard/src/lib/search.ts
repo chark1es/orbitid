@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { sessionFilters, statusFilters, tableValues, userFilters, type TableValues } from "./table-search";
 
 // The Rust host disallows eval, including Zod’s otherwise caught feature probe.
 z.config({ jitless: true });
@@ -56,14 +55,3 @@ export const usersSearch = tableSearch.extend({
   banned: param, locked: param, mfa: param, is_anonymous: param, created_after: param, created_before: param,
   create: param,
 });
-
-/** Keep loader dependencies serializable and independent of unrelated search keys. */
-function tableDeps<Filter extends string = never>(
-  filterKeys: readonly Filter[] = [],
-): (options: { search: z.output<typeof tableSearch> }) => TableValues<Filter> {
-  return ({ search }) => tableValues(new URLSearchParams(stringifySearch(search)), { filterKeys });
-}
-export const listDeps = tableDeps();
-export const statusDeps = tableDeps(statusFilters);
-export const sessionDeps = tableDeps(sessionFilters);
-export const userDeps = tableDeps(userFilters);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { detailSearch, parseSearch, publicSearch, sessionsSearch, stringifySearch, sessionDeps, userDeps, usersSearch } from "./search";
+import { sessionFilters, tableValues, userFilters } from "./table-search";
+import { detailSearch, parseSearch, publicSearch, sessionsSearch, stringifySearch, usersSearch } from "./search";
 
 describe("dashboard search strings", () => {
   it.each(["123", "true", "null", "false", "001", "[1]", '{"key":5}'])("preserves %s as text", (query) => {
@@ -19,13 +20,13 @@ describe("dashboard search strings", () => {
     expect(stringifySearch({ scope: ["a b", "c+d"], empty: "", unused: undefined })).toBe("?scope=a+b&scope=c%2Bd&empty=");
   });
 
-  it("uses the same paging defaults and first filter value in loader dependencies as in the table", () => {
+  it("applies paging defaults and the first filter value to a validated search", () => {
     const search = usersSearch.parse(parseSearch("?page=-5&limit=105&query=123&locked=true&locked=false&sdk=1"));
-    expect(userDeps({ search })).toMatchObject({
+    expect(tableValues(new URLSearchParams(stringifySearch(search)), { filterKeys: userFilters })).toMatchObject({
       page: 1, limit: 20, query: "123", orderBy: "-created_at", filters: { locked: "true" },
     });
     const sessions = sessionsSearch.parse(parseSearch("?page=3.5&limit=50&user_id=null&status=active"));
-    expect(sessionDeps({ search: sessions })).toEqual({
+    expect(tableValues(new URLSearchParams(stringifySearch(sessions)), { filterKeys: sessionFilters })).toEqual({
       page: 3, limit: 50, query: "", orderBy: "-created_at", filters: { user_id: "null", status: "active" },
     });
     expect(detailSearch.parse({ tab: {} }).tab).toBeUndefined();

@@ -5,10 +5,9 @@ import { BootHead } from "../components/layout/boot-head";
 import { DashboardToaster } from "../components/layout/dashboard-toaster";
 import { FaviconSync } from "../components/layout/favicon-sync";
 import { CheckingSession, type Session } from "../lib/auth";
-import type { DashboardQueryClient } from "../lib/query-client";
 import stylesheet from "../index.css?url";
 
-export const Route = createRootRouteWithContext<{ queryClient: DashboardQueryClient; session: Session }>()({
+export const Route = createRootRouteWithContext<{ session: Session }>()({
   head: () => ({
     meta: [
       { charSet: "utf-8" },

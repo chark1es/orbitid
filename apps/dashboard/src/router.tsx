@@ -1,8 +1,9 @@
 import { createRouter, type RouterHistory } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
+import { QueryClient } from "@tanstack/react-query";
 import { AuthProvider, CheckingSession, createSession, useAuth } from "./lib/auth";
 import { PageSkeleton } from "./components/shared/page-skeleton";
-import { DashboardQueryClient } from "./lib/query-client";
+import { ApiError } from "./lib/api";
 import { parseSearch, stringifySearch } from "./lib/search";
 import { routeTree } from "./routeTree.gen";
 
@@ -39,12 +40,20 @@ function RouteError() {
 }
 
 export function getRouter(history?: RouterHistory) {
-  const queryClient = new DashboardQueryClient();
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: (failureCount, error) => !(error instanceof ApiError && error.status < 500) && failureCount < 2,
+        refetchOnWindowFocus: false,
+        staleTime: 15_000,
+      },
+    },
+  });
   const session = createSession(queryClient);
   const router = createRouter({
     routeTree,
     history,
-    context: { queryClient, session },
+    context: { session },
     parseSearch,
     stringifySearch,
     caseSensitive: false,
@@ -56,7 +65,6 @@ export function getRouter(history?: RouterHistory) {
     Wrap: ({ children }) => <AuthProvider session={session}>{children}</AuthProvider>,
   });
   setupRouterSsrQueryIntegration({ router, queryClient });
-  router.subscribe("onBeforeLoad", () => queryClient.startNavigation());
 
   // Warm only the matched code while status is pending. Loaders run behind the console guard.
   if (!router.isServer) {
