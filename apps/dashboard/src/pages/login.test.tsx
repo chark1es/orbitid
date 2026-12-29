@@ -1,9 +1,7 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { TestRouter } from "../test/router";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import App from "../App";
-import { AuthProvider } from "../lib/auth";
+import { getRouter } from "../router";
 
 // The SDK sign-in form talks to the Frontend API; its own package tests cover it. Here it is a stub that can report
 // a finished sign-in, which is all the sign-in screen depends on.
@@ -122,16 +120,7 @@ function mockApi(options: MockOptions = {}) {
 }
 
 function renderApp(initialEntry: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        <AuthProvider>
-          <App />
-        </AuthProvider>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  return render(<TestRouter dashboard={getRouter} initialEntries={[initialEntry]} />);
 }
 
 describe("login guard", () => {
@@ -203,7 +192,7 @@ describe("login guard", () => {
   });
 
   it("says it is checking the session before deciding where to go", async () => {
-    mockApi({ sessionActive: true });
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>(() => {}));
     renderApp("/");
     expect(await screen.findByText("Checking your session…")).toBeTruthy();
   });

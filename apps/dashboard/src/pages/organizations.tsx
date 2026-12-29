@@ -1,7 +1,7 @@
 import { organizationsQuery } from "../lib/page-queries";
 import { useState, type FormEvent } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -66,7 +66,7 @@ function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpe
       setName("");
       setSlug("");
       setSlugTouched(false);
-      if (created?.id) navigate(`/organizations/${created.id}`);
+      if (created?.id) void navigate({ to: "/organizations/$id", params: { id: created.id } });
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -150,7 +150,7 @@ export default function OrganizationsPage() {
           <UserAvatar name={org.name} imageUrl={org.image_url} size="sm" />
           <div className="min-w-0">
             <Link
-              to={`/organizations/${org.id}`}
+              to="/organizations/$id" params={{ id: org.id }}
               title={org.name}
               className="block max-w-[34ch] truncate text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -240,7 +240,7 @@ export default function OrganizationsPage() {
         sortKey={table.sortKey}
         sortDescending={table.sortDescending}
         onSort={table.toggleSort}
-        onRowClick={(org) => navigate(`/organizations/${org.id}`)}
+        onRowClick={(org) => void navigate({ to: "/organizations/$id", params: { id: org.id } })}
         empty={
           <EmptyState
             icon={Building2}

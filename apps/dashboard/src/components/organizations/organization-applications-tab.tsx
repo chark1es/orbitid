@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { Button } from "@orbitid/ui";
 import { AppWindow } from "lucide-react";
 import type { OAuthApplicationJSON, OrganizationJSON } from "@orbitid/shared";

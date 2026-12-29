@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { recentSessionsQuery, recentUsersQuery, statsQuery } from "../lib/page-queries";
 import { DeferredTrendChart } from "../components/overview/deferred-trend-chart";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { Page as PageLayout } from "../components/shared/page";
 import { ActivityBoard, Button, Skeleton } from "@orbitid/ui";
 import { RefreshCw, Users } from "lucide-react";
@@ -169,7 +169,7 @@ export default function OverviewPage() {
                 description="Create the first user, or let someone sign up from your app."
                 action={
                   <Button size="sm" asChild>
-                    <Link to="/users?create=1">Create user</Link>
+                    <Link to="/users" search={{ create: "1" }}>Create user</Link>
                   </Button>
                 }
               />
@@ -178,7 +178,7 @@ export default function OverviewPage() {
                 {users.map((user) => (
                   <li key={user.id}>
                     <Link
-                      to={`/users/${user.id}`}
+                      to="/users/$id" params={{ id: user.id }}
                       className="-mx-2 flex items-center gap-2.5 rounded-[3px] px-2 py-2 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <UserAvatar name={user.label} imageUrl={user.image_url} size="sm" />

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { parseSearch } from "../lib/search";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { AppIcon, Button } from "@orbitid/ui";
 import { RefreshCw, Sun } from "lucide-react";
 import { useAuth } from "../lib/auth";
@@ -13,13 +14,6 @@ import { AccountSlot, loadAccountSignIn } from "./_login/account-slot";
 
 type AccountForm = import("./_login/account-sign-in").AccountForm;
 
-function redirectTarget(state: unknown): string {
-  if (state && typeof state === "object" && "from" in state && typeof state.from === "string" && state.from.startsWith("/")) {
-    return state.from;
-  }
-  return "/";
-}
-
 export default function LoginPage() {
   const { authenticated, checking, status, statusError, refresh, openConsole } = useAuth();
   const navigate = useNavigate();
@@ -27,8 +21,18 @@ export default function LoginPage() {
   const [retrying, setRetrying] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const [form, setForm] = useState<AccountForm>("sign-in");
-  const target = redirectTarget(location.state);
-  const enter = useCallback(() => navigate(target, { replace: true }), [navigate, target]);
+  const from = useRef(location.state.from).current;
+  const target = from && /^\/(?![\\/])/.test(from) ? from : "/";
+  const entering = useRef(false);
+  const enter = useCallback(() => {
+    if (entering.current) return;
+    entering.current = true;
+    void navigate({ href: target, replace: true });
+  }, [navigate, target]);
+
+  useEffect(() => {
+    if (authenticated) enter();
+  }, [authenticated, enter]);
 
   useEffect(() => {
     document.title = form === "sign-up" ? "Create your account · OrbitID" : "Sign in · OrbitID";
@@ -43,12 +47,11 @@ export default function LoginPage() {
   useEffect(() => {
     if (view !== "account" && view !== "setup") return;
     setForm("sign-in");
-    const params = new URLSearchParams(location.search);
+    const params = new URLSearchParams(location.searchStr);
     if (!params.has("transfer") && !params.has("identifier")) return;
     params.delete("transfer");
     params.delete("identifier");
-    const search = params.toString();
-    navigate({ pathname: location.pathname, search: search ? `?${search}` : "", hash: location.hash }, { replace: true, state: location.state });
+    void navigate({ to: ".", search: parseSearch(params.toString()), hash: true, replace: true, state: true });
   }, [view, location, navigate]);
 
   const retry = useCallback(async () => {
@@ -82,7 +85,7 @@ export default function LoginPage() {
     }
   }, [refresh, openConsole, enter]);
 
-  if (authenticated) return <Navigate to={target} replace />;
+  if (authenticated) return null;
 
   const statusErrorNotice =
     view !== "checking" && statusError ? (

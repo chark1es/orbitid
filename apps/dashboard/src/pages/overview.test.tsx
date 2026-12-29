@@ -1,5 +1,5 @@
+import { TestRouter } from "../test/router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { RecentSession } from "../lib/activity";
@@ -69,9 +69,9 @@ function renderOverview() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <TestRouter>
         <OverviewPage />
-      </MemoryRouter>
+      </TestRouter>
     </QueryClientProvider>,
   );
 }

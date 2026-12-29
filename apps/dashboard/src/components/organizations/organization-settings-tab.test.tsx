@@ -1,7 +1,7 @@
+import { useLocation } from "@tanstack/react-router";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { Route, Routes } from "react-router-dom";
 import type { OrganizationJSON } from "@orbitid/shared";
 import { OrganizationSettingsTab } from "./organization-settings-tab";
 import { mockApi, renderPage, type ApiCall } from "../../pages/_config/__tests__/harness";
@@ -23,6 +23,13 @@ const ORG = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+function TabRoute({ org, onChanged }: { org: OrganizationJSON; onChanged: () => void }) {
+  const location = useLocation();
+  return location.pathname === "/organizations"
+    ? <p>Organization list</p>
+    : <OrganizationSettingsTab org={org} onChanged={onChanged} />;
+}
+
 function renderTab(org: OrganizationJSON = ORG) {
   const calls = mockApi({
     handle: (call: ApiCall) => {
@@ -32,10 +39,7 @@ function renderTab(org: OrganizationJSON = ORG) {
   });
   const onChanged = vi.fn();
   renderPage(
-    <Routes>
-      <Route path="/organizations/:id" element={<OrganizationSettingsTab org={org} onChanged={onChanged} />} />
-      <Route path="/organizations" element={<p>Organization list</p>} />
-    </Routes>,
+    <TabRoute org={org} onChanged={onChanged} />,
     ["/organizations/org_1"],
   );
   return { calls, onChanged };

@@ -1,5 +1,3 @@
-import { useEffect } from "react";
-import { useLocation } from "react-router-dom";
 import { ROUTE_LABELS, SETTINGS_LABELS } from "./nav";
 
 function titleFor(pathname: string): string {
@@ -12,13 +10,6 @@ function titleFor(pathname: string): string {
   return ROUTE_LABELS[root] ?? "Overview";
 }
 
-/** Page title per route: `Users · OrbitID`. */
-export function DocumentTitle() {
-  const { pathname } = useLocation();
-
-  useEffect(() => {
-    document.title = `${titleFor(pathname)} · OrbitID`;
-  }, [pathname]);
-
-  return null;
+export function consoleHead({ match }: { match: { pathname: string } }) {
+  return { meta: [{ title: `${titleFor(match.pathname)} · OrbitID` }] };
 }

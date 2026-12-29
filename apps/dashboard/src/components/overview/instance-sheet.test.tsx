@@ -1,6 +1,6 @@
+import { TestRouter } from "../../test/router";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
 import { InstanceSheet } from "./instance-sheet";
 import type { InstanceStatsJSON } from "../../lib/types";
 
@@ -19,9 +19,9 @@ const STATS: InstanceStatsJSON = {
 
 function renderSheet(stats: InstanceStatsJSON) {
   return render(
-    <MemoryRouter>
+    <TestRouter>
       <InstanceSheet stats={stats} loading={false} />
-    </MemoryRouter>,
+    </TestRouter>,
   );
 }
 

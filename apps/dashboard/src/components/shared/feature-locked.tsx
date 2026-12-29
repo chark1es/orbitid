@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
 import { Button, Skeleton } from "@orbitid/ui";
 import { useOrganizationsFeature } from "../../lib/features";

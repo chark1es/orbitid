@@ -24,10 +24,7 @@ export function unwrapTotal(response: unknown, fallback: number): number {
   return fallback;
 }
 
-/**
- * The normalizer validates with zod, which the shell does not otherwise need. Importing it on demand keeps zod out
- * of the first bundle; it downloads in parallel with the request.
- */
+/** The settings normalizer downloads in parallel with the request. */
 export async function fetchInstanceSettings(): Promise<InstanceSettings> {
   const [response, { normalizeInstanceSettings }] = await Promise.all([api("GET", "/instance"), import("./settings/patch")]);
   return normalizeInstanceSettings(response);

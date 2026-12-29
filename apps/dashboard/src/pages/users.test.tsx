@@ -1,5 +1,5 @@
+import { TestRouter } from "../test/router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { UserJSON } from "@orbitid/shared";
@@ -65,11 +65,9 @@ describe("users table", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/users"]}>
-          <Routes>
-            <Route path="/users" element={<UsersPage />} />
-          </Routes>
-        </MemoryRouter>
+        <TestRouter initialEntries={["/users"]}>
+          <UsersPage />
+        </TestRouter>
       </QueryClientProvider>,
     );
 
@@ -110,11 +108,9 @@ describe("users table", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/users"]}>
-          <Routes>
-            <Route path="/users" element={<UsersPage />} />
-          </Routes>
-        </MemoryRouter>
+        <TestRouter initialEntries={["/users"]}>
+          <UsersPage />
+        </TestRouter>
       </QueryClientProvider>,
     );
 
@@ -155,11 +151,9 @@ describe("users table", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/users"]}>
-          <Routes>
-            <Route path="/users" element={<UsersPage />} />
-          </Routes>
-        </MemoryRouter>
+        <TestRouter initialEntries={["/users"]}>
+          <UsersPage />
+        </TestRouter>
       </QueryClientProvider>,
     );
 
@@ -191,11 +185,9 @@ describe("users table", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/users"]}>
-          <Routes>
-            <Route path="/users" element={<UsersPage />} />
-          </Routes>
-        </MemoryRouter>
+        <TestRouter initialEntries={["/users"]}>
+          <UsersPage />
+        </TestRouter>
       </QueryClientProvider>,
     );
 
@@ -239,11 +231,9 @@ describe("users table", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/users"]}>
-          <Routes>
-            <Route path="/users" element={<UsersPage />} />
-          </Routes>
-        </MemoryRouter>
+        <TestRouter initialEntries={["/users"]}>
+          <UsersPage />
+        </TestRouter>
       </QueryClientProvider>,
     );
 
@@ -283,11 +273,9 @@ describe("users table", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/users"]}>
-          <Routes>
-            <Route path="/users" element={<UsersPage />} />
-          </Routes>
-        </MemoryRouter>
+        <TestRouter initialEntries={["/users"]}>
+          <UsersPage />
+        </TestRouter>
       </QueryClientProvider>,
     );
 
@@ -328,11 +316,9 @@ describe("users table", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/users"]}>
-          <Routes>
-            <Route path="/users" element={<UsersPage />} />
-          </Routes>
-        </MemoryRouter>
+        <TestRouter initialEntries={["/users"]}>
+          <UsersPage />
+        </TestRouter>
       </QueryClientProvider>,
     );
 

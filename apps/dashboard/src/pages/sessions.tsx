@@ -1,7 +1,8 @@
+import { sessionFilters } from "../lib/table-search";
 import { sessionsQuery } from "../lib/page-queries";
 import { useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -32,7 +33,7 @@ import { ConfirmDialog } from "../components/shared/confirm-dialog";
 const STATUSES = ["all", "active", "ended", "expired", "revoked", "removed", "pending"];
 
 export default function SessionsPage() {
-  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: ["status", "user_id"] });
+  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: sessionFilters });
   const queryClient = useQueryClient();
   const [userId, setUserId] = useUrlSyncedInput(table.filter("user_id"), (value) =>
     table.setFilter("user_id", value || null),
@@ -73,7 +74,7 @@ export default function SessionsPage() {
         session.public_user_data ? (
           <div className="min-w-0">
             <Link
-              to={`/users/${session.public_user_data.user_id}`}
+              to="/users/$id" params={{ id: session.public_user_data.user_id }}
               className="block max-w-[30ch] truncate text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {[session.public_user_data.first_name, session.public_user_data.last_name].filter(Boolean).join(" ") ||

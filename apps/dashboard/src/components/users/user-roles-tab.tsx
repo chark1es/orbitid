@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { Button } from "@orbitid/ui";
 import type { PaginatedList, RoleJSON, UserJSON, UserRolesJSON } from "@orbitid/shared";
 import { toast } from "sonner";
