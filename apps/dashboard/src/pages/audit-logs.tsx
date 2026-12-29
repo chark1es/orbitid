@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import type { AuditLogJSON, PaginatedList } from "@orbitid/shared";
 import {
@@ -24,7 +24,7 @@ import {
   PageHeader,
   TableSkeleton,
 } from "./_config/ui";
-import { DataTable, type DataTableColumn } from "../components/shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../components/shared/data-table";
 
 const PAGE_SIZE = 50;
 
@@ -64,18 +64,17 @@ export default function Page() {
 
   // Below lg the target and IP columns go first: they are the detail the metadata sheet repeats, and
   // removing them keeps the table inside a 768px viewport. DataTable stacks every field below sm.
-  const columns: DataTableColumn<AuditLogJSON>[] = [
+  const columns = useMemo<DataTableColumn<AuditLogJSON>[]>(() => [
     {
       id: "time",
       header: "Time",
-      headerClassName: "w-[146px]",
-      className: "w-[146px]",
-      cell: (log) => <span className="font-data text-xs text-muted-foreground">{formatDate(log.created_at)}</span>,
+      meta: { headerClassName: "w-[146px]", className: "w-[146px]" },
+      cell: ({ row: { original: log } }) => <span className="font-data text-xs text-muted-foreground">{formatDate(log.created_at)}</span>,
     },
     {
       id: "action",
       header: "Action",
-      cell: (log) => (
+      cell: ({ row: { original: log } }) => (
         <code className="block break-all font-data text-xs font-medium" title={log.action}>
           {log.action}
         </code>
@@ -84,16 +83,14 @@ export default function Page() {
     {
       id: "actor",
       header: "Actor",
-      headerClassName: "hidden w-[160px] xl:table-cell",
-      className: "hidden w-[160px] xl:table-cell",
-      cell: (log) => <span className="block truncate font-data text-xs">{log.actor ?? "system"}</span>,
+      meta: { headerClassName: "hidden w-[160px] xl:table-cell", className: "hidden w-[160px] xl:table-cell" },
+      cell: ({ row: { original: log } }) => <span className="block truncate font-data text-xs">{log.actor ?? "system"}</span>,
     },
     {
       id: "target",
       header: "Target",
-      headerClassName: "hidden w-[200px] xl:table-cell",
-      className: "hidden w-[200px] xl:table-cell",
-      cell: (log) => (
+      meta: { headerClassName: "hidden w-[200px] xl:table-cell", className: "hidden w-[200px] xl:table-cell" },
+      cell: ({ row: { original: log } }) => (
         <span className="block truncate text-xs" title={log.target_id ?? undefined}>
           {log.target_type ? (
             <>
@@ -109,23 +106,30 @@ export default function Page() {
     {
       id: "ip",
       header: "IP",
-      headerClassName: "hidden w-[100px] xl:table-cell",
-      className: "hidden w-[100px] xl:table-cell",
-      cell: (log) => <span className="font-data text-xs text-muted-foreground">{log.ip ?? "None"}</span>,
+      meta: { headerClassName: "hidden w-[100px] xl:table-cell", className: "hidden w-[100px] xl:table-cell" },
+      cell: ({ row: { original: log } }) => <span className="font-data text-xs text-muted-foreground">{log.ip ?? "None"}</span>,
     },
     {
       id: "actions",
-      header: <span className="sr-only">Detail</span>,
-      headerClassName: "w-12 text-right",
-      className: "w-12 text-right",
-      cell: (log) => (
+      header: () => <span className="sr-only">Detail</span>,
+      meta: { headerClassName: "w-12 text-right", className: "w-12 text-right" },
+      cell: ({ row: { original: log } }) => (
         <Button variant="ghost" size="icon-sm" onClick={() => setMetadata(log)} title="Metadata">
           <Eye className="size-4" aria-hidden />
           <span className="sr-only">Metadata for {log.action}</span>
         </Button>
       ),
     },
-  ];
+  ], []);
+  const grid = useDataTable({
+    columns, rows: logs, rowKey: (log) => log.id,
+    total,
+    controls: {
+      page: offset / PAGE_SIZE + 1, limit: PAGE_SIZE,
+      setPage: (page) => setOffset((page - 1) * PAGE_SIZE),
+      columnFilters: [...params].filter(([key]) => key !== "offset" && key !== "limit").map(([id, value]) => ({ id, value })),
+    },
+  });
 
   return (
     <PageLayout>
@@ -246,20 +250,20 @@ export default function Page() {
         />
       ) : (
         <div className="space-y-3">
-          <DataTable columns={columns} rows={logs} rowKey={(log) => log.id} />
+          <DataTable table={grid} />
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
             <span className="font-data">
               {offset + 1} to {offset + logs.length} of {total.toLocaleString()}
             </span>
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
+              <Button variant="outline" size="sm" disabled={offset === 0} onClick={() => grid.previousPage()}>
                 <ChevronLeft className="size-4" aria-hidden /> Previous
               </Button>
               <Button
                 variant="outline"
                 size="sm"
                 disabled={offset + logs.length >= total}
-                onClick={() => setOffset(offset + PAGE_SIZE)}
+                onClick={() => grid.nextPage()}
               >
                 Next <ChevronRight className="size-4" aria-hidden />
               </Button>

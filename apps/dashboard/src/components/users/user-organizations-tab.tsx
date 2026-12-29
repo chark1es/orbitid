@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Button,
@@ -27,7 +27,7 @@ import { useOrganizationRoles } from "../../lib/organizations";
 import { OrganizationRoleItems, OrganizationRoleSelect } from "../organizations/role-select";
 import { asList } from "../../lib/types";
 import { ConfirmDialog } from "../shared/confirm-dialog";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
 import { EmptyState } from "../shared/empty-state";
 import { Section } from "../shared/section";
 import { UserAvatar } from "../shared/user-avatar";
@@ -163,11 +163,11 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
     }
   }
 
-  const columns: DataTableColumn<OrganizationMembershipJSON>[] = [
+  const columns = useMemo<DataTableColumn<OrganizationMembershipJSON>[]>(() => [
     {
       id: "organization",
       header: "Organization",
-      cell: (membership) => {
+      cell: ({ row: { original: membership } }) => {
         const org = membership.organization;
         return (
           <div className="flex items-center gap-2.5">
@@ -185,7 +185,7 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
     {
       id: "role",
       header: "Role",
-      cell: (membership) => (
+      cell: ({ row: { original: membership } }) => (
         <OrganizationRoleSelect
           orgId={membership.organization.id}
           userId={user.id}
@@ -200,16 +200,15 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
     {
       id: "joined",
       header: "Joined",
-      cell: (membership) => (
+      cell: ({ row: { original: membership } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(membership.created_at)}</span>
       ),
     },
     {
       id: "members",
       header: "Members",
-      headerClassName: "hidden md:table-cell",
-      className: "hidden md:table-cell",
-      cell: (membership) => (
+      meta: { headerClassName: "hidden md:table-cell", className: "hidden md:table-cell" },
+      cell: ({ row: { original: membership } }) => (
         <span className="font-data text-xs text-muted-foreground">
           {membership.organization.members_count ?? 0} members
         </span>
@@ -217,9 +216,9 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-24 text-right",
-      cell: (membership) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-24 text-right" },
+      cell: ({ row: { original: membership } }) => (
         <Button
           size="sm"
           variant="ghost"
@@ -230,7 +229,10 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
         </Button>
       ),
     },
-  ];
+  ], [user.id, memberships.refetch, onUpdated]);
+  const grid = useDataTable({
+    columns, rows, rowKey: (membership) => membership.id,
+  });
 
   return (
     <Section
@@ -244,9 +246,7 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
       }
     >
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(membership) => membership.id}
+        table={grid}
         isLoading={memberships.isLoading}
         error={memberships.error}
         onRetry={() => void memberships.refetch()}

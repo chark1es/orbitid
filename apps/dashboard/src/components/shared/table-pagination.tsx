@@ -11,6 +11,8 @@ import {
 } from "@orbitid/ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { formatNumber } from "../../lib/format";
+import type { RowData } from "@tanstack/react-table";
+import type { DashboardTable } from "./table-model";
 
 const PAGE_SIZES = [10, 20, 50, 100];
 
@@ -27,22 +29,12 @@ function pageWindow(page: number, totalPages: number): (number | "ellipsis")[] {
   return result;
 }
 
-export function TablePagination({
-  page,
-  limit,
-  total,
-  onPageChange,
-  onLimitChange,
-  disabled,
-}: {
-  page: number;
-  limit: number;
-  total: number;
-  onPageChange: (page: number) => void;
-  onLimitChange: (limit: number) => void;
-  disabled?: boolean;
-}) {
-  const totalPages = Math.max(1, Math.ceil(total / limit));
+export function TablePagination<T extends RowData>({ table, disabled }: { table: DashboardTable<T>; disabled?: boolean }) {
+  const { pageIndex, pageSize: limit } = table.atoms.pagination.get();
+  const page = pageIndex + 1;
+  const total = table.getRowCount();
+  const totalPages = Math.max(1, table.getPageCount());
+  const onPageChange = (value: number) => table.setPageIndex(value - 1);
   const currentPage = Math.min(page, totalPages);
   const start = total === 0 ? 0 : (currentPage - 1) * limit + 1;
   const end = Math.min(currentPage * limit, total);
@@ -55,7 +47,7 @@ export function TablePagination({
       <div className="flex flex-wrap items-center justify-center gap-3">
         <div className="flex items-center gap-1.5">
           <span className="text-xs text-muted-foreground">Rows</span>
-          <Select value={String(limit)} onValueChange={(value) => onLimitChange(Number(value))} disabled={disabled}>
+          <Select value={String(limit)} onValueChange={(value) => table.setPageSize(Number(value))} disabled={disabled}>
             <SelectTrigger size="sm" className="w-[68px]" aria-label="Rows per page">
               <SelectValue />
             </SelectTrigger>

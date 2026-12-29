@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Button,
   Dialog,
@@ -27,7 +27,7 @@ import { useDebounced } from "../../lib/hooks";
 import { OrganizationRoleItems } from "./role-select";
 import { roleLabel, useOrganizationRoles } from "../../lib/organizations";
 import { buildListPath } from "../../lib/query";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
 import { TablePagination } from "../shared/table-pagination";
 import { EmptyState } from "../shared/empty-state";
 import { StatusBadge } from "../shared/status-badge";
@@ -166,34 +166,34 @@ export function OrganizationInvitationsTab({ org, onChanged }: { org: Organizati
     }
   }
 
-  const columns: DataTableColumn<OrganizationInvitationJSON>[] = [
+  const columns = useMemo<DataTableColumn<OrganizationInvitationJSON>[]>(() => [
     {
       id: "email",
       header: "Email",
-      cell: (invitation) => <span className="text-[0.8125rem]">{invitation.email_address}</span>,
+      cell: ({ row: { original: invitation } }) => <span className="text-[0.8125rem]">{invitation.email_address}</span>,
     },
     {
       id: "role",
       header: "Role",
-      cell: (invitation) => <span className="text-sm">{invitation.role_name || roleLabel(invitation.role)}</span>,
+      cell: ({ row: { original: invitation } }) => <span className="text-sm">{invitation.role_name || roleLabel(invitation.role)}</span>,
     },
     {
       id: "status",
       header: "Status",
-      cell: (invitation) => <StatusBadge status={invitation.status} />,
+      cell: ({ row: { original: invitation } }) => <StatusBadge status={invitation.status} />,
     },
     {
       id: "created",
       header: "Sent",
-      cell: (invitation) => (
+      cell: ({ row: { original: invitation } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(invitation.created_at)}</span>
       ),
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-32 text-right",
-      cell: (invitation) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-32 text-right" },
+      cell: ({ row: { original: invitation } }) => (
         <div className="flex justify-end gap-1">
           {invitation.url ? <CopyButton value={invitation.url} label="Copy invitation URL" /> : null}
           <Button
@@ -207,7 +207,20 @@ export function OrganizationInvitationsTab({ org, onChanged }: { org: Organizati
         </div>
       ),
     },
-  ];
+  ], [pending]);
+  const grid = useDataTable({
+    columns, rows, rowKey: (invitation) => invitation.id,
+    total: invitations.data?.total_count ?? 0,
+    controls: {
+      page, limit, setPage,
+      query: debounced,
+      columnFilters: status === "all" ? [] : [{ id: "status", value: status }],
+      setLimit: (value) => {
+        setLimit(value);
+        setPage(1);
+      },
+    },
+  });
 
   return (
     <Section
@@ -251,9 +264,7 @@ export function OrganizationInvitationsTab({ org, onChanged }: { org: Organizati
     >
       <div className="space-y-3">
         <DataTable
-          columns={columns}
-          rows={rows}
-          rowKey={(invitation) => invitation.id}
+          table={grid}
           isLoading={invitations.isLoading}
           error={invitations.error}
           onRetry={() => void invitations.refetch()}
@@ -266,17 +277,7 @@ export function OrganizationInvitationsTab({ org, onChanged }: { org: Organizati
             />
           }
         />
-        <TablePagination
-          page={page}
-          limit={limit}
-          total={invitations.data?.total_count ?? 0}
-          onPageChange={setPage}
-          onLimitChange={(value) => {
-            setLimit(value);
-            setPage(1);
-          }}
-          disabled={invitations.isFetching}
-        />
+        <TablePagination table={grid} disabled={invitations.isFetching} />
       </div>
 
       <InviteDialog
