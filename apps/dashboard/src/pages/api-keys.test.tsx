@@ -63,6 +63,25 @@ describe("API keys page", () => {
     expect(await screen.findByText("Page two 0")).toBeTruthy();
   });
 
+  it("filters across all pages and restores the requested page after a temporary clamp", async () => {
+    const keys = [...keysOf(20), { ...KEY, id: "last", prefix: "unique_prefix", subject: "org_7" }];
+    mockApi({ handle: (call) => call.url.includes("/v1/api_keys") ? list(keys) : undefined });
+    renderPage(<ApiKeysPage />);
+    await screen.findByText("Key 0");
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Reporting")).toBeTruthy();
+    const filter = screen.getByLabelText("Filter API keys");
+    fireEvent.change(filter, { target: { value: "  UNIQUE_  " } });
+    expect(screen.getByText("Showing 1–1 of 1")).toBeTruthy();
+    expect(screen.getByText("Reporting")).toBeTruthy();
+    fireEvent.change(filter, { target: { value: "user_1" } });
+    expect(screen.getByText("Key 0")).toBeTruthy();
+    expect(screen.getByText("Showing 1–20 of 20")).toBeTruthy();
+    fireEvent.change(filter, { target: { value: "" } });
+    expect(screen.getByText("Showing 21–21 of 21")).toBeTruthy();
+    expect(screen.getByText("Reporting")).toBeTruthy();
+  });
+
   it("shows a list error", async () => {
     mockApi({
       handle: (call) =>

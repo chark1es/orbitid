@@ -1,6 +1,7 @@
+import { useDataTable, type DataTableColumn } from "../components/shared/table-model";
 import { useQuery } from "@tanstack/react-query";
 import { allowlistQuery, blocklistQuery } from "../lib/page-queries";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import {
   Button,
@@ -10,11 +11,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  TableBody,
   TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   Tabs,
   TabsContent,
   TabsList,
@@ -78,6 +75,47 @@ export default function Page() {
       setNotify(false);
     },
   });
+
+  const columns = useMemo<DataTableColumn<RestrictionRow>[]>(() => [
+    {
+      id: "identifier",
+      header: "Identifier",
+      cell: ({ row: { original: row } }) => (
+        <TableCell className="font-data text-xs">
+          <span className="block max-w-[32ch] truncate" title={row.identifier}>{row.identifier}</span>
+        </TableCell>
+      ),
+    },
+    {
+      id: "type",
+      header: "Type",
+      cell: ({ row: { original: row } }) => (
+        <TableCell className="text-xs text-muted-foreground">{row.identifier_type.replace(/_/g, " ")}</TableCell>
+      ),
+    },
+    {
+      id: "added",
+      header: "Added",
+      cell: ({ row: { original: row } }) => (
+        <TableCell className="font-data text-xs text-muted-foreground">{formatDate(row.created_at)}</TableCell>
+      ),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      meta: { headerClassName: "w-16 text-right" },
+      cell: ({ row: { original: row } }) => (
+        <TableCell className="text-right">
+          <Button variant="ghost" size="icon-sm" className="text-destructive" onClick={() => setSelected(row)} title="Remove">
+            <Trash2 className="size-4" aria-hidden />
+            <span className="sr-only">Remove {row.identifier}</span>
+          </Button>
+        </TableCell>
+      ),
+    },
+  ], [setSelected]);
+  const allowTable = useDataTable({ columns, rows: allowRows, rowKey: (row) => row.id });
+  const blockTable = useDataTable({ columns, rows: blockRows, rowKey: (row) => row.id });
 
   if (editor.isLoading) return <LoadingPage rows={3} />;
   if (!settings) {
@@ -160,33 +198,7 @@ export default function Page() {
       );
     }
     return (
-      <RuledTable>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Identifier</TableHead>
-            <TableHead>Type</TableHead>
-            <TableHead>Added</TableHead>
-            <TableHead className="w-16 text-right">Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow key={row.id}>
-              <TableCell className="font-data text-xs">
-                <span className="block max-w-[32ch] truncate" title={row.identifier}>{row.identifier}</span>
-              </TableCell>
-              <TableCell className="text-xs text-muted-foreground">{row.identifier_type.replace(/_/g, " ")}</TableCell>
-              <TableCell className="font-data text-xs text-muted-foreground">{formatDate(row.created_at)}</TableCell>
-              <TableCell className="text-right">
-                <Button variant="ghost" size="icon-sm" className="text-destructive" onClick={() => setSelected(row)} title="Remove">
-                  <Trash2 className="size-4" aria-hidden />
-                  <span className="sr-only">Remove {row.identifier}</span>
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </RuledTable>
+      <RuledTable table={kind === "allow" ? allowTable : blockTable} virtualize />
     );
   };
 

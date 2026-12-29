@@ -1,4 +1,6 @@
-import { Button, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@orbitid/ui";
+import { useDataTable, useRowAction, type DataTableColumn } from "../../components/shared/table-model";
+import { useMemo } from "react";
+import { Button, TableCell } from "@orbitid/ui";
 import { Eye, RefreshCw, Send } from "lucide-react";
 import { errorMessage, formatDate, truncate } from "../_config/settings";
 import { DetailSheet, EmptyState, ErrorAlert, RuledTable, StatusBadge, TableSkeleton } from "../_config/ui";
@@ -13,8 +15,85 @@ export function EndpointDetailSheet({ ctl }: { ctl: WebhooksController }) {
     deliveriesQuery,
     deliveries,
     sendTest,
-    retryDelivery,
   } = ctl;
+  const retryDelivery = useRowAction(ctl.retryDelivery);
+
+  const columns = useMemo<DataTableColumn<(typeof deliveries)[number]>[]>(() => [
+    {
+      id: "time",
+      header: "Time",
+      cell: ({ row: { original: delivery } }) => (
+        <TableCell
+          className="font-data text-xs text-muted-foreground"
+          title={formatDate(delivery.created_at)}
+        >
+          {new Date(delivery.created_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+        </TableCell>
+      ),
+    },
+    {
+      id: "event",
+      header: "Event",
+      cell: ({ row: { original: delivery } }) => (
+        <TableCell>
+          <code className="font-data text-xs">{delivery.event_type}</code>
+        </TableCell>
+      ),
+    },
+    {
+      id: "status",
+      header: "Status",
+      cell: ({ row: { original: delivery } }) => (
+        <TableCell>
+          <StatusBadge status={delivery.status} />
+        </TableCell>
+      ),
+    },
+    {
+      id: "attempt",
+      header: "Attempt",
+      meta: { headerClassName: "text-right" },
+      cell: ({ row: { original: delivery } }) => <TableCell className="text-right font-data text-xs">{delivery.attempt}</TableCell>,
+    },
+    {
+      id: "response",
+      header: "Response",
+      meta: { headerClassName: "text-right" },
+      cell: ({ row: { original: delivery } }) => (
+        <TableCell className="text-right">
+          <button
+            type="button"
+            className="font-data text-xs underline-offset-4 hover:underline disabled:no-underline disabled:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            disabled={!delivery.response_body}
+            onClick={() => setBodyView(delivery)}
+          >
+            {delivery.response_code ?? "none"}
+            {delivery.response_body ? <span className="ml-1 text-muted-foreground">({truncate(delivery.response_body, 18)})</span> : null}
+          </button>
+        </TableCell>
+      ),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      meta: { headerClassName: "w-20 text-right" },
+      cell: ({ row: { original: delivery } }) => (
+        <TableCell>
+          <div className="flex items-center justify-end gap-1">
+            <Button variant="ghost" size="icon-sm" onClick={() => void retryDelivery(delivery)} title="Retry">
+              <RefreshCw className="size-4" aria-hidden />
+              <span className="sr-only">Retry delivery</span>
+            </Button>
+            <Button variant="ghost" size="icon-sm" onClick={() => setBodyView(delivery)} title="View response">
+              <Eye className="size-4" aria-hidden />
+              <span className="sr-only">View response body</span>
+            </Button>
+          </div>
+        </TableCell>
+      ),
+    },
+  ], [setBodyView, retryDelivery]);
+  const grid = useDataTable({ columns, rows: deliveries, rowKey: (delivery) => delivery.id });
 
   return (
     <DetailSheet
@@ -50,60 +129,7 @@ export function EndpointDetailSheet({ ctl }: { ctl: WebhooksController }) {
           ) : deliveries.length === 0 ? (
             <EmptyState title="No deliveries yet" description="Events sent to this endpoint appear here, newest first." />
           ) : (
-            <RuledTable>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Time</TableHead>
-                  <TableHead>Event</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Attempt</TableHead>
-                  <TableHead className="text-right">Response</TableHead>
-                  <TableHead className="w-20 text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {deliveries.map((delivery) => (
-                  <TableRow key={delivery.id}>
-                    <TableCell
-                      className="font-data text-xs text-muted-foreground"
-                      title={formatDate(delivery.created_at)}
-                    >
-                      {new Date(delivery.created_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
-                    </TableCell>
-                    <TableCell>
-                      <code className="font-data text-xs">{delivery.event_type}</code>
-                    </TableCell>
-                    <TableCell>
-                      <StatusBadge status={delivery.status} />
-                    </TableCell>
-                    <TableCell className="text-right font-data text-xs">{delivery.attempt}</TableCell>
-                    <TableCell className="text-right">
-                      <button
-                        type="button"
-                        className="font-data text-xs underline-offset-4 hover:underline disabled:no-underline disabled:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                        disabled={!delivery.response_body}
-                        onClick={() => setBodyView(delivery)}
-                      >
-                        {delivery.response_code ?? "none"}
-                        {delivery.response_body ? <span className="ml-1 text-muted-foreground">({truncate(delivery.response_body, 18)})</span> : null}
-                      </button>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-1">
-                        <Button variant="ghost" size="icon-sm" onClick={() => void retryDelivery(delivery)} title="Retry">
-                          <RefreshCw className="size-4" aria-hidden />
-                          <span className="sr-only">Retry delivery</span>
-                        </Button>
-                        <Button variant="ghost" size="icon-sm" onClick={() => setBodyView(delivery)} title="View response">
-                          <Eye className="size-4" aria-hidden />
-                          <span className="sr-only">View response body</span>
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </RuledTable>
+            <RuledTable table={grid} />
           )}
         </div>
       ) : null}
