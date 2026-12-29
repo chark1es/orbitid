@@ -51,14 +51,9 @@ export function useSettingsEditor(): SettingsEditor {
   // A single field lets one edit change several related settings atomically.
   const form = useForm({
     defaultValues: { settings: baseline },
-    onSubmit: async ({ value }): Promise<void> => {
-      if (!baseline || !value.settings) return;
-      const body = buildSettingsPatch(baseline, value.settings);
-      if (!hasPatch(body)) {
-        toast.info("No changes to save");
-        return;
-      }
-      setSaveError(null);
+    onSubmitMeta: {} as DeepPatch,
+    onSubmit: async ({ meta: body }): Promise<void> => {
+      if (!baseline) return;
       const response = await api<unknown>("PATCH", "/instance", body);
       const fallback = deepMerge(cloneJson(baseline), body);
       apply(mergeSettingsResponse(response, fallback));
@@ -107,9 +102,17 @@ export function useSettingsEditor(): SettingsEditor {
   }, [form]);
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (!baseline || !form.state.values.settings || form.state.isSubmitting) return false;
+    const { values, isSubmitting } = form.state;
+    if (!baseline || !values.settings || isSubmitting) return false;
+    // Snapshot the changed paths at click time. A blank secret alone must not put the SaveBar into Saving.
+    const body = buildSettingsPatch(baseline, values.settings);
+    if (!hasPatch(body)) {
+      toast.info("No changes to save");
+      return true;
+    }
+    setSaveError(null);
     try {
-      await form.handleSubmit();
+      await form.handleSubmit(body);
       return true;
     } catch (error) {
       setSaveError(errorMessage(error));
