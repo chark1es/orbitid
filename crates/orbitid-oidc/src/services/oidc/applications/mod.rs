@@ -5,9 +5,11 @@
 //! public surface is re-exported unchanged.
 
 mod auth;
+mod policy;
 mod serialize;
 mod update;
 
 pub use auth::*;
+pub(crate) use policy::{check_application_type, unprocessable};
 pub use serialize::*;
 pub use update::*;

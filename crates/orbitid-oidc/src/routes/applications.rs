@@ -20,10 +20,10 @@ use orbitid_core::state::AppState;
 use orbitid_platform::audit::{audit, AuditInput};
 
 use crate::services::oidc::applications::{
-    count_applications_owned, create_application, delete_application, list_applications_owned,
-    require_application, rotate_client_secret, serialize_application,
-    update_application_with_effects, valid_groups_claim, CreateApplicationInput, OwnerFilter,
-    UpdateApplicationInput,
+    check_application_type, count_applications_owned, create_application, delete_application,
+    list_applications_owned, require_application, rotate_client_secret, serialize_application,
+    unprocessable, update_application_with_effects, valid_groups_claim, CreateApplicationInput,
+    OwnerFilter, UpdateApplicationInput,
 };
 use crate::services::oidc::shared::{
     LIFETIME_BOUNDS_ACCESS, LIFETIME_BOUNDS_ID, LIFETIME_BOUNDS_REFRESH,
@@ -65,11 +65,6 @@ pub fn router() -> Router<AppState> {
             "/v1/oauth_applications/{id}/rotate_secret",
             post(rotate_secret),
         )
-}
-
-fn unprocessable(param: &str, message: &str) -> OrbitError {
-    OrbitError::unprocessable(error_codes::FORM_PARAM_VALUE_INVALID, message)
-        .with_meta(json!({ "param_name": param }))
 }
 
 fn check_name(name: &str) -> Result<(), OrbitError> {
@@ -121,52 +116,6 @@ fn redirect_uri_problem(value: &str) -> Option<&'static str> {
         return Some("must not contain a #fragment");
     }
     None
-}
-
-// RFC 8252 §7.1 private-use schemes are based on a reversed domain
-// controlled by the app publisher. Ownership is checked at registration by the operator.
-fn check_application_type(
-    kind: &str,
-    redirects: &[String],
-    logout: &[String],
-) -> Result<(), OrbitError> {
-    if !matches!(kind, "native" | "web") {
-        return Err(unprocessable("application_type", "Expected web or native"));
-    }
-    for (param, values) in [
-        ("redirect_uris", redirects),
-        ("post_logout_redirect_uris", logout),
-    ] {
-        for value in values {
-            let Ok(url) = url::Url::parse(value) else {
-                return Err(unprocessable(param, "Invalid redirect URI"));
-            };
-            let scheme = url.scheme();
-            if matches!(scheme, "https" | "http") {
-                continue;
-            }
-            if kind != "native"
-                || !scheme.contains('.')
-                || !scheme.split('.').all(|label| {
-                    !label.is_empty()
-                        && label.len() <= 63
-                        && !label.starts_with('-')
-                        && !label.ends_with('-')
-                        && label
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                })
-                || url.has_authority()
-                || !url.path().starts_with('/')
-            {
-                return Err(unprocessable(
-                    param,
-                    "Use a web URL or a native redirect such as com.example.app:/callback",
-                ));
-            }
-        }
-    }
-    Ok(())
 }
 
 fn check_lifetime(value: Option<i64>, bounds: (i64, i64), param: &str) -> Result<(), OrbitError> {
@@ -397,49 +346,6 @@ async fn update(
     OrbitJson(body): OrbitJson<UpdateApplicationBody>,
 ) -> Result<Response, OrbitError> {
     let row = require_application(&state, &id).await?;
-    if body.userinfo_requires_openid == Some(false) && row.userinfo_requires_openid {
-        return Err(unprocessable(
-            "userinfo_requires_openid",
-            "UserInfo scope enforcement cannot be disabled",
-        ));
-    }
-    if body.application_type.is_some()
-        || body.redirect_uris.is_some()
-        || body.post_logout_redirect_uris.is_some()
-    {
-        if let Some(kind) = body
-            .application_type
-            .as_deref()
-            .or(row.application_type.as_deref())
-        {
-            check_application_type(
-                kind,
-                body.redirect_uris
-                    .as_deref()
-                    .unwrap_or(&row.redirect_uris.0),
-                body.post_logout_redirect_uris
-                    .as_deref()
-                    .unwrap_or(&row.post_logout_redirect_uris.0),
-            )?;
-        } else {
-            // Edits to a grandfathered registration still validate newly added destinations.
-            for (values, previous) in [
-                (body.redirect_uris.as_ref(), &row.redirect_uris.0),
-                (
-                    body.post_logout_redirect_uris.as_ref(),
-                    &row.post_logout_redirect_uris.0,
-                ),
-            ] {
-                for uri in values
-                    .into_iter()
-                    .flatten()
-                    .filter(|v| !previous.contains(v))
-                {
-                    check_application_type("web", std::slice::from_ref(uri), &[])?;
-                }
-            }
-        }
-    }
     let empty = body.name.is_none()
         && body.application_type.is_none()
         && body.userinfo_requires_openid.is_none()
