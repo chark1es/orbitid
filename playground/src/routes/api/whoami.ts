@@ -1,16 +1,15 @@
-import { NextResponse } from "next/server";
-import { auth, currentUser } from "@orbitid/nextjs/server";
+import { createFileRoute } from "@tanstack/react-router";
+import { apiMethods } from "@/lib/api-methods.server";
+import { auth, currentUser } from "@orbitid/tanstack-start/server";
 import type { User } from "@orbitid/backend";
 import { primaryEmailOf } from "@/lib/user";
 
-export const dynamic = "force-dynamic";
-
 const HEADERS = { "Cache-Control": "no-store", "x-demo-check": "auth() + currentUser()" };
 
-export async function GET() {
+async function GET() {
   const session = await auth();
   if (!session.isAuthenticated) {
-    return NextResponse.json(
+    return Response.json(
       {
         endpoint: "whoami",
         error: "unauthorized",
@@ -28,7 +27,7 @@ export async function GET() {
     userLookupError = "currentUser() reads the Backend API. Set ORBITID_SECRET_KEY in playground/.env.local.";
   }
 
-  return NextResponse.json(
+  return Response.json(
     {
       endpoint: "whoami",
       authenticated: true,
@@ -54,3 +53,12 @@ export async function GET() {
     { headers: HEADERS },
   );
 }
+
+export const Route = createFileRoute("/api/whoami")({
+  server: {
+    handlers: {
+      GET,
+      ...apiMethods("GET"),
+    },
+  },
+});

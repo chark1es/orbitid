@@ -1,17 +1,16 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { apiMethods } from "@/lib/api-methods.server";
 import { WebhookVerificationError, verifyWebhook } from "@orbitid/backend/webhooks";
 import type { WebhookEvent } from "@orbitid/shared";
 import { readSecretKey, resolveApiUrl } from "@/lib/env";
 import { getEndpoint, listWebhookEvents, recordWebhookEvent, verificationSecret } from "@/lib/webhook-store";
-
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 }
 
 /** Svix-compatible receiver. Verifies with ORBITID_WEBHOOK_SECRET, a pasted secret, or the endpoint registered here. */
-export async function POST(request: Request) {
+async function POST(request: Request) {
   const { secret, source } = verificationSecret();
   if (!secret) {
     return json(
@@ -54,7 +53,7 @@ interface DeliverySummary {
 }
 
 /** State for the page poll: received events, the registered endpoint, and its recent deliveries. */
-export async function GET() {
+async function GET() {
   const endpoint = getEndpoint();
   const secret = verificationSecret();
   let deliveries: DeliverySummary[] | null = null;
@@ -103,3 +102,13 @@ export async function GET() {
     checkedAt: Date.now(),
   });
 }
+
+export const Route = createFileRoute("/api/webhooks")({
+  server: {
+    handlers: {
+      POST: ({ request }) => POST(request),
+      GET,
+      ...apiMethods("POST", "GET"),
+    },
+  },
+});

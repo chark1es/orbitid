@@ -1,15 +1,14 @@
-import { NextResponse } from "next/server";
-import { auth } from "@orbitid/nextjs/server";
-
-export const dynamic = "force-dynamic";
+import { createFileRoute } from "@tanstack/react-router";
+import { apiMethods } from "@/lib/api-methods.server";
+import { auth } from "@orbitid/tanstack-start/server";
 
 const REQUIRED_PERMISSION = "org:sys_memberships:manage";
 const HEADERS = { "Cache-Control": "no-store", "x-demo-requires": REQUIRED_PERMISSION };
 
-export async function GET() {
+async function GET() {
   const session = await auth();
   if (!session.isAuthenticated) {
-    return NextResponse.json(
+    return Response.json(
       {
         endpoint: "admin",
         error: "unauthorized",
@@ -20,7 +19,7 @@ export async function GET() {
   }
 
   if (!session.has({ permission: REQUIRED_PERMISSION })) {
-    return NextResponse.json(
+    return Response.json(
       {
         endpoint: "admin",
         error: "forbidden",
@@ -34,7 +33,7 @@ export async function GET() {
     );
   }
 
-  return NextResponse.json(
+  return Response.json(
     {
       endpoint: "admin",
       allowed: true,
@@ -46,3 +45,12 @@ export async function GET() {
     { headers: HEADERS },
   );
 }
+
+export const Route = createFileRoute("/api/admin")({
+  server: {
+    handlers: {
+      GET,
+      ...apiMethods("GET"),
+    },
+  },
+});

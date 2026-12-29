@@ -1,7 +1,6 @@
-import { NextResponse } from "next/server";
+import { createFileRoute } from "@tanstack/react-router";
+import { apiMethods } from "@/lib/api-methods.server";
 import { resolveApiUrl } from "@/lib/env";
-
-export const dynamic = "force-dynamic";
 
 const HEADERS = { "Cache-Control": "no-store", "x-demo-check": "OIDC discovery + device grant" };
 
@@ -14,7 +13,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  * while the grant is off the endpoint answers 404, and while it is on the answer is a client error —
  * so the status tells you which, without needing a secret key or creating anything.
  */
-export async function GET() {
+async function GET() {
   const apiUrl = resolveApiUrl();
   try {
     const discoveryResponse = await fetch(`${apiUrl}/.well-known/openid-configuration`, {
@@ -31,7 +30,7 @@ export async function GET() {
     });
     const probeBody = asRecord(await probe.json().catch(() => null));
 
-    return NextResponse.json(
+    return Response.json(
       {
         endpoint: "device",
         apiUrl,
@@ -60,7 +59,7 @@ export async function GET() {
       { headers: HEADERS },
     );
   } catch (error) {
-    return NextResponse.json(
+    return Response.json(
       {
         endpoint: "device",
         apiUrl,
@@ -76,7 +75,7 @@ export async function GET() {
  * Starts a real device authorization for a client id you supply, so the API lab can show the raw response.
  * The device code is returned here on purpose: this is a test console, not an application.
  */
-export async function POST(request: Request) {
+async function POST(request: Request) {
   const apiUrl = resolveApiUrl();
   let body: Record<string, unknown> = {};
   try {
@@ -87,7 +86,7 @@ export async function POST(request: Request) {
   const clientId = typeof body.client_id === "string" ? body.client_id.trim() : "";
   const scope = typeof body.scope === "string" && body.scope.trim() ? body.scope.trim() : "openid profile email";
   if (!clientId) {
-    return NextResponse.json(
+    return Response.json(
       {
         error: "client_id is required",
         detail: "Register an application on the Device flow page, or paste a client_id from the dashboard.",
@@ -103,12 +102,12 @@ export async function POST(request: Request) {
       body: new URLSearchParams({ client_id: clientId, scope }).toString(),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    return NextResponse.json(payload ?? { error: "empty response" }, {
+    return Response.json(payload ?? { error: "empty response" }, {
       status: response.status,
       headers: HEADERS,
     });
   } catch (error) {
-    return NextResponse.json(
+    return Response.json(
       {
         error: error instanceof Error ? error.message : "The request could not be made.",
         detail: "Start the OrbitID server or set ORBITID_API_URL.",
@@ -117,3 +116,13 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export const Route = createFileRoute("/api/device")({
+  server: {
+    handlers: {
+      GET,
+      POST: ({ request }) => POST(request),
+      ...apiMethods("GET", "POST"),
+    },
+  },
+});

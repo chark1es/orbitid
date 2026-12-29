@@ -7,8 +7,8 @@ const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, 
 
 function bindFlags(script: string) {
   return {
-    host: script.match(/-H\s+(\S+)/)?.[1] ?? null,
-    port: Number(script.match(/-p\s+(\d+)/)?.[1] ?? NaN),
+    host: script.match(/(?:--host\s+|NITRO_HOST=)(\S+)/)?.[1] ?? null,
+    port: Number(script.match(/(?:--port\s+|NITRO_PORT=)(\d+)/)?.[1] ?? NaN),
   };
 }
 
@@ -34,7 +34,7 @@ describe("playground dev server origin", () => {
 
   it("keeps the example publishable key's API host on localhost", () => {
     const env = read("../../.env.example");
-    const key = env.match(/^NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY=(\S+)$/m)?.[1] ?? "";
+    const key = env.match(/^VITE_ORBITID_PUBLISHABLE_KEY=(\S+)$/m)?.[1] ?? "";
     expect(key).not.toBe("");
     expect(decodePublishableKey(key).frontendApi).toBe("http://localhost:4000");
   });

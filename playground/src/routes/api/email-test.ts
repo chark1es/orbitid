@@ -1,7 +1,6 @@
-import { NextResponse } from "next/server";
+import { createFileRoute } from "@tanstack/react-router";
+import { apiMethods } from "@/lib/api-methods.server";
 import { resolveApiUrl } from "@/lib/env";
-
-export const dynamic = "force-dynamic";
 
 const HEADERS = { "Cache-Control": "no-store", "x-demo-check": "secret key required" };
 
@@ -9,10 +8,10 @@ const HEADERS = { "Cache-Control": "no-store", "x-demo-check": "secret key requi
  * Sends one real message through the resolved transport and reports which provider it used.
  * The secret key stays on this server: the browser never sees it, and no key is echoed back.
  */
-export async function POST(request: Request) {
+async function POST(request: Request) {
   const secretKey = process.env.ORBITID_SECRET_KEY?.trim();
   if (!secretKey) {
-    return NextResponse.json(
+    return Response.json(
       {
         error: "ORBITID_SECRET_KEY is not set",
         detail: "The endpoint needs the secret key. Add it to playground/.env.local and restart the dev server.",
@@ -29,7 +28,7 @@ export async function POST(request: Request) {
   }
   const to = typeof body.to === "string" ? body.to.trim() : "";
   if (!to) {
-    return NextResponse.json(
+    return Response.json(
       {
         error: "to is required",
         detail: "Enter the address that should receive the test message.",
@@ -51,12 +50,12 @@ export async function POST(request: Request) {
       body: JSON.stringify({ to }),
     });
     const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-    return NextResponse.json(payload ?? { error: "empty response" }, {
+    return Response.json(payload ?? { error: "empty response" }, {
       status: response.status,
       headers: HEADERS,
     });
   } catch (error) {
-    return NextResponse.json(
+    return Response.json(
       {
         error: error instanceof Error ? error.message : "The request could not be made.",
         detail: "Start the OrbitID server or set ORBITID_API_URL.",
@@ -65,3 +64,12 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export const Route = createFileRoute("/api/email-test")({
+  server: {
+    handlers: {
+      POST: ({ request }) => POST(request),
+      ...apiMethods("POST"),
+    },
+  },
+});

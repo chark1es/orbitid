@@ -1,7 +1,6 @@
-import { NextResponse } from "next/server";
+import { createFileRoute } from "@tanstack/react-router";
+import { apiMethods } from "@/lib/api-methods.server";
 import { resolveApiUrl } from "@/lib/env";
-
-export const dynamic = "force-dynamic";
 
 const HEADERS = { "Cache-Control": "no-store", "x-demo-check": "redirect rules" };
 
@@ -9,7 +8,7 @@ const HEADERS = { "Cache-Control": "no-store", "x-demo-check": "redirect rules" 
  * The handshake answers with a 302, so this handler reports the redirect instead of following it.
  * `redirect_url` is validated by the instance (its own origin, the home URL or an allowed origin).
  */
-export async function GET(request: Request) {
+async function GET(request: Request) {
   const apiUrl = resolveApiUrl();
   const origin = new URL(request.url).origin;
   const target = `${apiUrl}/v1/client/handshake?redirect_url=${encodeURIComponent(origin)}`;
@@ -26,7 +25,7 @@ export async function GET(request: Request) {
       const token = parsed.searchParams.get("__orbit_handshake");
       outcome = token === "signed_out" ? "signed out" : token ? "token minted" : "redirect without a token parameter";
     }
-    return NextResponse.json(
+    return Response.json(
       {
         endpoint: "handshake",
         request: `${apiUrl}/v1/client/handshake`,
@@ -46,7 +45,7 @@ export async function GET(request: Request) {
       { status: 200, headers: HEADERS },
     );
   } catch (error) {
-    return NextResponse.json(
+    return Response.json(
       {
         endpoint: "handshake",
         error: error instanceof Error ? error.message : "The request could not be made.",
@@ -56,3 +55,12 @@ export async function GET(request: Request) {
     );
   }
 }
+
+export const Route = createFileRoute("/api/handshake")({
+  server: {
+    handlers: {
+      GET: ({ request }) => GET(request),
+      ...apiMethods("GET"),
+    },
+  },
+});
