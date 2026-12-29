@@ -5,6 +5,7 @@ import { Loader2Icon, MailIcon } from "lucide-react";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
+import { AuthForm } from "../../_shared/auth-form";
 import { Field } from "../../_shared/field";
 import { OtpField } from "../../_shared/otp-field";
 import { PasswordInput } from "../../_shared/password-field";
@@ -32,7 +33,7 @@ export function PasswordStep({ flow }: StepProps) {
         </div>
       ) : null}
       <IdentifierPreview value={flow.identifier} onEdit={() => flow.go("start")} />
-      <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
+      <AuthForm onSubmit={submit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
         <Field control={form.control} name="password" label={t("formFieldLabel__password")} required>
           {(field) => (
             <PasswordInput
@@ -54,7 +55,7 @@ export function PasswordStep({ flow }: StepProps) {
           {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
           {t("signIn.password.action")}
         </Button>
-      </form>
+      </AuthForm>
       <div className="flex flex-col items-center gap-2">
         <LinkButton label={t("signIn.password.forgotPassword")} onClick={() => flow.go("forgot-password")} />
         <LinkButton label={t("signIn.password.useAnotherMethod")} onClick={() => flow.go("choose-strategy")} />

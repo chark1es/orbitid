@@ -4,6 +4,7 @@ import { ArrowLeftIcon, CheckCircle2Icon, Loader2Icon } from "lucide-react";
 import { useAuthRuntime } from "../../_shared/w6";
 import type { TranslationKey } from "../../../../localization";
 import { useComponentElements } from "../../_shared/appearance";
+import { AuthForm } from "../../_shared/auth-form";
 import { Field } from "../../_shared/field";
 import { FormError } from "../../_shared/form-error";
 import { passwordMeetsPolicy } from "../../_shared/password-field";
@@ -65,7 +66,7 @@ export function ContinueStep({ flow }: SignUpStepProps) {
   return (
     <div className="flex flex-col gap-4">
       <FormError message={flow.error} />
-      <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
+      <AuthForm onSubmit={submit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
         {fields.map((field) =>
           field === "password" ? (
             <Field
@@ -118,7 +119,7 @@ export function ContinueStep({ flow }: SignUpStepProps) {
           {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
           {t("signUp.continue.action")}
         </Button>
-      </form>
+      </AuthForm>
       <div className="flex justify-center">
         <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={() => flow.go("start")}>
           <ArrowLeftIcon className="size-4" aria-hidden="true" />

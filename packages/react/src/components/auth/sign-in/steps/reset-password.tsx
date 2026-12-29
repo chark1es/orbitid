@@ -5,6 +5,7 @@ import { Loader2Icon } from "lucide-react";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
+import { AuthForm } from "../../_shared/auth-form";
 import { Field } from "../../_shared/field";
 import { OtpField } from "../../_shared/otp-field";
 import { PasswordField, passwordMeetsPolicy } from "../../_shared/password-field";
@@ -45,7 +46,7 @@ export function ForgotPasswordStep({ flow }: StepProps) {
   return (
     <div className="flex flex-col gap-4">
       <FormError message={flow.error} />
-      <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
+      <AuthForm onSubmit={submit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
         <Field control={form.control} name="email" label={t("formFieldLabel__emailAddress")} required>
           {(field) => (
             <Input
@@ -63,7 +64,7 @@ export function ForgotPasswordStep({ flow }: StepProps) {
           {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
           {t("signIn.forgotPassword.action")}
         </Button>
-      </form>
+      </AuthForm>
       <div className="flex justify-center">
         <LinkButton label={t("signIn.forgotPassword.back")} onClick={() => flow.go("start")} />
       </div>

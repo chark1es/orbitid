@@ -5,6 +5,7 @@ import { useAuthRuntime, isRecord } from "./_shared/w6";
 import { apiRequest, errorMessage } from "./_shared/api";
 import { AuthAppearanceScope, useComponentElements } from "./_shared/appearance";
 import { AuthCard } from "./_shared/auth-card";
+import { AuthForm } from "./_shared/auth-form";
 import { Field } from "./_shared/field";
 import { FormError } from "./_shared/form-error";
 import type { WaitlistProps } from "./_shared/types";
@@ -79,7 +80,7 @@ function WaitlistInner({ afterJoinWaitlistUrl, signInUrl }: WaitlistProps) {
         subtitle={t("waitlist.subtitle", { applicationName: environment.app.name })}
       >
         <FormError message={error} />
-        <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
+        <AuthForm onSubmit={submit} busy={busy} onError={setError} {...ep("form", "flex flex-col gap-4")}>
           <Field control={form.control} name="emailAddress" label={t("waitlist.emailLabel")} required>
             {(field) => (
               <Input
@@ -96,7 +97,7 @@ function WaitlistInner({ afterJoinWaitlistUrl, signInUrl }: WaitlistProps) {
           <Button type="submit" disabled={busy} {...ep("formButtonPrimary", "w-full")}>
             {t("waitlist.action")}
           </Button>
-        </form>
+        </AuthForm>
         <Button
           type="button"
           variant="link"

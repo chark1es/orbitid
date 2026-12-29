@@ -14,6 +14,7 @@ import { Loader2Icon } from "lucide-react";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { CaptchaWidget } from "../../_shared/captcha";
+import { AuthForm } from "../../_shared/auth-form";
 import { Field } from "../../_shared/field";
 import { FormError } from "../../_shared/form-error";
 import { PasswordField, passwordMeetsPolicy } from "../../_shared/password-field";
@@ -120,7 +121,7 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
           <Divider />
         </>
       ) : null}
-      <form onSubmit={submit} {...ep("form", "flex flex-col gap-5")} noValidate>
+      <AuthForm onSubmit={submit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-5")}>
         {showFirstName || showLastName ? (
           <div className={cn("grid gap-3", showFirstName && showLastName && "grid-cols-2")}>
             {showFirstName ? (
@@ -132,13 +133,8 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
               >
                 {(field) => (
                   <Input
-                    id={field.id}
-                    aria-invalid={field["aria-invalid"]}
-                    aria-describedby={field["aria-describedby"]}
-                    name={field.name}
+                    {...field}
                     value={String(field.value ?? "")}
-                    onChange={field.onChange}
-                    onBlur={field.onBlur}
                     autoComplete="given-name"
                     placeholder={t("formFieldPlaceholder__firstName")}
                     disabled={flow.busy}
@@ -156,13 +152,8 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
               >
                 {(field) => (
                   <Input
-                    id={field.id}
-                    aria-invalid={field["aria-invalid"]}
-                    aria-describedby={field["aria-describedby"]}
-                    name={field.name}
+                    {...field}
                     value={String(field.value ?? "")}
-                    onChange={field.onChange}
-                    onBlur={field.onBlur}
                     autoComplete="family-name"
                     placeholder={t("formFieldPlaceholder__lastName")}
                     disabled={flow.busy}
@@ -186,13 +177,8 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
           >
             {(field) => (
               <Input
-                id={field.id}
-                aria-invalid={field["aria-invalid"]}
-                aria-describedby={field["aria-describedby"]}
-                name={field.name}
+                {...field}
                 value={String(field.value ?? "")}
-                onChange={field.onChange}
-                onBlur={field.onBlur}
                 autoComplete="username"
                 placeholder={t("formFieldPlaceholder__username")}
                 disabled={flow.busy}
@@ -210,13 +196,8 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
           >
             {(field) => (
               <Input
-                id={field.id}
-                aria-invalid={field["aria-invalid"]}
-                aria-describedby={field["aria-describedby"]}
-                name={field.name}
+                {...field}
                 value={String(field.value ?? "")}
-                onChange={field.onChange}
-                onBlur={field.onBlur}
                 type="email"
                 autoComplete="email"
                 placeholder={t("formFieldPlaceholder__emailAddress")}
@@ -274,6 +255,7 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
                   form.setValue("legalAccepted", checked === true);
                   setLegalError(false);
                 }}
+                aria-invalid={legalError || undefined}
                 aria-describedby={legalError ? "legal-error" : undefined}
                 className="mt-0.5"
               />
@@ -299,7 +281,7 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
           {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
           {t("signUp.start.action")}
         </Button>
-      </form>
+      </AuthForm>
       {social && !socialAtTop ? (
         <>
           <Divider />

@@ -5,6 +5,7 @@ import { CameraIcon } from "lucide-react";
 import { errorMessage, initials, primaryIdentifier } from "../_shared/api";
 import type { TranslateFn } from "../_shared/w6";
 import { useAuthRuntime, type OrbitUser } from "../_shared/w6";
+import { AuthForm } from "../_shared/auth-form";
 import { Field } from "../_shared/field";
 
 export function emailVerificationStatus(resource: { verification?: unknown }): string | null {
@@ -135,7 +136,7 @@ export function ProfileForm({
   });
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3" noValidate>
+    <AuthForm onSubmit={submit} busy={saving} onError={onError} className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
         {environment.attributes.first_name.enabled ? (
           <Field control={form.control} name="firstName" label={t("formFieldLabel__firstName")} required={environment.attributes.first_name.required}>
@@ -159,6 +160,6 @@ export function ProfileForm({
         </Button>
         <span className="text-xs text-muted-foreground">{primaryIdentifier(user)}</span>
       </div>
-    </form>
+    </AuthForm>
   );
 }

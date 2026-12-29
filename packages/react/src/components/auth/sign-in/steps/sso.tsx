@@ -7,6 +7,7 @@ import { signUpUrlFor } from "../flow";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
+import { AuthForm } from "../../_shared/auth-form";
 import { Field } from "../../_shared/field";
 import { LinkButton, type StepProps } from "./shared";
 
@@ -31,7 +32,7 @@ export function EnterpriseSsoStep({ flow }: StepProps) {
   return (
     <div className="flex flex-col gap-4">
       <FormError message={flow.error} />
-      <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
+      <AuthForm onSubmit={submit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
         <Field control={form.control} name="email" label={t("formFieldLabel__emailAddress")} required>
           {(field) => (
             <Input
@@ -48,7 +49,7 @@ export function EnterpriseSsoStep({ flow }: StepProps) {
         <Button type="submit" disabled={flow.busy} {...ep("formButtonPrimary", "w-full")}>
           {t("signIn.enterpriseSso.action")}
         </Button>
-      </form>
+      </AuthForm>
       <div className="flex justify-center">
         <LinkButton label={t("common.back")} onClick={() => flow.go("start")} />
       </div>

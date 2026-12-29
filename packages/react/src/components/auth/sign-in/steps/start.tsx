@@ -5,6 +5,7 @@ import { signUpUrlFor } from "../flow";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
+import { AuthForm } from "../../_shared/auth-form";
 import { Field } from "../../_shared/field";
 import { SocialButtons } from "../../_shared/social-buttons";
 import { IDENTIFIER_STRATEGIES, LastUsedBadge } from "../../_shared/last-used-badge";
@@ -71,7 +72,7 @@ export function StartStep({ flow, props }: StepProps) {
         </>
       ) : null}
       {hasIdentifiers ? (
-        <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
+        <AuthForm onSubmit={submit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
           <Field
             control={form.control}
             name="identifier"
@@ -95,7 +96,7 @@ export function StartStep({ flow, props }: StepProps) {
             {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
             {t("signIn.start.actionText")}
           </Button>
-        </form>
+        </AuthForm>
       ) : null}
       {passkeyEnabled && environment.passkey.showSignInButton ? (
         <Button

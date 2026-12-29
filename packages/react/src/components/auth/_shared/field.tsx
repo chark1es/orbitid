@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
-import { Controller, type Control, type ControllerRenderProps, type FieldPath, type FieldValues } from "react-hook-form";
-import { Label, cn } from "@orbitid/ui";
+import { useController, type Control, type ControllerRenderProps, type FieldPath, type FieldValues } from "react-hook-form";
+import { useAutofill } from "./auth-form";
+import { Label } from "@orbitid/ui";
 import { useLocalizations } from "../../../localization";
 import { useComponentElements } from "./appearance";
 
@@ -40,52 +41,50 @@ export function Field<TFieldValues extends FieldValues>({
   const inputId = `${generatedId}-${String(name)}`;
   const descriptionId = `${inputId}-description`;
   const errorId = `${inputId}-error`;
+  const { field, fieldState } = useController({ control, name });
+  const input = useAutofill(field.onChange);
+  const hasError = Boolean(fieldState.error?.message);
+  const describedBy = [description ? descriptionId : null, hasError ? errorId : null].filter(Boolean).join(" ");
+  const labelElement = (
+    <Label htmlFor={inputId} {...ep("formFieldLabel", "text-sm font-medium")}>
+      {label}
+    </Label>
+  );
+  // Most fields are required, so only the exceptions are marked: a quiet "Optional" instead of an asterisk on
+  // every other label.
+  const accessory =
+    labelAccessory ?? (required === false ? <OptionalTag label={t("common.optional")} /> : null);
   return (
-    <Controller
-      control={control}
-      name={name}
-      render={({ field, fieldState }) => {
-        const hasError = Boolean(fieldState.error?.message);
-        const describedBy = [description ? descriptionId : null, hasError ? errorId : null].filter(Boolean).join(" ");
-        const labelElement = (
-          <Label htmlFor={inputId} {...ep("formFieldLabel", "text-sm font-medium")}>
-            {label}
-          </Label>
-        );
-        // Most fields are required, so only the exceptions are marked: a quiet "Optional" instead of an asterisk on
-        // every other label.
-        const accessory =
-          labelAccessory ?? (required === false ? <OptionalTag label={t("common.optional")} /> : null);
-        return (
-          <div {...ep("formField", "grid gap-2", className)}>
-            {accessory ? (
-              <div className="flex items-center justify-between gap-2">
-                {labelElement}
-                {accessory}
-              </div>
-            ) : (
-              labelElement
-            )}
-            {children({
-              ...field,
-              id: inputId,
-              "aria-invalid": hasError ? true : undefined,
-              "aria-describedby": describedBy || undefined,
-            })}
-            {description ? (
-              <p id={descriptionId} {...ep("formFieldHintText", "text-xs text-muted-foreground")}>
-                {description}
-              </p>
-            ) : null}
-            {hasError ? (
-              <p id={errorId} role="alert" {...ep("formFieldErrorText", "text-xs text-destructive")}>
-                {fieldState.error?.message}
-              </p>
-            ) : null}
-          </div>
-        );
-      }}
-    />
+    <div {...ep("formField", "grid gap-2", className)}>
+      {accessory ? (
+        <div className="flex items-center justify-between gap-2">
+          {labelElement}
+          {accessory}
+        </div>
+      ) : (
+        labelElement
+      )}
+      {children({
+        ...field,
+        ref: (node: HTMLInputElement | null) => {
+          field.ref(node);
+          input.current = node;
+        },
+        id: inputId,
+        "aria-invalid": hasError ? true : undefined,
+        "aria-describedby": describedBy || undefined,
+      })}
+      {description ? (
+        <p id={descriptionId} {...ep("formFieldHintText", "text-xs text-muted-foreground")}>
+          {description}
+        </p>
+      ) : null}
+      {hasError ? (
+        <p id={errorId} role="alert" {...ep("formFieldErrorText", "text-xs text-destructive")}>
+          {fieldState.error?.message}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
