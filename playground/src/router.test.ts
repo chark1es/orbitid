@@ -11,6 +11,12 @@ it("matches paths case-sensitively, like the pages' active links and guards", ()
   expect(router.getMatchedRoutes("/SIGN-IN")[2]).toBeUndefined();
 });
 
+it("keeps repeated search parameters", () => {
+  const { parseSearch, stringifySearch } = getRouter().options;
+  expect(stringifySearch(parseSearch("?tag=a&tag=b&page=1&empty="))).toBe("?tag=a&tag=b&page=1&empty=");
+  expect(parseSearch("?query=123&flag=true")).toEqual({ query: "123", flag: "true" });
+});
+
 describe("opening a page in the browser", () => {
   const signIn = {
     options: { href: "/sign-in?redirect_url=http%3A%2F%2Flocalhost%3A3300%2Finspector%3Ftab%3Ddemo", reloadDocument: true },
@@ -30,11 +36,11 @@ describe("opening a page in the browser", () => {
     vi.mocked(refreshSession).mockReset();
   });
 
-  /** Runs the root loader. Each read of the session state takes the next answer. */
+  /** Runs the root guard. Each read of the session state takes the next answer. */
   function open(pathname: string, ...answers: object[]) {
     const query = vi.fn(async () => ({ initialState: answers.shift() }));
-    const loader = Route.options.loader as (args: unknown) => Promise<void>;
-    return loader({ context: { queryClient: { query, cancelQueries: async () => {} } }, location: { pathname, href: `${pathname}?tab=demo` } })
+    const guard = Route.options.beforeLoad as (args: unknown) => Promise<void>;
+    return guard({ context: { queryClient: { query, cancelQueries: async () => {} } }, location: { pathname, href: `${pathname}?tab=demo` } })
       .catch((thrown: unknown) => thrown);
   }
 

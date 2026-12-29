@@ -27,10 +27,11 @@ const { useAppForm } = createFormHook({
 
 /** Sheets submit from their footer. Only callers that already have a native form bind its submit event. */
 export function useRecordForm<T>({
-  defaultValues, validate, onSubmit, onInvalid, recordId,
+  defaultValues, validate, onSubmit, onInvalid, resetKey,
 }: {
   defaultValues: T;
-  recordId?: string;
+  /** Start over from `defaultValues` when this changes, even if the form was edited. */
+  resetKey?: string;
   validate: (value: T) => string[] | string | boolean | null | undefined;
   onSubmit: (value: T) => void | Promise<void>;
   onInvalid?: (message: string) => void;
@@ -63,10 +64,10 @@ export function useRecordForm<T>({
 
   // Opening an edit sheet supplies a snapshot. Keep the create defaults for the next open.
   const reset = useCallback((next?: T) => form.reset(next, { keepDefaultValues: true }), [form]);
-  // Updated defaults flow into untouched forms automatically. Only discard a draft when switching records.
+  // Updated defaults reach an untouched form on their own. An edit that was undone still counts as touched.
   useEffect(() => {
-    if (recordId !== undefined) reset();
-  }, [recordId, reset]);
+    if (resetKey !== undefined) reset();
+  }, [resetKey, reset]);
 
   return {
     values,

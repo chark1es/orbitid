@@ -64,13 +64,13 @@ export function UserRolesTab({ user }: { user: UserJSON }) {
     onSuccess: () => toast.success("Roles updated"),
   });
   const editor = useRecordForm({
-    recordId: user.id,
+    // Saving replaces every role, so the form must not hold on to an assignment someone else has changed.
+    resetKey: [user.id, ...effective].join("\n"),
     defaultValues: { roles: effective },
     validate: ({ roles }) => sameSet(roles, effective),
     onSubmit: async (value): Promise<void> => {
       try {
         await save.mutateAsync(value);
-        editor.reset(value);
       } catch {
         // The mutation error stays visible next to the selection.
       }
@@ -80,10 +80,7 @@ export function UserRolesTab({ user }: { user: UserJSON }) {
   // The toast reads the server's answer, so it is right even if the default changed while the tab was open.
   const reset = useApiMutation<undefined, UserRolesJSON>("DELETE", `/users/${user.id}/roles`, {
     invalidate,
-    onSuccess: (result) => {
-      editor.reset({ roles: result.roles });
-      toast.success(inheritedDefault(result) ? "Roles reset to the default" : "Custom roles cleared");
-    },
+    onSuccess: (result) => toast.success(inheritedDefault(result) ? "Roles reset to the default" : "Custom roles cleared"),
   });
   const pending = save.isPending || reset.isPending;
   const dirty = !sameSet(selected, effective);

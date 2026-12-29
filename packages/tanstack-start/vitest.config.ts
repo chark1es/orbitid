@@ -4,5 +4,5 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [tanstackStart(), react()],
-  test: { environment: "node" },
+  test: { environment: "node", setupFiles: ["./test/setup.ts"] },
 });

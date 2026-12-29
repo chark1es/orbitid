@@ -38,7 +38,7 @@ export function UserProfileTab({ user, onUpdated }: { user: UserJSON; onUpdated:
   // Email and phone are managed on the Identifiers tab; only the fields this form edits can be missing here.
   const editable = new Set([...required].filter((field) => field === "firstName" || field === "lastName" || field === "username"));
   const editor = useRecordForm({
-    recordId: user.id,
+    resetKey: user.id,
     defaultValues: {
       firstName: user.first_name ?? "",
       lastName: user.last_name ?? "",

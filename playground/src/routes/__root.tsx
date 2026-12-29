@@ -11,6 +11,8 @@ import stylesheet from "@/globals.css?url";
 
 const THEME_SCRIPT = `try{var t=localStorage.getItem("orbitid-playground-theme");if(t==="dark"){document.documentElement.classList.add("dark")}}catch(e){}`;
 
+const guarded = (pathname: string) => !import.meta.env.SSR && protectedPaths.test(pathname);
+
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   head: () => ({
     meta: [
@@ -25,13 +27,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     links: [{ rel: "stylesheet", href: stylesheet }],
   }),
   shouldReload: true,
-  loader: async ({ context, location }) => {
-    // A client transition runs middleware on the RPC URL, not the destination, so guard the page here.
-    const guarded = !import.meta.env.SSR && protectedPaths.test(location.pathname);
+  // A client transition runs middleware on the RPC URL, not the destination, so guard the page here. The router may
+  // hand one navigation's pending loader to the next. It runs beforeLoad for each.
+  beforeLoad: async ({ context, location }) => {
+    if (!guarded(location.pathname)) return;
     // A read already under way can predate a sign-in.
-    if (guarded) await context.queryClient.cancelQueries({ queryKey: shellQuery.queryKey });
+    await context.queryClient.cancelQueries({ queryKey: shellQuery.queryKey });
     let { initialState } = await context.queryClient.query(shellQuery);
-    if (!guarded || initialState.userId) return;
+    if (initialState.userId) return;
     // The token expired but the session may be live. Renew it here: a document load would race the provider's renewal.
     if (initialState.status === "handshake" && (await refreshSession())) {
       ({ initialState } = await context.queryClient.query(shellQuery));
@@ -40,6 +43,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     const back = new URL(location.href, window.location.origin);
     // Load the document: a sign-in widget that is already mounted keeps its old step and return URL.
     throw redirect({ href: buildAuthUrl(getPublicEnv().signInUrl, back.href), reloadDocument: true });
+  },
+  loader: async ({ context, location }) => {
+    // The guard has just read it.
+    if (!guarded(location.pathname)) await context.queryClient.query(shellQuery);
   },
   shellComponent: Document,
   notFoundComponent: () => (

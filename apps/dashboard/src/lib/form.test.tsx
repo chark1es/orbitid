@@ -40,6 +40,21 @@ describe("useRecordForm", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps an edit through an equal refetch and follows a changed server value, even after an undone edit", () => {
+    const { result, rerender } = renderHook(
+      ({ roles }) => useRecordForm({
+        resetKey: roles.join(), defaultValues: { roles }, validate: () => false, onSubmit: () => {},
+      }),
+      { initialProps: { roles: ["member"] } },
+    );
+    act(() => result.current.setFieldValue("roles", ["member", "support"]));
+    rerender({ roles: ["member"] });
+    expect(result.current.values.roles).toEqual(["member", "support"]);
+    act(() => result.current.setFieldValue("roles", ["member"]));
+    rerender({ roles: ["member", "auditor"] });
+    expect(result.current.values.roles).toEqual(["member", "auditor"]);
+  });
+
   it("reports an invalid attempt every time, not only the first", async () => {
     const { result, onInvalid } = setup();
     await act(async () => void (await result.current.submit()));

@@ -1,7 +1,8 @@
 import { QueryClient } from "@tanstack/react-query";
-import { createRouter, stringifySearchWith } from "@tanstack/react-router";
+import { createRouter } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 import ErrorPage from "./components/error";
+import { parseSearch, stringifySearch } from "./lib/search";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
@@ -16,8 +17,8 @@ export function getRouter() {
     defaultStaleReloadMode: "blocking",
     defaultPreloadStaleTime: 0,
     defaultErrorComponent: ErrorPage,
-    parseSearch: (search) => Object.fromEntries(new URLSearchParams(search)),
-    stringifySearch: stringifySearchWith(String),
+    parseSearch,
+    stringifySearch,
     scrollRestoration: true,
   });
   setupRouterSsrQueryIntegration({ router, queryClient });

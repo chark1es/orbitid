@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SignJWT } from "jose";
 import { isNotFound, isRedirect } from "@tanstack/react-router";
 import {
@@ -147,6 +147,19 @@ describe("Start navigation boundaries", () => {
       const thrown = await inRequest(request, async () => (await auth()).protect().catch((error: unknown) => error));
       if (!isRedirect(thrown)) throw new Error("Expected a Router redirect");
       expect(new URL(thrown.headers.get("location")!).searchParams.get("redirect_url")).toBe("https://app.test/");
+    }
+  });
+
+  it("recognises an RPC under the app's own base path without the fetcher's header", async () => {
+    vi.stubEnv("TSS_SERVER_FN_BASE", "/custom-fn/");
+    vi.resetModules();
+    try {
+      const { returnUrl } = await import("../src/request-state");
+      expect(returnUrl(new Request("https://app.test/custom-fn/action?payload=private"))).toBe("https://app.test/");
+      expect(returnUrl(new Request("https://app.test/account?tab=1"))).toBe("https://app.test/account?tab=1");
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
     }
   });
 

@@ -24,6 +24,7 @@ export function defaultRoleOptions(roles: RoleJSON[]): RoleJSON[] {
 export function DefaultRoleField({ roles, current, loading }: { roles: RoleJSON[]; current: string | null; loading: boolean }) {
   const queryClient = useQueryClient();
   const editor = useRecordForm({
+    resetKey: current ?? NONE,
     defaultValues: { value: current ?? NONE },
     validate: ({ value }) => value === (current ?? NONE),
     onSubmit: ({ value }) => save(value === NONE ? null : value),

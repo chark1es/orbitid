@@ -32,7 +32,7 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
     billingUrl: savedBillingUrl,
   };
   const editor = useRecordForm({
-    recordId: org.id,
+    resetKey: org.id,
     defaultValues: defaults,
     validate: ({ billingUrl }) => billingPortalUrlError(billingUrl),
     onSubmit: save,
