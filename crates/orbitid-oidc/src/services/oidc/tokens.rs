@@ -397,13 +397,6 @@ pub async fn access_grant_from_token(
         .filter(|found| found.grant.kind == "access" && is_grant_live(&found.grant, now()))
         .ok_or_else(invalid)?;
     let row = found.grant;
-    if found.userinfo_requires_openid && !parse_scopes(&row.scopes).iter().any(|s| s == "openid") {
-        return Err(OAuthError::new(
-            axum::http::StatusCode::FORBIDDEN,
-            "insufficient_scope",
-            "UserInfo requires the openid scope",
-        ));
-    }
     if !token.starts_with("oat_") {
         // JWT access tokens are recorded, so revocation still wins over an
         // offline-valid signature.
@@ -411,6 +404,13 @@ pub async fn access_grant_from_token(
         {
             return Err(invalid());
         }
+    }
+    if found.userinfo_requires_openid && !parse_scopes(&row.scopes).iter().any(|s| s == "openid") {
+        return Err(OAuthError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "insufficient_scope",
+            "UserInfo requires the openid scope",
+        ));
     }
     let user = load_user(state, &row.user_id)
         .await
@@ -519,6 +519,13 @@ pub async fn introspect_token(
         return Ok(inactive());
     };
     if row.application_id != application.id || !is_grant_live(&row, now()) || row.kind == "code" {
+        return Ok(inactive());
+    }
+    // A stored JWT grant can outlive emergency withdrawal of its signing key.
+    if row.kind == "access"
+        && !token.starts_with("oat_")
+        && !verify_jwt_access_token(state, &row, &application.client_id, token, issuer).await
+    {
         return Ok(inactive());
     }
     let Some(user) = load_user(state, &row.user_id)

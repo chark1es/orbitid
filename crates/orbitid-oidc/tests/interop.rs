@@ -1087,3 +1087,52 @@ async fn all_jwks_routes_expose_only_the_same_public_fields() {
         assert_eq!(response.value()["keys"], json!(keys));
     }
 }
+
+#[tokio::test]
+async fn key_withdrawal_invalidates_only_signed_access_tokens_at_introspection() {
+    let h = harness().await;
+    let browser = insert_user(&h, "user@example.com").await;
+    let app = h.create_app(json!({})).await;
+    let auth = basic(
+        app["client_id"].as_str().unwrap(),
+        app["client_secret"].as_str().unwrap(),
+    );
+    let opaque = code_flow(&h, &browser, &app, "openid").await;
+    let access = opaque.tokens["access_token"].as_str().unwrap();
+    assert!(access.starts_with("oat_"));
+    settings(
+        &h,
+        json!({ "oidcProvider": { "accessTokenFormat": "jwt" } }),
+    )
+    .await;
+    let signed = code_flow(&h, &browser, &app, "openid offline_access").await;
+    let jwt = signed.tokens["access_token"].as_str().unwrap();
+    let refresh = signed.tokens["refresh_token"].as_str().unwrap();
+    let kid = orbitid_credentials::get_active_signing_key(h.state())
+        .await
+        .unwrap()
+        .row
+        .kid
+        .clone();
+    for withdrawn in [false, true] {
+        if withdrawn {
+            orbitid_credentials::keys::revoke_signing_key(h.state(), &kid)
+                .await
+                .unwrap();
+        }
+        for (token, active) in [(jwt, !withdrawn), (access, true), (refresh, true)] {
+            let response = h
+                .form_with_auth("/oauth/introspect", &[("token", token)], &auth)
+                .await;
+            assert_eq!(response.value()["active"], active);
+        }
+    }
+    let info = h
+        .client
+        .get(
+            "/oauth/userinfo",
+            &[("authorization", &format!("Bearer {jwt}"))],
+        )
+        .await;
+    assert_eq!(info.status, StatusCode::UNAUTHORIZED);
+}
