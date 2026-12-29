@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
-import { Button, cn } from "@orbitid/ui";
+import { Button } from "@orbitid/ui";
 import { Loader2Icon, MailIcon } from "lucide-react";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
-import { Field } from "../../_shared/field";
+import { AuthForm } from "../../_shared/auth-form";
+import { useAuthForm } from "../../_shared/field";
 import { OtpField } from "../../_shared/otp-field";
 import { PasswordInput } from "../../_shared/password-field";
 import { ResendButton } from "../../_shared/resend-button";
@@ -14,10 +14,12 @@ import { IdentifierPreview, LinkButton, factorIdentifier, type StepProps } from 
 export function PasswordStep({ flow }: StepProps) {
   const { t } = useAuthRuntime();
   const { ep } = useComponentElements();
-  const form = useForm<{ password: string }>({ defaultValues: { password: "" }, mode: "onSubmit" });
 
-  const submit = form.handleSubmit(async (values) => {
-    await flow.attemptFirstFactor({ strategy: "password", password: values.password });
+  const form = useAuthForm({
+    defaultValues: { password: "" },
+    onSubmit: async ({ value: values }) => {
+      await flow.attemptFirstFactor({ strategy: "password", password: values.password });
+    },
   });
 
   return (
@@ -32,29 +34,27 @@ export function PasswordStep({ flow }: StepProps) {
         </div>
       ) : null}
       <IdentifierPreview value={flow.identifier} onEdit={() => flow.go("start")} />
-      <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
-        <Field control={form.control} name="password" label={t("formFieldLabel__password")} required>
+      <AuthForm onSubmit={form.handleSubmit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
+        <form.AppField name="password">
           {(field) => (
-            <PasswordInput
-              id={field.id}
-              aria-invalid={field["aria-invalid"]}
-              aria-describedby={field["aria-describedby"]}
-              value={field.value}
-              onChange={field.onChange}
-              onBlur={field.onBlur}
-              name={field.name}
-              autoComplete="current-password"
-              placeholder={t("formFieldPlaceholder__password")}
-              autoFocus
-              disabled={flow.busy}
-            />
+            <field.TextField label={t("formFieldLabel__password")} required>
+              {(input) => (
+                <PasswordInput
+                  {...input}
+                  autoComplete="current-password"
+                  placeholder={t("formFieldPlaceholder__password")}
+                  autoFocus
+                  disabled={flow.busy}
+                />
+              )}
+            </field.TextField>
           )}
-        </Field>
+        </form.AppField>
         <Button type="submit" disabled={flow.busy} {...ep("formButtonPrimary", "w-full")}>
           {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
           {t("signIn.password.action")}
         </Button>
-      </form>
+      </AuthForm>
       <div className="flex flex-col items-center gap-2">
         <LinkButton label={t("signIn.password.forgotPassword")} onClick={() => flow.go("forgot-password")} />
         <LinkButton label={t("signIn.password.useAnotherMethod")} onClick={() => flow.go("choose-strategy")} />
