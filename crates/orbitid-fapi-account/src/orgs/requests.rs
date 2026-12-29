@@ -6,7 +6,7 @@ use axum::http::HeaderMap;
 use axum::http::Uri;
 use axum::response::Response;
 use orbitid_core::error::{error_codes, OrbitError, Result};
-use orbitid_core::models::{OrganizationMembershipRequestRow, RoleRow};
+use orbitid_core::models::OrganizationMembershipRequestRow;
 use orbitid_core::state::AppState;
 use orbitid_identity::org_domains::has_suggestion_for_organization;
 use orbitid_identity::org_serializers::{serialize_membership_request, serialize_role};
@@ -135,10 +135,9 @@ pub async fn roles(
     uri: Uri,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let _found = org_access_for(&state, &uri, &headers, &id, Some(MEMBERSHIPS_READ)).await?;
-    let mut rows = sqlx::query_as::<_, RoleRow>("SELECT * FROM roles")
-        .fetch_all(&state.pool)
-        .await?;
+    let found = org_access_for(&state, &uri, &headers, &id, Some(MEMBERSHIPS_READ)).await?;
+    let mut rows =
+        orbitid_identity::rbac::roles::organization_roles(&state, &found.access.org.id).await?;
     rows.sort_by(|a, b| {
         b.is_system
             .cmp(&a.is_system)

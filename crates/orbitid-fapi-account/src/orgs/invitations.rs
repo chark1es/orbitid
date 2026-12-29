@@ -129,7 +129,7 @@ pub async fn create(
         .with_meta(json!({ "param_name": "email_address" })));
     }
     if let Some(role) = &body.role {
-        assert_organization_role(&state, role, "role").await?;
+        assert_organization_role(&state, &org.id, role, "role").await?;
     }
     let days = expires_in_days(&body.expires_in_days)?;
     let recipients = dedupe_recipients(&state, &org, &emails).await?;

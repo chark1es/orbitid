@@ -6,7 +6,7 @@ use axum::routing::{get, post};
 use axum::Router;
 use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::OrbitJson;
-use orbitid_core::models::{OrganizationMembershipRequestRow, RoleRow};
+use orbitid_core::models::OrganizationMembershipRequestRow;
 use orbitid_core::state::AppState;
 use orbitid_identity::org_serializers::serialize_membership_request;
 use orbitid_identity::org_shared::{page, sort_rows, ListParams};
@@ -171,11 +171,9 @@ async fn org_roles(
     Path(id): Path<String>,
     query: QueryPairs,
 ) -> Result<Response> {
-    require_organization(&state, &id).await?;
+    let org = require_organization(&state, &id).await?;
     let list = query.list()?;
-    let mut rows: Vec<RoleRow> = sqlx::query_as("SELECT * FROM roles")
-        .fetch_all(&state.pool)
-        .await?;
+    let mut rows = orbitid_identity::rbac::roles::organization_roles(&state, &org.id).await?;
     sort_rows(
         &mut rows,
         list.order_by.as_deref().or(Some("created_at")),

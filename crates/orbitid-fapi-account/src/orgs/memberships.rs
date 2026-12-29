@@ -8,7 +8,7 @@ use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::{now, OrbitJson};
 use orbitid_core::models::OrganizationMembershipRow;
 use orbitid_core::state::AppState;
-use orbitid_identity::rbac::{assert_organization_role, MEMBERSHIPS_MANAGE, MEMBERSHIPS_READ};
+use orbitid_identity::rbac::{assert_organization_role_on, MEMBERSHIPS_MANAGE, MEMBERSHIPS_READ};
 use orbitid_identity::serializers::serialize_membership;
 use serde::Deserialize;
 use serde_json::json;
@@ -69,8 +69,7 @@ pub async fn update(
         .with_meta(json!({ "param_name": "role" })));
     }
     let membership = require_membership(&state, &found.access.org, &user_id).await?;
-    let role = assert_organization_role(&state, &body.role, "role").await?;
-    if role.key == membership.role_key {
+    if body.role == membership.role_key {
         let payload = serialize_membership(&state, &membership, false).await?;
         return Ok(json_reply(json!({ "response": payload }), Vec::new()));
     }
@@ -99,6 +98,8 @@ pub async fn update(
             "Membership not found",
         ));
     };
+    let role =
+        assert_organization_role_on(&mut tx, &found.access.org.id, &body.role, "role").await?;
     if orbitid_identity::rbac::is_last_admin_on(&mut tx, &membership).await?
         && !orbitid_identity::rbac::is_admin_role_on(&mut tx, &role.key).await?
     {

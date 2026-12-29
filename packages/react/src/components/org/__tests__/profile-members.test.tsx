@@ -56,13 +56,27 @@ describe("<OrganizationProfile /> members", () => {
     expect(fake.backend.calls.invites).toHaveLength(0);
   });
 
+  test("shows local and shared role choices for the active organization only", async () => {
+    const fake = createFakeInstance();
+    fake.backend.roles.push(
+      { key: "org:local", name: "Editor", organizationId: fake.backend.orgs[0]!.id },
+      { key: "org:other", name: "Reviewer", organizationId: "org_other" },
+      { key: "app:staff", name: "Staff" },
+    );
+    const { rowTestId } = await openMembers(fake);
+    fireEvent.click(within(await screen.findByTestId(rowTestId)).getByRole("combobox"));
+    expect(await screen.findByRole("option", { name: "Editor" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Member All organizations" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Reviewer|Staff/ })).toBeNull();
+  });
+
   test("changes a member's role through the membership resource", async () => {
     const fake = createFakeInstance();
     const { rowTestId } = await openMembers(fake);
 
     const row = await screen.findByTestId(rowTestId);
     fireEvent.click(within(row).getByRole("combobox"));
-    fireEvent.click(await screen.findByRole("option", { name: "Admin" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Admin All organizations" }));
 
     await waitFor(() =>
       expect(fake.backend.calls.roleUpdates).toEqual([{ userId: "user_member", role: "org:admin" }]),
@@ -89,7 +103,7 @@ describe("<OrganizationProfile /> members", () => {
 
     const row = await screen.findByTestId(rowTestId);
     fireEvent.click(within(row).getByRole("combobox"));
-    fireEvent.click(await screen.findByRole("option", { name: "Admin" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Admin All organizations" }));
 
     expect(
       await screen.findByText(

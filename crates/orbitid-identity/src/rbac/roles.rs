@@ -90,8 +90,19 @@ pub fn assert_permission_scopes(role_key: &str, permissions: &[PermissionRow]) -
     Ok(())
 }
 
-/// `is_creator_eligible` only means something for organization roles.
-pub fn assert_creator_eligible(role_key: &str, eligible: bool) -> Result<()> {
+/// A creator role needs to be available to every new organization.
+pub fn assert_creator_eligible(
+    role_key: &str,
+    organization_id: Option<&str>,
+    eligible: bool,
+) -> Result<()> {
+    if eligible && organization_id.is_some() {
+        return Err(OrbitError::unprocessable(
+            error_codes::FORM_PARAM_VALUE_INVALID,
+            "A creator role must be available to all organizations",
+        )
+        .with_meta(serde_json::json!({ "param_name": "is_creator_eligible" })));
+    }
     if eligible && role_scope(role_key) != "organization" {
         return Err(OrbitError::unprocessable(
             error_codes::FORM_PARAM_VALUE_INVALID,
@@ -158,6 +169,17 @@ pub fn serialize_permission(row: &PermissionRow) -> PermissionJson {
     }
 }
 
+/// The same catalog is used by the operator dashboard and member-facing API.
+/// Filter before sorting, pagination and permission serialization.
+pub async fn organization_roles(state: &AppState, org_id: &str) -> Result<Vec<RoleRow>> {
+    Ok(sqlx::query_as(
+        "SELECT * FROM roles WHERE key LIKE 'org:%' AND (organization_id IS NULL OR organization_id = $1)",
+    )
+    .bind(org_id)
+    .fetch_all(&state.pool)
+    .await?)
+}
+
 pub async fn serialize_role(state: &AppState, row: &RoleRow) -> Result<RoleJson> {
     let mut conn = state.pool.acquire().await?;
     serialize_role_on(&mut conn, row).await
@@ -183,6 +205,7 @@ pub async fn serialize_role_on(conn: &mut sqlx::PgConnection, row: &RoleRow) -> 
         name: row.name.clone(),
         description: row.description.clone(),
         scope: role_scope(&row.key).into(),
+        organization_id: row.organization_id.clone(),
         is_system: row.is_system,
         is_creator_eligible: row.is_creator_eligible,
         permissions,
@@ -220,6 +243,23 @@ pub async fn role_usage_count_on(conn: &mut sqlx::PgConnection, role_key: &str) 
             .fetch_one(&mut *conn)
             .await?,
     )
+}
+
+/// Settings writers take FOR SHARE on each newly selected role before
+/// committing. Once we hold FOR UPDATE on this role, a plain read sees any
+/// earlier selection and a later selection must recheck the role after us.
+/// Do not take the instance lock here (settings writers already hold it).
+pub(super) async fn is_organization_default_on(
+    conn: &mut sqlx::PgConnection,
+    key: &str,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM instance WHERE id = 'default'
+          AND $1 IN (settings #>> '{organizations,creatorRole}', settings #>> '{organizations,defaultRole}'))",
+    )
+    .bind(key)
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 /// Ensure a role is not referenced by memberships, user assignments or settings
@@ -278,8 +318,7 @@ pub async fn assert_role_deletable_on(
                 ),
             ));
         }
-        let organizations = state.settings.get().organizations.clone();
-        if role.key == organizations.creator_role || role.key == organizations.default_role {
+        if is_organization_default_on(conn, &role.key).await? {
             return Err(OrbitError::forbidden(
                 error_codes::NOT_ALLOWED_ACCESS,
                 "Role is the configured creator or default role and cannot be deleted",
@@ -287,9 +326,10 @@ pub async fn assert_role_deletable_on(
         }
         let invited: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM organization_invitations \
-             WHERE role_key = $1 AND status = 'pending'",
+             WHERE role_key = $1 AND status = 'pending' AND (expires_at IS NULL OR expires_at > $2)",
         )
         .bind(&role.key)
+        .bind(orbitid_core::http::now())
         .fetch_one(&mut *conn)
         .await?;
         if invited > 0 {

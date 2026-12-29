@@ -1600,6 +1600,7 @@ async fn the_last_admin_can_switch_to_another_admin_role() {
             &mut tx,
             h.state(),
             &orbitid_identity::rbac::CreateRoleInput {
+                organization_id: None,
                 key: "org:owner".into(),
                 name: "Owner".into(),
                 description: None,
@@ -1635,4 +1636,63 @@ async fn the_last_admin_can_switch_to_another_admin_role() {
         .request("PATCH", &path, Some(json!({ "role": "org:member" })), &[])
         .await;
     assert_eq!(demote.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn member_role_menu_and_assignments_are_scoped_to_the_requested_organization() {
+    let h = harness().await;
+    enable_organizations(&h).await;
+    let owner = h.signed_in("scope@acme.test", "Sup3r-secret!").await;
+    let a = create_org(&owner.client, "Alpha", None).await;
+    let b = create_org(&owner.client, "Beta", None).await;
+    let mut tx = h.state().pool.begin().await.unwrap();
+    orbitid_identity::rbac::create_role_on(
+        &mut tx,
+        h.state(),
+        &orbitid_identity::rbac::CreateRoleInput {
+            key: "org:local".into(),
+            name: "Local".into(),
+            organization_id: Some(a["id"].as_str().unwrap().to_owned()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for (org, count) in [(&a, 3), (&b, 2)] {
+        let path = format!(
+            "/v1/client/organizations/{}/roles",
+            org["id"].as_str().unwrap()
+        );
+        let list = owner.client.get(&path, &[]).await.value();
+        let rows = list["response"].as_array().unwrap();
+        assert_eq!(rows.len(), count);
+        assert!(rows.iter().all(|row| row["scope"] == "organization"));
+        assert_eq!(
+            rows.iter()
+                .any(|row| row["key"] == "org:local" && row["organization_id"] == a["id"]),
+            org == &a
+        );
+    }
+    let base = format!("/v1/client/organizations/{}", b["id"].as_str().unwrap());
+    let update = owner
+        .client
+        .request(
+            "PATCH",
+            &format!("{base}/memberships/{}", owner.user_id),
+            Some(json!({"role":"org:local"})),
+            &[],
+        )
+        .await;
+    assert_eq!(error_codes(&update), vec!["org_role_not_found"]);
+    let invite = owner
+        .client
+        .request(
+            "POST",
+            &format!("{base}/invitations"),
+            Some(json!({"email_address":"test@example.com","role":"org:local"})),
+            &[],
+        )
+        .await;
+    assert_eq!(error_codes(&invite), vec!["org_role_not_found"]);
 }

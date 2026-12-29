@@ -24,6 +24,7 @@ import { api, useApi } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
 import { formatDate } from "../../lib/format";
 import { useDebounced } from "../../lib/hooks";
+import { OrganizationRoleItems } from "./role-select";
 import { roleLabel, useOrganizationRoles } from "../../lib/organizations";
 import { buildListPath } from "../../lib/query";
 import { DataTable, type DataTableColumn } from "../shared/data-table";
@@ -102,11 +103,7 @@ function InviteDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {roles.map((option) => (
-                  <SelectItem key={option.key} value={option.key}>
-                    {option.name || roleLabel(option.key)}
-                  </SelectItem>
-                ))}
+                <OrganizationRoleItems roles={roles} />
               </SelectContent>
             </Select>
           </div>
@@ -283,6 +280,7 @@ export function OrganizationInvitationsTab({ org, onChanged }: { org: Organizati
       </div>
 
       <InviteDialog
+        key={org.id}
         org={org}
         open={inviteOpen}
         onOpenChange={setInviteOpen}

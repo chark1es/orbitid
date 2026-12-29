@@ -19,6 +19,7 @@ import { Building2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { OrganizationJSON } from "@orbitid/shared";
 import { api, useApi } from "../lib/api";
+import { deleteOrganization } from "../lib/organizations";
 import { errorMessage } from "../lib/errors";
 import { formatNumber } from "../lib/format";
 import { buildListPath } from "../lib/query";
@@ -134,6 +135,7 @@ export default function OrganizationsPage() {
   const [search, setSearch] = useUrlSyncedInput(table.query, table.setQuery, 300);
   const [createOpen, setCreateOpen] = useState(false);
   const [deleting, setDeleting] = useState<OrganizationJSON | null>(null);
+  const [deletePending, setDeletePending] = useState(false);
   const queryClient = useQueryClient();
 
   const path = buildListPath("/organizations", {
@@ -289,20 +291,23 @@ export default function OrganizationsPage() {
         title="Delete organization?"
         description={
           deleting
-            ? `${deleting.name} is removed with every membership, invitation and domain. Members lose access immediately and this cannot be undone.`
+            ? `${deleting.name} and its memberships, invitations, domains and organization-specific roles will be deleted. Members lose access immediately and this cannot be undone.`
             : undefined
         }
         confirmLabel="Delete organization"
         destructive
+        pending={deletePending}
         onConfirm={async () => {
           if (!deleting) return;
+          setDeletePending(true);
           try {
-            await api("DELETE", `/organizations/${deleting.id}`);
+            await deleteOrganization(queryClient, deleting.id);
             toast.success("Organization deleted");
             setDeleting(null);
-            await queryClient.invalidateQueries({ queryKey: ["organizations"] });
           } catch (error) {
             toast.error(errorMessage(error));
+          } finally {
+            setDeletePending(false);
           }
         }}
       />

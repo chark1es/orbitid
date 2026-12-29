@@ -4,6 +4,18 @@ How an OrbitID instance learns about new releases, which image tags to follow, a
 themselves. Upgrading itself (pull, restart, migrations on boot) is in
 [SELF_HOSTING.md](SELF_HOSTING.md#upgrading).
 
+## Upgrading through migration 0024
+
+Existing organization roles remain shared because previous versions recorded no owner.
+After upgrading all replicas, open **Roles & permissions**, choose **Organization**, and edit
+**Available in** for any role that belongs to one organization. The [role guide](RBAC.md#organization-role-availability)
+covers existing assignments and defaults.
+
+The backend SDK now sends `organizationId` in `createOrganizationRole` and `updateOrganizationRole`.
+Earlier versions ignored it. Omit it when updating a role to preserve its current availability.
+Passing an ID restricts the role to that organization and can return `422` if another organization
+uses it. Passing `null` makes the role available in all organizations.
+
 ## Upgrading through migrations 0022 and 0023
 
 On the first startup, OrbitID builds indexes on `sessions` and `users` with `CREATE INDEX CONCURRENTLY`.

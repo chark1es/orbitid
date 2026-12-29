@@ -12,7 +12,6 @@ import {
   Label,
   Select,
   SelectContent,
-  SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@orbitid/ui";
@@ -24,8 +23,8 @@ import { api, useApi } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
 import { formatDate } from "../../lib/format";
 import { useDebounced } from "../../lib/hooks";
-import { roleLabel, useOrganizationRoles } from "../../lib/organizations";
-import { OrganizationRoleSelect } from "../organizations/role-select";
+import { useOrganizationRoles } from "../../lib/organizations";
+import { OrganizationRoleItems, OrganizationRoleSelect } from "../organizations/role-select";
 import { asList } from "../../lib/types";
 import { ConfirmDialog } from "../shared/confirm-dialog";
 import { DataTable, type DataTableColumn } from "../shared/data-table";
@@ -90,6 +89,7 @@ function AddToOrganizationDialog({
               onChange={(event) => {
                 setSearch(event.target.value);
                 setOrganization(null);
+                setRole("org:member");
               }}
               placeholder="Search by name or slug…"
             />
@@ -99,7 +99,7 @@ function AddToOrganizationDialog({
                   <li key={option.id}>
                     <button
                       type="button"
-                      onClick={() => setOrganization(option)}
+                      onClick={() => { setOrganization(option); setRole("org:member"); }}
                       aria-pressed={organization?.id === option.id}
                       className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${
                         organization?.id === option.id ? "bg-accent" : ""
@@ -122,11 +122,7 @@ function AddToOrganizationDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {roles.map((option) => (
-                  <SelectItem key={option.key} value={option.key}>
-                    {option.name || roleLabel(option.key)}
-                  </SelectItem>
-                ))}
+                <OrganizationRoleItems roles={roles} />
               </SelectContent>
             </Select>
           </div>

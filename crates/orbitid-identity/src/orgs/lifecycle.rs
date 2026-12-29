@@ -125,7 +125,7 @@ pub async fn on_user_deleted_on(
         .await?;
     // Uploads (rank 12) are removed only after every organization (rank 8) has
     // been processed, so the loop never goes back to a lower rank.
-    let mut deleted_org_logos: Vec<(String, Option<String>)> = Vec::new();
+    let mut pending_deletions = Vec::new();
     let mut promoted_user_ids: Vec<String> = Vec::new();
     for org_id in org_ids {
         let Some(org) =
@@ -174,17 +174,7 @@ pub async fn on_user_deleted_on(
                 continue;
             }
             let payload = serialize_organization_on(conn, &org, true, true).await?;
-            sqlx::query("DELETE FROM organizations WHERE id = $1")
-                .bind(&org_id)
-                .execute(&mut *conn)
-                .await?;
-            emit_event_on(
-                conn,
-                "organization.deleted",
-                serde_json::to_value(payload).unwrap_or_default(),
-            )
-            .await?;
-            deleted_org_logos.push((org_id.clone(), org.image_url.clone()));
+            pending_deletions.push((org_id, org.image_url, payload));
             continue;
         }
         let role_keys: Vec<String> = {
@@ -219,6 +209,8 @@ pub async fn on_user_deleted_on(
         }
         promoted_user_ids.push(promote.user_id.clone());
         let role_key = creator_role_key_on(conn, state).await?;
+        crate::rbac::assert_organization_role_on(conn, &promote.organization_id, &role_key, "role")
+            .await?;
         sqlx::query(
             "UPDATE organization_memberships SET role_key = $1, updated_at = $2 WHERE id = $3",
         )
@@ -238,12 +230,74 @@ pub async fn on_user_deleted_on(
                 .unwrap_or_default();
         emit_event_on(conn, "organizationMembership.updated", payload).await?;
     }
+    // An account can leave several organizations empty. Lock the entire
+    // cascade together so shared permissions are always visited in role order.
+    let mut deleted_org_logos = Vec::with_capacity(pending_deletions.len());
+    if !pending_deletions.is_empty() {
+        let ids: Vec<&str> = pending_deletions
+            .iter()
+            .map(|(id, _, _)| id.as_str())
+            .collect();
+        lock_organization_cascades_on(conn, &ids).await?;
+        for (id, image_url, payload) in pending_deletions {
+            sqlx::query("DELETE FROM organizations WHERE id = $1")
+                .bind(&id)
+                .execute(&mut *conn)
+                .await?;
+            emit_event_on(
+                conn,
+                "organization.deleted",
+                serde_json::to_value(payload).unwrap_or_default(),
+            )
+            .await?;
+            deleted_org_logos.push((id, image_url));
+        }
+    }
     // Rank-12 upload rows are returned to the caller; `delete_user_on` still
     // has rank-10/11 work to do before it may touch uploads.
     Ok(UserOrgEffects {
         deleted_org_logos,
         promoted_user_ids,
     })
+}
+
+/// The organization and membership rows are already locked. Take the
+/// remaining rank-9 children, then rank-10 roles and permission links,
+/// before grant revocation or the implicit locks of ON DELETE CASCADE.
+async fn lock_organization_cascades_on(
+    conn: &mut sqlx::PgConnection,
+    org_ids: &[&str],
+) -> Result<()> {
+    sqlx::query(
+        "SELECT id FROM organization_invitations WHERE organization_id = ANY($1) ORDER BY id FOR UPDATE",
+    )
+    .bind(org_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    sqlx::query(
+        "SELECT id FROM organization_membership_requests WHERE organization_id = ANY($1) ORDER BY id FOR UPDATE",
+    )
+    .bind(org_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let roles: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM roles WHERE organization_id = ANY($1) ORDER BY id FOR UPDATE",
+    )
+    .bind(org_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    if !roles.is_empty() {
+        // Match the order taken by delete_permission_on for a permission
+        // that belongs to several roles being removed.
+        sqlx::query(
+            "SELECT role_id FROM role_permissions WHERE role_id = ANY($1)
+             ORDER BY role_id, permission_id FOR UPDATE",
+        )
+        .bind(&roles)
+        .fetch_all(&mut *conn)
+        .await?;
+    }
+    Ok(())
 }
 
 /// A deleted organization plus the members whose OIDC grants were revoked in
@@ -319,22 +373,7 @@ pub async fn delete_organization_on(
     .bind(org_id)
     .fetch_all(&mut *conn)
     .await?;
-    // Lock the other rank-9 children before the rank-11 grant advisory locks:
-    // the cascade below would otherwise lock them after the advisory lock.
-    sqlx::query(
-        "SELECT id FROM organization_invitations WHERE organization_id = $1 \
-                 ORDER BY id FOR UPDATE",
-    )
-    .bind(org_id)
-    .fetch_all(&mut *conn)
-    .await?;
-    sqlx::query(
-        "SELECT id FROM organization_membership_requests WHERE organization_id = $1 \
-                 ORDER BY id FOR UPDATE",
-    )
-    .bind(org_id)
-    .fetch_all(&mut *conn)
-    .await?;
+    lock_organization_cascades_on(conn, &[org_id]).await?;
     if !membership_ids.is_empty() {
         sqlx::query("DELETE FROM organization_memberships WHERE id = ANY($1)")
             .bind(&membership_ids)

@@ -156,7 +156,7 @@ describe("organizations", () => {
       if (key === "POST /v1/client/organizations/org_1/membership_requests") return { body: { response: requestJSON("pending") } };
       if (key.endsWith("/membership_requests/orgmreq_1/accept")) return { body: { response: requestJSON("accepted") } };
       if (key.endsWith("/membership_requests/orgmreq_1/reject")) return { body: { response: requestJSON("rejected") } };
-      if (key === "GET /v1/client/organizations/org_1/roles") return { body: { response: [roleJSON()] } };
+      if (key === "GET /v1/client/organizations/org_1/roles") return { body: { response: [roleJSON(), { ...roleJSON(), id: "role_2", key: "org:local", organization_id: "org_1" }] } };
       if (key === "GET /v1/client/organizations/org_1/billing") {
         return { body: { response: { object: "organization_billing", organization_id: "org_1", portal_url: "https://pay.example.com/acme" } } };
       }
@@ -230,6 +230,8 @@ describe("organizations", () => {
 
     const roles = await organization.getRoles();
     expect(roles[0]?.key).toBe("org:admin");
+    expect(roles[0]?.organizationId).toBeNull();
+    expect(roles[1]?.organizationId).toBe("org_1");
     expect(roles[0]?.permissions[0]?.key).toBe("org:sys_memberships:manage");
 
     const billing = await organization.getBilling();

@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { OrganizationJSON } from "@orbitid/shared";
@@ -109,6 +110,7 @@ describe("organizations page", () => {
   });
 
   it("deletes an organization only after confirmation", async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     const calls = mockApi({
       instance: settings(),
       handle: (call) => (call.url.includes("/v1/organizations?") ? list([ORG]) : undefined),
@@ -117,10 +119,15 @@ describe("organizations page", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Delete Acme" }));
     expect(screen.getByText("Delete organization?")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Delete organization" }));
+    const confirm = screen.getByRole<HTMLButtonElement>("button", { name: "Delete organization" });
+    fireEvent.click(confirm);
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(confirm);
 
     await waitFor(() => {
-      expect(calls.some((call) => call.method === "DELETE" && call.url.endsWith("/v1/organizations/org_1"))).toBe(true);
+      expect(calls.filter((call) => call.method === "DELETE" && call.url.endsWith("/v1/organizations/org_1"))).toHaveLength(1);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["roles"] });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["organizations"] });
     });
   });
 

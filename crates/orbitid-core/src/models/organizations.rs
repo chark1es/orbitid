@@ -28,6 +28,7 @@ pub struct RoleRow {
     pub key: String,
     pub name: String,
     pub description: String,
+    pub organization_id: Option<String>,
     pub is_creator_eligible: bool,
     pub is_system: bool,
     pub created_at: i64,

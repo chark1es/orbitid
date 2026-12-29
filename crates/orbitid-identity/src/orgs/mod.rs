@@ -150,11 +150,7 @@ pub async fn creator_role_key_on(
     state: &AppState,
 ) -> Result<String> {
     let key = state.settings.get().organizations.creator_role.clone();
-    Ok(if role_by_key_on(conn, &key).await?.is_some() {
-        key
-    } else {
-        ADMIN_ROLE_KEY.to_string()
-    })
+    shared_role_key_on(conn, key, ADMIN_ROLE_KEY).await
 }
 
 pub async fn default_role_key(state: &AppState) -> Result<String> {
@@ -168,11 +164,23 @@ pub async fn default_role_key_on(
     state: &AppState,
 ) -> Result<String> {
     let key = state.settings.get().organizations.default_role.clone();
-    Ok(if role_by_key_on(conn, &key).await?.is_some() {
-        key
-    } else {
-        MEMBER_ROLE_KEY.to_string()
-    })
+    shared_role_key_on(conn, key, MEMBER_ROLE_KEY).await
+}
+
+// Settings apply to all organizations. Fall back to a seeded role if a
+// configured key is stale or an operator has since restricted it.
+async fn shared_role_key_on(
+    conn: &mut sqlx::PgConnection,
+    key: String,
+    fallback: &str,
+) -> Result<String> {
+    let role = role_by_key_on(conn, &key).await?;
+    if key.starts_with(crate::rbac::ORG_KEY_PREFIX)
+        && role.is_some_and(|role| role.organization_id.is_none())
+    {
+        return Ok(key);
+    }
+    Ok(fallback.to_owned())
 }
 
 pub async fn assert_can_create_organization(state: &AppState, user: &UserRow) -> Result<()> {

@@ -12,7 +12,6 @@ import {
   Label,
   Select,
   SelectContent,
-  SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@orbitid/ui";
@@ -24,7 +23,7 @@ import { api, useApi } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
 import { formatDate, primaryEmail, userLabel } from "../../lib/format";
 import { useDebounced } from "../../lib/hooks";
-import { useOrganizationRoles, roleLabel } from "../../lib/organizations";
+import { useOrganizationRoles } from "../../lib/organizations";
 import { buildListPath } from "../../lib/query";
 import { asList } from "../../lib/types";
 import { DataTable, type DataTableColumn } from "../shared/data-table";
@@ -33,7 +32,7 @@ import { EmptyState } from "../shared/empty-state";
 import { UserAvatar } from "../shared/user-avatar";
 import { ConfirmDialog } from "../shared/confirm-dialog";
 import { Section } from "../shared/section";
-import { OrganizationRoleSelect } from "./role-select";
+import { OrganizationRoleItems, OrganizationRoleSelect } from "./role-select";
 
 function AddMemberDialog({
   org,
@@ -124,11 +123,7 @@ function AddMemberDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {roles.map((option) => (
-                  <SelectItem key={option.key} value={option.key}>
-                    {option.name || roleLabel(option.key)}
-                  </SelectItem>
-                ))}
+                <OrganizationRoleItems roles={roles} />
               </SelectContent>
             </Select>
           </div>
@@ -299,6 +294,7 @@ export function OrganizationMembersTab({ org, onChanged }: { org: OrganizationJS
       </div>
 
       <AddMemberDialog
+        key={org.id}
         org={org}
         open={addOpen}
         onOpenChange={setAddOpen}

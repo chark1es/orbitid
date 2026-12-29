@@ -107,7 +107,6 @@ async fn create(
             Some(role) => role,
             None => orbitid_identity::orgs::default_role_key_on(&mut tx, &state).await?,
         };
-        orbitid_identity::rbac::assert_organization_role_on(&mut tx, &role_key, "role").await?;
         let membership = orbitid_identity::orgs::add_membership_on(
             &mut tx,
             &state,
@@ -183,7 +182,8 @@ async fn update(
     if let Some(role) = &body.role {
         if role != &membership.role_key {
             let resolved =
-                orbitid_identity::rbac::assert_organization_role_on(&mut tx, role, "role").await?;
+                orbitid_identity::rbac::assert_organization_role_on(&mut tx, &org.id, role, "role")
+                    .await?;
             if orbitid_identity::rbac::is_last_admin_on(&mut tx, &membership).await?
                 && !orbitid_identity::lookups_bapi::is_admin_role_on(&mut tx, &resolved.key).await?
             {

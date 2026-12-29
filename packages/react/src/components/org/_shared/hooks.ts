@@ -231,19 +231,23 @@ export function useSelfUser(): { id: string | null; name: string; user: UserReso
 // ---------------------------------------------------------------------------------------------
 
 function toRoleOptions(
-  roles: RoleResource[] | null | undefined,
+  data: RoleResource[] | null | undefined,
+  orgId: string | undefined,
   t: (key: string) => string,
 ): RoleOption[] {
+  const roles = data?.filter((role) =>
+    role.key.startsWith("org:") && (role.organizationId == null || role.organizationId === orgId),
+  );
   if (!roles || roles.length === 0) {
     return [
-      { key: "org:admin", name: t("membershipRole__admin") },
-      { key: "org:member", name: t("membershipRole__basicMember") },
+      { key: "org:admin", shared: true, name: t("membershipRole__admin") },
+      { key: "org:member", shared: true, name: t("membershipRole__basicMember") },
     ];
   }
   const byKey = new Map(roles.map((role) => [role.key, role]));
   return sortRoleKeys(roles.map((role) => role.key)).map((key) => {
     const role = byKey.get(key);
-    return { key, name: roleLabel(key, role?.name, t) };
+    return { key, name: roleLabel(key, role?.name, t), shared: role?.organizationId == null };
   });
 }
 
@@ -265,7 +269,7 @@ export function useOrganizationRoles(
     fetcher,
     enabled: enabled && Boolean(organization),
   });
-  const roles = useMemo(() => toRoleOptions(data, t), [data, t]);
+  const roles = useMemo(() => toRoleOptions(data, organization?.id, t), [data, organization?.id, t]);
   return { roles, isLoading, revalidate };
 }
 

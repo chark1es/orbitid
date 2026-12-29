@@ -122,6 +122,7 @@ const baseStrings = {
   formFieldError__slugTaken: "This slug is already taken.",
 
   membershipRole__admin: "Admin",
+  membershipRole__allOrganizations: "All organizations",
   membershipRole__basicMember: "Member",
   membershipRole__guestMember: "Guest",
 

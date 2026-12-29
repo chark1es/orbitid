@@ -1,6 +1,8 @@
 import type { PermissionJSON, RoleJSON } from "@orbitid/shared";
 
 export interface RoleForm {
+  organizationId?: string | null;
+  initialOrganizationId?: string | null;
   id?: string;
   key: string;
   name: string;

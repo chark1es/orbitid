@@ -408,18 +408,18 @@ describe("createOrbitIdClient", () => {
       if (key === "POST /v1/api_keys") return { body: { id: "ak_1", subject: "user_1", expiration: 123 } };
       return { status: 404, body: { errors: [{ code: "resource_not_found", message: key }] } };
     });
-
-    const role = await orbit.organizations.createOrganizationRole({ name: "Support", key: "org:support", permissions: ["org:sys_memberships:read"] });
+    const role = await orbit.organizations.createOrganizationRole({ organizationId: "org_1", name: "Support", key: "org:support", permissions: ["org:sys_memberships:read"] });
     expect(role.id).toBe("role_1");
     expect(backend.last("POST", "/v1/roles")?.body).toEqual({
       key: "org:support",
       name: "Support",
+      organization_id: "org_1",
       description: undefined,
       permissions: ["org:sys_memberships:read"],
       is_creator_eligible: undefined,
     });
-    await orbit.organizations.updateOrganizationRole({ roleId: "role_1", name: "Supporters" });
-    expect(backend.last("PATCH", "/v1/roles/role_1")?.body).toMatchObject({ name: "Supporters" });
+    await orbit.organizations.updateOrganizationRole({ roleId: "role_1", name: "Supporters", organizationId: null });
+    expect(backend.last("PATCH", "/v1/roles/role_1")?.body).toMatchObject({ name: "Supporters", organization_id: null });
     await orbit.organizations.deleteOrganizationRole({ roleId: "role_1" });
 
     const permission = await orbit.organizations.createPermission({ name: "Read docs", key: "org:docs:read" });

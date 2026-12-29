@@ -1,5 +1,6 @@
 import type { RoleJSON } from "@orbitid/shared";
 import {
+  Badge,
   Button,
   TableBody,
   TableCell,
@@ -43,6 +44,19 @@ export function RolesPermissionsTabs({ ctl }: { ctl: RolesPermissionsController 
           <h2 className="text-sm font-heading">Roles</h2>
           <p className="text-xs text-muted-foreground">{scope === "org" ? "Roles attach to organization memberships." : "Roles attach directly to users, with or without an organization."}</p>
         </div>
+        {scope === "org" ? (
+          <select
+            aria-label="Filter roles by organization"
+            className="h-[34px] max-w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            value={ctl.organizationFilter}
+            onChange={(event) => ctl.setOrganizationFilter(event.target.value)}
+          >
+            <option value="">All roles</option>
+            {ctl.organizations.map((org) => (
+              <option key={org.id} value={org.id}>{org.name} ({org.slug || org.id})</option>
+            ))}
+          </select>
+        ) : null}
         {rolesQuery.isLoading ? (
           <TableSkeleton />
         ) : roles.length === 0 ? (
@@ -52,6 +66,7 @@ export function RolesPermissionsTabs({ ctl }: { ctl: RolesPermissionsController 
             <TableHeader>
               <TableRow>
                 <TableHead>Role</TableHead>
+                {scope === "org" ? <TableHead>Available in</TableHead> : null}
                 <TableHead className="text-right">Permissions</TableHead>
                 <TableHead>Creator eligible</TableHead>
                 <TableHead>Updated</TableHead>
@@ -74,6 +89,15 @@ export function RolesPermissionsTabs({ ctl }: { ctl: RolesPermissionsController 
                         {isDefault ? <MetaChip>Default</MetaChip> : null}
                       </div>
                     </TableCell>
+                    {scope === "org" ? (
+                      <TableCell>
+                        {role.organization_id ? (
+                          ctl.organizations.find((org) => org.id === role.organization_id)?.name ?? role.organization_id
+                        ) : (
+                          <Badge variant="secondary">All organizations</Badge>
+                        )}
+                      </TableCell>
+                    ) : null}
                     <TableCell className="text-right font-data text-xs">{rolePermissionKeys(role).length}</TableCell>
                     <TableCell className="text-xs text-muted-foreground">{role.is_creator_eligible ? "Yes" : "No"}</TableCell>
                     <TableCell className="font-data text-xs text-muted-foreground">{formatDate(role.updated_at)}</TableCell>

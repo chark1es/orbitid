@@ -180,7 +180,6 @@ pub async fn create_organization_invitation_on(
         Some(key) => key.clone(),
         None => super::default_role_key_on(conn, state).await?,
     };
-    assert_organization_role_on(conn, &role_key, "role").await?;
     // Lock the organization row so the capacity check and the insert see the
     // same membership/invitation counts. Rank 8; there is no user parent yet.
     let lock =
@@ -196,6 +195,7 @@ pub async fn create_organization_invitation_on(
                 "Organization not found",
             )
         })?;
+    assert_organization_role_on(conn, &org.id, &role_key, "role").await?;
     let member: Option<String> = sqlx::query_scalar(
         "SELECT m.id FROM organization_memberships m \
          JOIN users u ON u.id = m.user_id \

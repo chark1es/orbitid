@@ -360,24 +360,19 @@ async fn validate_header(
     Ok(())
 }
 
-/// Foreign keys a later migration added, as `(child, parent, marker)`. An
-/// export that does not list `marker` (a table the same migration created) was
-/// written before the edge existed, so its order never had to respect it. The
-/// edge's column was added nullable and such an export carries no value for
-/// it, so inserting the child first cannot violate the key.
-const EDGES_ADDED_LATER: [(&str, &str, &str); 1] = [(
-    "oauth_applications",
-    "organizations",
-    "oauth_application_access_grants",
-)];
-
-/// Whether `child → parent` is an edge the export predates.
-fn edge_predates_export(child: &str, parent: &str, listed: &HashSet<&str>) -> bool {
-    EDGES_ADDED_LATER
-        .iter()
-        .any(|(edge_child, edge_parent, marker)| {
-            *edge_child == child && *edge_parent == parent && !listed.contains(marker)
-        })
+/// Older exports can list a child first if the foreign key was added
+/// later on a nullable column. Postgres still checks all non-null values.
+fn allows_legacy_order(child: &str, parent: &str, listed: &HashSet<&str>) -> bool {
+    match (child, parent) {
+        // Migration 0019 also added a table that identifies newer exports.
+        ("oauth_applications", "organizations") => {
+            !listed.contains("oauth_application_access_grants")
+        }
+        // Migration 0024 added no table, so the header cannot distinguish
+        // older exports. Their missing organization_id imports as NULL.
+        ("roles", "organizations") => true,
+        _ => false,
+    }
 }
 
 /// Checks the header's table order against the *actual* foreign keys.
@@ -410,7 +405,7 @@ fn assert_dependency_order(
             // ordering.
             if parent == table
                 || !known.contains(parent.as_str())
-                || edge_predates_export(table, parent, &listed)
+                || allows_legacy_order(table, parent, &listed)
             {
                 continue;
             }

@@ -56,6 +56,21 @@ describe("organization members tab", () => {
     expect(screen.getByRole("combobox", { name: "Membership role" })).toBeTruthy();
   });
 
+  it("marks shared choices and excludes other organizations and instance roles", async () => {
+    renderTab([MEMBERSHIP], (call) => call.url.includes("/org_1/roles?") ? list([
+      { key: "org:member", name: "Member", organization_id: null },
+      { key: "org:reports", name: "Reports", organization_id: null },
+      { key: "org:editor", name: "Editor", organization_id: "org_1" },
+      { key: "org:reviewer", name: "Reviewer", organization_id: "org_2" },
+      { key: "app:staff", name: "Staff" },
+    ]) : undefined);
+    const role = await screen.findByRole("combobox", { name: "Membership role" });
+    fireEvent.keyDown(role, { key: "Enter" });
+    expect(await screen.findByRole("option", { name: "Editor" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Reports All organizations" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Reviewer|Staff/ })).toBeNull();
+  });
+
   it("shows the empty state", async () => {
     renderTab([]);
     expect(await screen.findByText("No members yet")).toBeTruthy();
@@ -73,7 +88,7 @@ describe("organization members tab", () => {
     const role = within(dialog).getByRole("combobox", { name: "Role" });
     role.focus();
     fireEvent.keyDown(role, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("option", { name: "Admin" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Admin All organizations" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Add member" }));
 
     await waitFor(() => {
@@ -92,7 +107,7 @@ describe("organization members tab", () => {
     const role = screen.getByRole("combobox", { name: "Membership role" });
     role.focus();
     fireEvent.keyDown(role, { key: "Enter" });
-    fireEvent.click(await screen.findByRole("option", { name: "Admin" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Admin All organizations" }));
 
     await waitFor(() => {
       expect(calls.find((call) => call.method === "PATCH" && call.url.endsWith("/v1/organizations/org_1/memberships/user_1"))?.body).toEqual({

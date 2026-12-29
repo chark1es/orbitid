@@ -302,7 +302,9 @@ export interface RoleJSON {
   scope: "organization" | "instance";
   /** True for the seeded `org:admin` / `org:member` rows, which cannot be edited or deleted. */
   is_system: boolean;
-  /** Instance roles may be picked as the `organizations.creatorRole` default. Organization-only. */
+  /** For org: roles, null means available in every organization. */
+  organization_id?: string | null;
+  /** Only shared organization roles can be creator eligible. */
   is_creator_eligible: boolean;
   permissions: PermissionJSON[];
   created_at: number;

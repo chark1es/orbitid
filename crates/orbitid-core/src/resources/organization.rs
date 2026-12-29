@@ -159,6 +159,7 @@ pub struct RoleJson {
     pub description: String,
     pub scope: String,
     pub is_system: bool,
+    pub organization_id: Option<String>,
     pub is_creator_eligible: bool,
     pub permissions: Vec<PermissionJson>,
     pub created_at: i64,
