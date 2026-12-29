@@ -19,7 +19,10 @@ describe("webhook endpoint editor", () => {
     const url = sheet.getByLabelText(/Endpoint URL/);
     expect(url.closest("form")).toBeNull();
     expect(sheet.queryByText("Fix this before saving")).toBeNull();
-    fireEvent.click(sheet.getByRole("button", { name: "Add endpoint" }));
+    const submit = sheet.getByRole("button", { name: "Add endpoint" }) as HTMLButtonElement;
+    fireEvent.click(submit);
+    expect(submit.disabled).toBe(false);
+    expect(submit.textContent).toBe("Add endpoint");
     expect(await sheet.findByText("Endpoint URL is required.")).toBeTruthy();
     fireEvent.change(url, { target: { value: "wrong" } });
     expect(sheet.getByText("Enter an http(s) URL.")).toBeTruthy();

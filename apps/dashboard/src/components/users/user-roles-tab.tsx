@@ -67,7 +67,7 @@ export function UserRolesTab({ user }: { user: UserJSON }) {
     recordId: user.id,
     defaultValues: { roles: effective },
     validate: ({ roles }) => sameSet(roles, effective),
-    onSubmit: async (value) => {
+    onSubmit: async (value): Promise<void> => {
       try {
         await save.mutateAsync(value);
         editor.reset(value);

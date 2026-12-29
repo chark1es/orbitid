@@ -1,5 +1,5 @@
 import { createFormHook, createFormHookContexts, useSelector } from "@tanstack/react-form";
-import { useCallback, useEffect, type ComponentProps } from "react";
+import { useCallback, useEffect, useState, type ComponentProps } from "react";
 import { Input } from "@orbitid/ui";
 import { Field } from "../pages/_config/ui/form";
 
@@ -35,6 +35,8 @@ export function useRecordForm<T>({
   onSubmit: (value: T) => void | Promise<void>;
   onInvalid?: (message: string) => void;
 }) {
+  // isSubmitting includes validation. Keep the controls enabled and their labels unchanged on invalid attempts.
+  const [pending, setPending] = useState(false);
   const form = useAppForm({
     defaultValues,
     validators: {
@@ -43,7 +45,14 @@ export function useRecordForm<T>({
         return Array.isArray(errors) ? errors[0] : errors || undefined;
       },
     },
-    onSubmit: ({ value }) => onSubmit(value),
+    onSubmit: async ({ value }) => {
+      setPending(true);
+      try {
+        await onSubmit(value);
+      } finally {
+        setPending(false);
+      }
+    },
     onSubmitInvalid: ({ formApi }) => {
       const message = formApi.state.errorMap.onSubmit;
       if (typeof message === "string") onInvalid?.(message);
@@ -51,7 +60,6 @@ export function useRecordForm<T>({
   });
   const values = useSelector(form.store, (state) => state.values);
   const attempted = useSelector(form.store, (state) => state.submissionAttempts > 0);
-  const pending = useSelector(form.store, (state) => state.isSubmitting);
 
   // Opening an edit sheet supplies a snapshot. Keep the create defaults for the next open.
   const reset = useCallback((next?: T) => form.reset(next, { keepDefaultValues: true }), [form]);
@@ -68,7 +76,7 @@ export function useRecordForm<T>({
     setFieldValue: form.setFieldValue,
     reset,
     submit: () => {
-      if (!form.state.isSubmitting) return form.handleSubmit();
+      if (!pending && !form.state.isSubmitting) return form.handleSubmit();
     },
   };
 }
