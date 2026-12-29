@@ -204,7 +204,7 @@ export function RolesPermissionsTabs({ ctl }: { ctl: RolesPermissionsController 
         ) : roles.length === 0 ? (
           <EmptyState compact title="No roles" description="The server seeds system roles at boot. Add a custom role to grant your own permissions." />
         ) : (
-          <RuledTable table={rolesTable} virtualize />
+          <RuledTable table={rolesTable} virtualize hasControls={isEditable} />
         )}
       </TabsContent>
 
@@ -223,4 +223,9 @@ export function RolesPermissionsTabs({ ctl }: { ctl: RolesPermissionsController 
       </TabsContent>
     </Tabs>
   );
+}
+
+/** System roles have every action disabled. */
+function isEditable(role: RoleJSON) {
+  return !isSystemRole(role);
 }

@@ -58,6 +58,9 @@ function VirtualRows<T extends { id: string }>({ rows, stacked, hasControls, chi
       while (index >= 0 && index < range.count && hasControls && !hasControls(rows[index])) index += step;
       if (index >= 0 && index < range.count) retained.add(index);
     };
+    // Tab and Shift+Tab from outside the table enter at its first and last control, wherever the page is scrolled.
+    retainNearest(0, 1);
+    retainNearest(range.count - 1, -1);
     if (hasControls && indexes.length > 0) {
       retainNearest(indexes[0] - 1, -1);
       retainNearest(indexes[indexes.length - 1] + 1, 1);

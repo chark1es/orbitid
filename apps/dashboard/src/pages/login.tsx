@@ -22,7 +22,7 @@ export default function LoginPage() {
   const [retrying, setRetrying] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const [form, setForm] = useState<AccountForm>("sign-in");
-  const from = useRef(location.state.from).current;
+  const { from } = location.state;
   const target = from && /^\/(?![\\/])/.test(from) ? from : "/";
   const entering = useRef(false);
   const enter = useCallback(() => {

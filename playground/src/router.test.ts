@@ -11,10 +11,13 @@ it("matches paths case-sensitively, like the pages' active links and guards", ()
   expect(router.getMatchedRoutes("/SIGN-IN")[2]).toBeUndefined();
 });
 
-it("keeps repeated search parameters", () => {
+it("keeps repeated search parameters and their order", () => {
   const { parseSearch, stringifySearch } = getRouter().options;
-  expect(stringifySearch(parseSearch("?tag=a&tag=b&page=1&empty="))).toBe("?tag=a&tag=b&page=1&empty=");
-  expect(parseSearch("?query=123&flag=true")).toEqual({ query: "123", flag: "true" });
+  for (const search of ["?tag=a&tag=b&page=1&empty=", "?scope=user&tab=demo&scope=org", "?__proto__=x&q=a%20b", ""]) {
+    expect(stringifySearch(parseSearch(search))).toBe(search);
+  }
+  expect(stringifySearch({ ...parseSearch("?b=2&a=1&b=3"), a: "4" })).toBe("?b=2&b=3&a=4");
+  expect({ ...parseSearch("?query=123&flag=true") }).toEqual({ query: "123", flag: "true" });
 });
 
 describe("opening a page in the browser", () => {

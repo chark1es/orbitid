@@ -9,7 +9,7 @@ import {
   type OrbitIDProviderProps,
 } from "@orbitid/react";
 import type { InitialAuthState } from "./auth-state";
-import { getPublicEnv } from "./public-env";
+import { ENV_KEYS, frontendApiFromPublishableKey, getPublicEnv, readPublicEnv } from "./public-env";
 
 export type ClientOrbitIDProviderProps = Omit<
   OrbitIDProviderProps,
@@ -78,6 +78,8 @@ export function ClientOrbitIDProvider({
   const router = useRouter();
   const env = getPublicEnv({ publishableKey, apiUrl, signInUrl, signUpUrl, afterSignInUrl, afterSignUpUrl });
 
+  const apiOverride = apiUrl ?? readPublicEnv(ENV_KEYS.apiUrl);
+
   const push = React.useCallback((href: string) => router.navigate({ href }), [router]);
   const replace = React.useCallback((href: string) => router.navigate({ href, replace: true }), [router]);
   const routerPush = rest.routerPush ?? push;
@@ -86,7 +88,10 @@ export function ClientOrbitIDProvider({
   // Never populate that browser singleton during SSR.
   const orbit = rest.orbit ?? (typeof window !== "undefined" && env.publishableKey
     ? getOrbitIDInstance(env.publishableKey, {
-        frontendApi: env.apiUrl,
+        // Without an override the SDK reads the URL from the key itself, and reports a malformed one.
+        frontendApi: apiOverride,
+        // Tokens name the instance in the key, whichever URL requests go through.
+        issuer: apiOverride ? frontendApiFromPublishableKey(env.publishableKey) ?? undefined : undefined,
         signInUrl: env.signInUrl,
         signUpUrl: env.signUpUrl,
         userProfileUrl: rest.userProfileUrl,

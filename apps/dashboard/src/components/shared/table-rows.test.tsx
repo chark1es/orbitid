@@ -46,7 +46,9 @@ describe.each([true, false])("virtual tables (ruled=%s)", (ruled) => {
 
       rerender(<Example ruled={ruled} large />);
       expect(container.querySelectorAll("[data-index]").length).toBeLessThan(50);
-      expect(screen.queryByText("Key 999")).toBeNull();
+      expect(screen.queryByText("Key 500")).toBeNull();
+      // The ends stay, so Tab enters the table at its first or last control.
+      expect(screen.getByText("Revoke 999")).toBeTruthy();
       if (stacked) {
         expect(container.querySelector("td, tr, table")).toBeNull();
         expect(screen.getByText("Detail 0").className).not.toContain("hidden");
@@ -67,7 +69,8 @@ describe.each([true, false])("virtual tables (ruled=%s)", (ruled) => {
       expect(document.activeElement).toBe(button);
       expect(screen.getByText("Revoke 1")).toBeTruthy();
       act(() => button.blur());
-      await waitFor(() => expect(screen.queryByText("Key 0")).toBeNull());
+      await waitFor(() => expect(screen.queryByText("Key 1")).toBeNull());
+      expect(screen.getByText("Revoke 0")).toBeTruthy();
     } finally {
       vi.unstubAllGlobals();
     }
@@ -87,8 +90,8 @@ it("keeps the next usable control in reach across rows that have none", () => {
   }
   const { container } = render(<Sparse />);
   const enabled = () => [...container.querySelectorAll("button:enabled")].map((button) => button.textContent);
-  expect(enabled()).toEqual(["Revoke 0", "Revoke 100"]);
+  expect(enabled()).toEqual(["Revoke 0", "Revoke 100", "Revoke 900"]);
   act(() => screen.getByText("Revoke 100").focus());
-  expect(enabled()).toEqual(["Revoke 0", "Revoke 100", "Revoke 200"]);
+  expect(enabled()).toEqual(["Revoke 0", "Revoke 100", "Revoke 200", "Revoke 900"]);
   expect(container.querySelectorAll("[data-index]").length).toBeLessThan(50);
 });
