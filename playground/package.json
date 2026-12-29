@@ -15,21 +15,32 @@
     "@orbitid/nextjs": "*",
     "@orbitid/react": "*",
     "@orbitid/shared": "*",
+    "@orbitid/tanstack-start": "*",
     "@orbitid/ui": "*",
+    "@tanstack/react-form": "^1.33.6",
+    "@tanstack/react-query": "^5.109.0",
+    "@tanstack/react-router": "^1.172.1",
+    "@tanstack/react-router-ssr-query": "^1.167.4",
+    "@tanstack/react-start": "^1.170.3",
     "next": "^15.0.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.0.0",
-    "@types/node": "^20",
+    "@tailwindcss/vite": "^4.0.0",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.0.0",
+    "@types/node": "^22.12.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "jsdom": "^25.0.0",
+    "nitro": "^3.0.26122300",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.6.0",
-    "vitest": "^4",
-    "jsdom": "^25.0.0",
-    "@testing-library/dom": "^10.4.2",
-    "@testing-library/react": "^16.0.0"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }
