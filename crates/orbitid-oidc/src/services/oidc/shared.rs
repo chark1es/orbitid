@@ -124,6 +124,9 @@ impl IntoResponse for OAuthError {
         )
             .into_response();
         let challenge = match (self.status, self.error.as_str()) {
+            (StatusCode::FORBIDDEN, "insufficient_scope") => {
+                Some(r#"Bearer error="insufficient_scope", scope="openid""#.to_owned())
+            }
             (StatusCode::UNAUTHORIZED, "invalid_client") => Some(format!(
                 "Basic realm=\"orbitid\", error=\"invalid_client\", error_description=\"{}\"",
                 escape_quotes(&self.description)

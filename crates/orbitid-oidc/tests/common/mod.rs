@@ -114,6 +114,8 @@ impl Harness {
     pub async fn create_app(&self, overrides: Value) -> Value {
         let mut body = json!({
             "name": "Test App",
+            // Existing fixtures exercise confidential clients with optional PKCE.
+            "pkce_required": false,
             "redirect_uris": [REDIRECT_URI],
             "consent_screen_enabled": false,
             "scopes": "openid profile email phone groups organizations offline_access",

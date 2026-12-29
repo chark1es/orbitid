@@ -63,6 +63,7 @@ async fn concurrent_duplicate_blocks_and_reuses_the_winners_successor() {
     let (application, _) = create_application(
         h.state(),
         CreateApplicationInput {
+            pkce_required: Some(false),
             name: "Rotation".into(),
             redirect_uris: Some(vec![REDIRECT_URI.into()]),
             scopes: Some("openid profile offline_access".into()),
@@ -187,6 +188,7 @@ async fn a_family_revoked_during_rotation_gets_no_successor() {
     let (application, _) = create_application(
         h.state(),
         CreateApplicationInput {
+            pkce_required: Some(false),
             name: "Revoked family".into(),
             redirect_uris: Some(vec![REDIRECT_URI.into()]),
             scopes: Some("openid offline_access".into()),

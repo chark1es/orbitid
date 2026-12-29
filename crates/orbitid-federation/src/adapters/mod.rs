@@ -63,10 +63,31 @@ mod tests {
 
     #[test]
     fn built_in_pkce_support() {
-        for key in ["google", "github", "microsoft", "twitter", "x", "line"] {
+        for key in [
+            "google",
+            "github",
+            "microsoft",
+            "twitter",
+            "x",
+            "line",
+            "discord",
+            "twitch",
+            "linear",
+        ] {
             assert!(BuiltInProvider::from_key(key).unwrap().pkce, "{key}");
         }
-        for key in ["gitlab", "discord", "facebook", "slack", "bitbucket"] {
+        for key in [
+            "gitlab",
+            "facebook",
+            "slack",
+            "spotify",
+            "bitbucket",
+            "dropbox",
+            "notion",
+            "box",
+            "coinbase",
+            "atlassian",
+        ] {
             assert!(!BuiltInProvider::from_key(key).unwrap().pkce, "{key}");
         }
     }

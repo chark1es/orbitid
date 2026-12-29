@@ -64,6 +64,9 @@ export function useOAuthApps() {
       postLogoutRedirectUris: application.post_logout_redirect_uris?.length ? application.post_logout_redirect_uris : [""],
       scopes: application.scopes,
       publicClient: application.public,
+      applicationType: application.application_type ?? undefined,
+      legacyUserInfo: application.userinfo_requires_openid === false,
+      requireOpenid: application.userinfo_requires_openid ?? false,
       pkceRequired: application.pkce_required,
       consentScreenEnabled: application.consent_screen_enabled,
       accessTokenLifetimeSeconds: application.access_token_lifetime_seconds,
@@ -83,10 +86,10 @@ export function useOAuthApps() {
   const formErrors: string[] = [];
   if (!form.name.trim()) formErrors.push("Application name is required.");
   if (uris.length === 0) formErrors.push("Add at least one redirect URI.");
-  if (uris.some((uri) => !isRedirectUri(uri)))
-    formErrors.push("Every redirect URI must be an absolute URL, like https://app.example.com/callback or myapp://callback, with no #fragment.");
-  if (logoutUris.some((uri) => !isRedirectUri(uri)))
-    formErrors.push("Every post-logout redirect URI must be an absolute URL, like https://app.example.com/signed-out or myapp://signed-out, with no #fragment.");
+  if (uris.some((uri) => !isRedirectUri(uri, form.applicationType)))
+    formErrors.push("Every redirect URI must be an absolute URL, like https://app.example.com/callback or com.example.app:/callback, with no #fragment.");
+  if (logoutUris.some((uri) => !isRedirectUri(uri, form.applicationType)))
+    formErrors.push("Every post-logout redirect URI must be an absolute URL, like https://app.example.com/signed-out or com.example.app:/signed-out, with no #fragment.");
   if (form.publicClient && !form.pkceRequired) formErrors.push("Public clients must require PKCE (S256).");
   if (!form.scopes.trim()) formErrors.push("At least one scope is required.");
   const billingError = billingPortalUrlError(form.billingPortalUrl);
@@ -127,7 +130,9 @@ export function useOAuthApps() {
         id_token_lifetime_seconds: form.idTokenLifetimeSeconds,
         groups_claim: form.groupsClaim,
       };
+      if (form.applicationType) body.application_type = form.applicationType;
       if (!form.id) body.public = form.publicClient;
+      else if (form.requireOpenid) body.userinfo_requires_openid = true;
       // Send the owner only when the operator chose one or changed it (`null` makes it instance-wide), so saving
       // other fields never overwrites an owner someone else changed meanwhile.
       if (form.organizationId !== form.originalOrganizationId) body.organization_id = form.organizationId || null;

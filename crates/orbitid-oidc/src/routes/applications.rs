@@ -123,6 +123,52 @@ fn redirect_uri_problem(value: &str) -> Option<&'static str> {
     None
 }
 
+// RFC 8252 §7.1 private-use schemes are based on a reversed domain
+// controlled by the app publisher. Ownership is checked at registration by the operator.
+fn check_application_type(
+    kind: &str,
+    redirects: &[String],
+    logout: &[String],
+) -> Result<(), OrbitError> {
+    if !matches!(kind, "native" | "web") {
+        return Err(unprocessable("application_type", "Expected web or native"));
+    }
+    for (param, values) in [
+        ("redirect_uris", redirects),
+        ("post_logout_redirect_uris", logout),
+    ] {
+        for value in values {
+            let Ok(url) = url::Url::parse(value) else {
+                return Err(unprocessable(param, "Invalid redirect URI"));
+            };
+            let scheme = url.scheme();
+            if matches!(scheme, "https" | "http") {
+                continue;
+            }
+            if kind != "native"
+                || !scheme.contains('.')
+                || !scheme.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+                || url.has_authority()
+                || !url.path().starts_with('/')
+            {
+                return Err(unprocessable(
+                    param,
+                    "Use a web URL or a native redirect such as com.example.app:/callback",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_lifetime(value: Option<i64>, bounds: (i64, i64), param: &str) -> Result<(), OrbitError> {
     if let Some(value) = value {
         if value < bounds.0 || value > bounds.1 {
@@ -186,6 +232,7 @@ struct CreateApplicationBody {
     consent_screen_enabled: Option<bool>,
     #[serde(default)]
     pkce_required: Option<bool>,
+    application_type: Option<String>,
     #[serde(default)]
     access_token_lifetime_seconds: Option<i64>,
     #[serde(default)]
@@ -207,6 +254,13 @@ async fn create(
     OrbitJson(body): OrbitJson<CreateApplicationBody>,
 ) -> Result<Response, OrbitError> {
     check_name(&body.name)?;
+    check_application_type(
+        body.application_type.as_deref().unwrap_or("web"),
+        body.redirect_uris.as_deref().unwrap_or_default(),
+        body.post_logout_redirect_uris
+            .as_deref()
+            .unwrap_or_default(),
+    )?;
     check_urls(body.redirect_uris.as_ref(), "redirect_uris")?;
     check_urls(
         body.post_logout_redirect_uris.as_ref(),
@@ -247,6 +301,7 @@ async fn create(
             is_public: body.public,
             consent_screen_enabled: body.consent_screen_enabled,
             pkce_required: body.pkce_required,
+            application_type: body.application_type,
             access_token_lifetime_seconds: body.access_token_lifetime_seconds,
             refresh_token_lifetime_seconds: body.refresh_token_lifetime_seconds,
             id_token_lifetime_seconds: body.id_token_lifetime_seconds,
@@ -306,6 +361,7 @@ async fn detail(
 
 #[derive(Debug, Default, Deserialize)]
 struct UpdateApplicationBody {
+    userinfo_requires_openid: Option<bool>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -318,6 +374,7 @@ struct UpdateApplicationBody {
     consent_screen_enabled: Option<bool>,
     #[serde(default)]
     pkce_required: Option<bool>,
+    application_type: Option<String>,
     #[serde(default)]
     access_token_lifetime_seconds: Option<i64>,
     #[serde(default)]
@@ -340,7 +397,52 @@ async fn update(
     OrbitJson(body): OrbitJson<UpdateApplicationBody>,
 ) -> Result<Response, OrbitError> {
     let row = require_application(&state, &id).await?;
+    if body.userinfo_requires_openid == Some(false) && row.userinfo_requires_openid {
+        return Err(unprocessable(
+            "userinfo_requires_openid",
+            "UserInfo scope enforcement cannot be disabled",
+        ));
+    }
+    if body.application_type.is_some()
+        || body.redirect_uris.is_some()
+        || body.post_logout_redirect_uris.is_some()
+    {
+        if let Some(kind) = body
+            .application_type
+            .as_deref()
+            .or(row.application_type.as_deref())
+        {
+            check_application_type(
+                kind,
+                body.redirect_uris
+                    .as_deref()
+                    .unwrap_or(&row.redirect_uris.0),
+                body.post_logout_redirect_uris
+                    .as_deref()
+                    .unwrap_or(&row.post_logout_redirect_uris.0),
+            )?;
+        } else {
+            // Edits to a grandfathered registration still validate newly added destinations.
+            for (values, previous) in [
+                (body.redirect_uris.as_ref(), &row.redirect_uris.0),
+                (
+                    body.post_logout_redirect_uris.as_ref(),
+                    &row.post_logout_redirect_uris.0,
+                ),
+            ] {
+                for uri in values
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| !previous.contains(v))
+                {
+                    check_application_type("web", std::slice::from_ref(uri), &[])?;
+                }
+            }
+        }
+    }
     let empty = body.name.is_none()
+        && body.application_type.is_none()
+        && body.userinfo_requires_openid.is_none()
         && body.redirect_uris.is_none()
         && body.post_logout_redirect_uris.is_none()
         && body.scopes.is_none()
@@ -399,12 +501,14 @@ async fn update(
         &state,
         &row,
         UpdateApplicationInput {
+            userinfo_requires_openid: body.userinfo_requires_openid,
             name: body.name,
             redirect_uris: body.redirect_uris,
             post_logout_redirect_uris: body.post_logout_redirect_uris,
             scopes: body.scopes,
             consent_screen_enabled: body.consent_screen_enabled,
             pkce_required: body.pkce_required,
+            application_type: body.application_type,
             access_token_lifetime_seconds: body.access_token_lifetime_seconds,
             refresh_token_lifetime_seconds: body.refresh_token_lifetime_seconds,
             id_token_lifetime_seconds: body.id_token_lifetime_seconds,

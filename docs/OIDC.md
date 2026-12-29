@@ -19,7 +19,7 @@ The provider exposes the following client contract.
 | Signing | RS256 with a `kid`; every published key has `use: "sig"` and `alg: "RS256"` |
 | `sub` | The stable, opaque OrbitID user id (`user_…`); it never changes for an account |
 | Token endpoint auth | `client_secret_basic`, `client_secret_post`, and `none` for public clients with PKCE |
-| PKCE | `S256`; optional for confidential clients, mandatory for public clients and apps with "Require PKCE" |
+| PKCE | `S256` by default on new apps and mandatory for public clients |
 | Access tokens | Opaque by default; RS256 JWT when `oidcProvider.accessTokenFormat` is `jwt` |
 | Refresh tokens | Rotating, single-family, with optional retries for confidential clients |
 | Errors | OAuth `{ "error", "error_description" }` bodies with standard HTTP status codes |
@@ -62,7 +62,7 @@ curl -X POST http://localhost:4000/v1/oauth_applications \
     "post_logout_redirect_uris": ["https://grafana.example.com/login"],
     "scopes": "openid profile email groups offline_access",
     "public": false,
-    "pkce_required": false,
+    "pkce_required": true,
     "groups_claim": "all",
     "access_token_lifetime_seconds": 3600,
     "refresh_token_lifetime_seconds": 2592000,
@@ -76,12 +76,14 @@ secret immediately. The dashboard shows the same response and keeps the secret w
 
 | Field | Meaning |
 |---|---|
-| `redirect_uris` | Exact match only. A request for any other URI is rejected before the user sees anything. Register HTTPS URLs or a custom scheme such as `myapp://callback` for native apps (RFC 8252 §7.1). New registrations and changes reject embedded credentials and restrict HTTP to loopback. Migrate existing non-loopback HTTP entries to HTTPS. `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` and `about:` URLs and URIs with a `#fragment` are refused. Loopback (`http://localhost`, `http://127.0.0.1`, `http://[::1]`) supports dynamic ports for native clients. Register a portless URI and require PKCE to opt in. A registered port stays fixed, and all other URI components must match exactly. |
+| `application_type` | Defaults to `web`. Choose `native` for installed apps. Older unclassified apps keep their loopback behavior until classified. |
+| `redirect_uris` | Exact match. Use HTTPS, or HTTP on loopback. Only native apps can register a private scheme such as `com.example.app:/callback`. Check that the publisher controls the corresponding domain. Port variation is limited to PKCE-protected native or unclassified loopback callbacks. |
 | `post_logout_redirect_uris` | Exact match for RP-initiated logout. An unregistered value is refused, not redirected. |
 | `scopes` | The **allowlist** this application may request (space separated). `openid` is always allowed; every other scope — including the standard `profile`, `email`, `phone`, `groups`, `organizations` and `offline_access` — must be listed here or it is refused with `invalid_scope`. New applications default to `openid profile email`; add `groups`/`organizations`/`offline_access` only when the integration needs them. |
 | `public` | A browser/mobile client without a secret. PKCE is then mandatory. |
-| `pkce_required` | Requires PKCE (S256) for a confidential client. **Off by default** so Tinyauth, Authentik sources, oauth2-proxy and similar clients that send no challenge work unchanged. |
-| `consent_screen_enabled` | Shows the consent screen the first time a user authorizes the app: the signed-in account, with **Not you?** to sign out and continue as someone else, and what the app will be able to read. **On by default.** Turn it off only for first-party/trusted apps to skip consent entirely. |
+| `pkce_required` | Defaults to true. For a confidential client that cannot use S256, explicitly set false. Existing values are preserved. |
+| `userinfo_requires_openid` | New registrations require `openid` for UserInfo. For upgraded applications, inventory OAuth-only callers, move them to introspection or request `openid`, then enable this flag. This change is one-way. |
+| `consent_screen_enabled` | Requests consent for new scopes and every offline grant. Disable only for trusted apps where the operator approves all allowed scopes, including any explicit `offline_access` permission. `prompt=consent` always prompts. |
 | `groups_claim` | `none`, `organizations` (org slugs), `roles` (org and instance role keys) or `all` (the union). New applications default to `none` (no claim); applications created before this release keep `all`, and the upgrade migration records the base scopes they already used. |
 | `*_token_lifetime_seconds` | Per-application lifetimes. Access/ID: 60–86400; refresh: 60–31536000. Access tokens default to **300 s** (5 minutes) for new applications; set a longer value explicitly. |
 
@@ -107,7 +109,7 @@ and `Retry-After`, and configure trusted proxy addresses before rollout. Device 
 | `GET /oauth/jwks` | Public signing keys (RS256, `kid`, `use: sig`) |
 | `GET`/`POST /oauth/authorize` | Authorization code flow (login + consent); `response_mode=query` or `form_post` |
 | `POST /oauth/token` | `authorization_code`, `refresh_token`, and `urn:ietf:params:oauth:grant-type:device_code` |
-| `GET`/`POST /oauth/userinfo` | Claims for an access token (Bearer header or POST form field `access_token`) |
+| `GET`/`POST /oauth/userinfo` | Requires an access token with `openid` except during legacy migration. Use either Bearer or the POST form field `access_token`. |
 | `POST /oauth/introspect` | RFC 7662 token introspection (confidential clients) |
 | `POST /oauth/revoke` | RFC 7009 token revocation |
 | `GET`/`POST /oauth/end_session` | RP-initiated logout (`id_token_hint`, `post_logout_redirect_uri`, `state`) |
@@ -469,3 +471,17 @@ error envelope. `invalid_client` also sets `WWW-Authenticate: Basic realm="orbit
 - The device verification page is rendered by the server under
   `default-src 'none'; script-src 'self'; style-src 'self'; frame-ancestors 'none'`, with no inline script or
   style. Every interpolated value — application name, scopes, codes — is HTML-escaped.
+
+### Upstream login providers
+
+The confidential adapters for [Discord](https://docs.discord.com/developers/topics/oauth2),
+[Twitch](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/) and
+[Linear](https://linear.app/developers/oauth-2-0-authentication) now send S256 and the corresponding verifier.
+Existing upstream client authentication is unchanged. Test the registered redirect and login before rollout.
+
+The following provider exceptions remain pending verification with confidential registrations.
+[GitLab](https://docs.gitlab.com/api/oauth2/), [Spotify](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow)
+and [Dropbox](https://developers.dropbox.com/oauth-guide) describe PKCE flows without a client secret.
+[Slack's OAuth PKCE setting](https://docs.slack.dev/changelog/2026/03/30/pkce/) does not establish support for
+the OpenID Connect endpoint used here. For Facebook, Bitbucket Cloud, Notion, Box, Coinbase and Atlassian,
+confirm S256 and the existing token authentication method together before switching each adapter.

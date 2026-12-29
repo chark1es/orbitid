@@ -383,9 +383,13 @@ async fn authorize(
         ));
     }
 
+    // Stored consent alone does not authorize a new offline grant (Core §11).
+    // Only explicitly trusted apps with offline_access on their allowlist
+    // have an operator-approved exception. prompt=consent always wins.
+    let offline = scopes.iter().any(|s| s == "offline_access");
     let needs_consent = has_prompt("consent")
         || (app_row.consent_screen_enabled
-            && !has_consent(&state, &app_row.id, &user_id, &scopes).await?);
+            && (offline || !has_consent(&state, &app_row.id, &user_id, &scopes).await?));
     if needs_consent && has_prompt("none") {
         return Ok(fail(
             "consent_required",

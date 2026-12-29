@@ -16,6 +16,8 @@ pub struct UpdateApplicationInput {
     pub scopes: Option<String>,
     pub consent_screen_enabled: Option<bool>,
     pub pkce_required: Option<bool>,
+    pub application_type: Option<String>,
+    pub userinfo_requires_openid: Option<bool>,
     pub access_token_lifetime_seconds: Option<i64>,
     pub refresh_token_lifetime_seconds: Option<i64>,
     pub id_token_lifetime_seconds: Option<i64>,
@@ -74,16 +76,20 @@ pub async fn update_application_with_effects(
     let consent = patch
         .consent_screen_enabled
         .unwrap_or(row.consent_screen_enabled);
-    let pkce = match patch.pkce_required {
-        Some(value) => {
-            if row.is_public {
-                true
-            } else {
-                value
+    let application_type = patch
+        .application_type
+        .or_else(|| row.application_type.clone());
+    let pkce = application_type.as_deref() == Some("native")
+        || match patch.pkce_required {
+            Some(value) => {
+                if row.is_public {
+                    true
+                } else {
+                    value
+                }
             }
-        }
-        None => row.pkce_required,
-    };
+            None => row.pkce_required,
+        };
     let access = patch
         .access_token_lifetime_seconds
         .map(|value| clamp_lifetime(value, LIFETIME_BOUNDS_ACCESS))
@@ -127,7 +133,8 @@ pub async fn update_application_with_effects(
              access_token_lifetime_seconds = $8, refresh_token_lifetime_seconds = $9, \
              id_token_lifetime_seconds = $10, groups_claim = $11, organization_id = $12, \
              updated_at = $13, \
-             billing_portal_url = CASE WHEN $14 THEN $15 ELSE billing_portal_url END \
+             billing_portal_url = CASE WHEN $14 THEN $15 ELSE billing_portal_url END, \
+             application_type = $16, userinfo_requires_openid = userinfo_requires_openid OR $17 \
              WHERE id = $1 RETURNING *",
         )
         .bind(&row.id)
@@ -145,6 +152,8 @@ pub async fn update_application_with_effects(
         .bind(now)
         .bind(patch.billing_portal_url.is_some())
         .bind(patch.billing_portal_url.clone().flatten())
+        .bind(&application_type)
+        .bind(patch.userinfo_requires_openid.unwrap_or(false))
         .fetch_one(&mut *tx)
         .await?;
         let mut effects = ApplicationUpdateEffects::default();

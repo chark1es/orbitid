@@ -35,6 +35,8 @@ pub fn serialize_application(
         scopes: row.scopes.clone(),
         consent_screen_enabled: row.consent_screen_enabled,
         pkce_required: row.pkce_required,
+        application_type: row.application_type.clone(),
+        userinfo_requires_openid: row.userinfo_requires_openid,
         access_token_lifetime_seconds: row.access_token_lifetime_seconds,
         refresh_token_lifetime_seconds: row.refresh_token_lifetime_seconds,
         id_token_lifetime_seconds: row.id_token_lifetime_seconds,
@@ -91,6 +93,7 @@ pub struct CreateApplicationInput {
     pub is_public: Option<bool>,
     pub consent_screen_enabled: Option<bool>,
     pub pkce_required: Option<bool>,
+    pub application_type: Option<String>,
     pub access_token_lifetime_seconds: Option<i64>,
     pub refresh_token_lifetime_seconds: Option<i64>,
     pub id_token_lifetime_seconds: Option<i64>,
@@ -135,13 +138,11 @@ pub async fn create_application(
             .scopes
             .unwrap_or_else(|| DEFAULT_OAUTH_APPLICATION_SCOPES.to_string()),
         consent_screen_enabled: input.consent_screen_enabled.unwrap_or(true),
-        // Public clients are always PKCE-bound; confidential clients stay
-        // interop-friendly unless opted in.
-        pkce_required: if is_public {
-            true
-        } else {
-            input.pkce_required.unwrap_or(false)
-        },
+        pkce_required: is_public
+            || input.application_type.as_deref() == Some("native")
+            || input.pkce_required.unwrap_or(true),
+        application_type: Some(input.application_type.unwrap_or_else(|| "web".to_owned())),
+        userinfo_requires_openid: true,
         access_token_lifetime_seconds: clamp_lifetime(
             input
                 .access_token_lifetime_seconds
@@ -210,8 +211,8 @@ pub(super) async fn insert_application_on(
         "INSERT INTO oauth_applications (id, name, client_id, client_secret_hash, is_public, \
          redirect_uris, post_logout_redirect_uris, scopes, consent_screen_enabled, pkce_required, \
          access_token_lifetime_seconds, refresh_token_lifetime_seconds, id_token_lifetime_seconds, \
-         groups_claim, organization_id, created_at, updated_at, billing_portal_url) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)",
+         groups_claim, organization_id, created_at, updated_at, billing_portal_url, application_type, userinfo_requires_openid) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)",
     )
     .bind(&row.id)
     .bind(&row.name)
@@ -231,6 +232,8 @@ pub(super) async fn insert_application_on(
     .bind(row.created_at)
     .bind(row.updated_at)
     .bind(&row.billing_portal_url)
+    .bind(&row.application_type)
+    .bind(row.userinfo_requires_openid)
     .execute(&mut *conn)
     .await?;
     Ok(())

@@ -14,6 +14,9 @@ export interface AppForm {
   postLogoutRedirectUris: string[];
   scopes: string;
   publicClient: boolean;
+  applicationType?: "web" | "native";
+  requireOpenid: boolean;
+  legacyUserInfo?: boolean;
   pkceRequired: boolean;
   consentScreenEnabled: boolean;
   accessTokenLifetimeSeconds: number;
@@ -40,7 +43,9 @@ export const EMPTY_FORM: AppForm = {
   scopes: DEFAULT_OAUTH_APPLICATION_SCOPES,
   // Most self-hosted integrations (Tinyauth, Authentik, Grafana, oauth2-proxy…) are confidential clients.
   publicClient: false,
-  pkceRequired: false,
+  applicationType: "web",
+  requireOpenid: true,
+  pkceRequired: true,
   consentScreenEnabled: true,
   accessTokenLifetimeSeconds: DEFAULT_OIDC_ACCESS_TOKEN_LIFETIME_SECONDS,
   refreshTokenLifetimeSeconds: 2_592_000,
@@ -73,17 +78,21 @@ export function uniqueScopes(scopes: string): string[] {
 const UNSAFE_REDIRECT_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:", "about:"]);
 
 /**
- * A redirect URI is any absolute URL: http(s), or a custom scheme such as `myapp://callback` for native apps
+ * A redirect URI is any absolute URL: http(s), or a custom scheme such as `com.example.app:/callback` for native apps
  * (RFC 8252 §7.1). It must not carry a fragment (RFC 6749 §3.1.2).
  */
-export function isRedirectUri(value: string): boolean {
+export function isRedirectUri(value: string, applicationType?: "web" | "native"): boolean {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
     return false;
   }
-  return !UNSAFE_REDIRECT_SCHEMES.has(url.protocol) && !value.includes("#");
+  if (url.username || url.password || value.includes("#") || UNSAFE_REDIRECT_SCHEMES.has(url.protocol)) return false;
+  if (url.protocol === "https:") return true;
+  if (url.protocol === "http:") return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (!applicationType) return true; // Existing registrations may predate classification.
+  return applicationType === "native" && /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+:\/(?!\/)/i.test(value);
 }
 
 export const LIFETIME_LIMITS = {

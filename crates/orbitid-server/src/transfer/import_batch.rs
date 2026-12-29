@@ -112,6 +112,10 @@ fn insert_statement(
     let values = columns
         .iter()
         .map(|column| match &column.default {
+            // An absent flag in an older export is equivalent to a pre-0025 row.
+            _ if table == "oauth_applications" && column.name == "userinfo_requires_openid" => {
+                "COALESCE(r.userinfo_requires_openid, false)".into()
+            }
             Some(default) => format!("COALESCE(r.\"{}\", {default})", quote(&column.name)),
             None => format!("r.\"{}\"", quote(&column.name)),
         })

@@ -176,7 +176,8 @@ pub fn assert_redirect_uri(
     // Native registrations opt into a dynamic port with a portless
     // loopback URI and mandatory PKCE. A registered port stays exact.
     if registered.iter().any(|uri| uri == redirect_uri)
-        || ((app.is_public || app.pkce_required)
+        || (app.application_type.as_deref() != Some("web")
+            && (app.is_public || app.pkce_required)
             && registered
                 .iter()
                 .any(|uri| loopback_redirect_match(uri, redirect_uri)))

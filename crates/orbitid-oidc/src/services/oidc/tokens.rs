@@ -397,6 +397,13 @@ pub async fn access_grant_from_token(
         .filter(|found| found.grant.kind == "access" && is_grant_live(&found.grant, now()))
         .ok_or_else(invalid)?;
     let row = found.grant;
+    if found.userinfo_requires_openid && !parse_scopes(&row.scopes).iter().any(|s| s == "openid") {
+        return Err(OAuthError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "insufficient_scope",
+            "UserInfo requires the openid scope",
+        ));
+    }
     if !token.starts_with("oat_") {
         // JWT access tokens are recorded, so revocation still wins over an
         // offline-valid signature.

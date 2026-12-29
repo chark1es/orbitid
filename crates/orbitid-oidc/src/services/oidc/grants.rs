@@ -25,6 +25,7 @@ pub struct GrantWithApplication {
     pub grant: OauthGrantRow,
     /// The application's `client_id` (the audience of a JWT access token).
     pub application_client_id: String,
+    pub userinfo_requires_openid: bool,
     /// The application's owning organization; `None` is instance-wide.
     pub application_organization_id: Option<String>,
 }
@@ -36,7 +37,7 @@ pub async fn find_grant_with_application_by_token(
     token: &str,
 ) -> Result<Option<GrantWithApplication>> {
     Ok(sqlx::query_as::<_, GrantWithApplication>(
-        "SELECT g.*, a.client_id AS application_client_id, \
+        "SELECT g.*, a.client_id AS application_client_id, a.userinfo_requires_openid, \
          a.organization_id AS application_organization_id \
          FROM oauth_grants g JOIN oauth_applications a ON a.id = g.application_id \
          WHERE g.token_hash = $1",

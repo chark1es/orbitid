@@ -9,7 +9,7 @@ use serde_json::json;
 
 use common::{
     authorize, basic, challenge_for, code_flow, decode_claims, harness, insert_user, location,
-    pkce_verifier, send, settings, REDIRECT_URI,
+    pkce_verifier, query_of, send, settings, REDIRECT_URI,
 };
 
 #[tokio::test]
@@ -363,6 +363,7 @@ async fn loopback_ports_are_tolerated_but_host_and_path_are_not() {
     let app = h
         .create_app(json!({
             "name": "Native",
+            "application_type": "native",
             "redirect_uris": ["http://127.0.0.1/callback"],
             "pkce_required": true,
         }))
@@ -842,12 +843,14 @@ async fn unsupported_response_modes_are_rejected_before_issuing_codes() {
     let h = harness().await;
     let browser = insert_user(&h, "mode@example.com").await;
     let app = h
-        .create_app(json!({"redirect_uris":["myapp://callback"]}))
+        .create_app(
+            json!({"application_type":"native","redirect_uris":["com.example.app:/callback"]}),
+        )
         .await;
     let id = app["client_id"].as_str().unwrap();
     for mode in ["fragment", "form_post"] {
         let request = format!(
-            "/oauth/authorize?response_type=code&client_id={id}&redirect_uri=myapp://callback&response_mode={mode}"
+            "/oauth/authorize?response_type=code&client_id={id}&redirect_uri=com.example.app:/callback&response_mode={mode}"
         );
         let result = browser.client.get(&request, &[]).await;
         assert_eq!(result.value()["error"], "unsupported_response_mode");
@@ -855,8 +858,10 @@ async fn unsupported_response_modes_are_rejected_before_issuing_codes() {
             .client
             .post(
                 "/oauth/consent",
-                Some(json!({"client_id":id, "redirect_uri":"myapp://callback",
-                "response_mode":mode, "approve":true})),
+                Some(
+                    json!({"client_id":id, "redirect_uri":"com.example.app:/callback",
+                "response_mode":mode, "approve":true}),
+                ),
                 &[],
             )
             .await;
@@ -931,4 +936,128 @@ async fn oauth_budgets_are_scoped_to_endpoint_and_registered_client() {
         h.form("/oauth/revoke", &[("token", "a")]).await.status,
         StatusCode::TOO_MANY_REQUESTS
     );
+}
+
+#[tokio::test]
+async fn new_registrations_require_s256_and_native_redirects_are_explicit() {
+    let h = harness().await;
+    let create = |kind: &str, redirect: &str| json!({"name":"Registered","application_type":kind,"redirect_uris":[redirect]});
+    for body in [
+        create("web", "com.example.app:/callback"),
+        create("native", "myapp://callback"),
+        create("native", "myapp:/callback"),
+        create("other", "https://example.test"),
+    ] {
+        assert_eq!(
+            h.post("/v1/oauth_applications", body).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    let native = h
+        .post(
+            "/v1/oauth_applications",
+            create("native", "com.example.app:/callback"),
+        )
+        .await
+        .value();
+    assert_eq!(native["pkce_required"], true);
+    assert_eq!(native["application_type"], "native");
+    let web = h
+        .post(
+            "/v1/oauth_applications",
+            json!({"name":"Web","redirect_uris":["http://127.0.0.1/callback"]}),
+        )
+        .await
+        .value();
+    assert_eq!(web["pkce_required"], true);
+    assert_eq!(web["application_type"], "web");
+    let base = format!(
+        "/oauth/authorize?client_id={}&response_type=code&redirect_uri=",
+        web["client_id"].as_str().unwrap()
+    );
+    let bad = h
+        .client
+        .get(&format!("{base}http://127.0.0.1:49152/callback"), &[])
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert!(!bad.headers.contains_key("location"));
+    let missing = h
+        .client
+        .get(&format!("{base}http://127.0.0.1/callback"), &[])
+        .await;
+    assert_eq!(query_of(&location(&missing))["error"], "invalid_request");
+}
+
+#[tokio::test]
+async fn userinfo_requires_openid_except_during_legacy_migration() {
+    let h = harness().await;
+    let browser = insert_user(&h, "scope@example.com").await;
+    let app = h.create_app(json!({})).await;
+    let flow = code_flow(&h, &browser, &app, "profile").await;
+    let auth = format!("Bearer {}", flow.tokens["access_token"].as_str().unwrap());
+    let denied = h
+        .client
+        .get("/oauth/userinfo", &[("authorization", &auth)])
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    assert_eq!(denied.value()["error"], "insufficient_scope");
+    assert!(denied.headers["www-authenticate"]
+        .to_str()
+        .unwrap()
+        .contains("openid"));
+    let id = app["id"].as_str().unwrap();
+    sqlx::query("UPDATE oauth_applications SET userinfo_requires_openid=false WHERE id=$1")
+        .bind(id)
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.client
+            .get("/oauth/userinfo", &[("authorization", &auth)])
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let path = format!("/v1/oauth_applications/{id}");
+    assert!(h
+        .patch(&path, json!({"userinfo_requires_openid":true}))
+        .await
+        .status
+        .is_success());
+    assert_eq!(
+        h.client
+            .get("/oauth/userinfo", &[("authorization", &auth)])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn stored_consent_does_not_silently_grant_offline_access() {
+    let h = harness().await;
+    let browser = insert_user(&h, "offline@example.com").await;
+    let app = h.create_app(json!({"consent_screen_enabled":true})).await;
+    sqlx::query("INSERT INTO oauth_consents(application_id,user_id,scopes,created_at) VALUES($1,$2,'openid offline_access',0)")
+        .bind(app["id"].as_str().unwrap()).bind(&browser.user.id).execute(&h.state().pool).await.unwrap();
+    for scope in ["openid", "openid offline_access"] {
+        let result = authorize(
+            &h,
+            &browser,
+            &[
+                ("client_id", app["client_id"].as_str().unwrap()),
+                ("redirect_uri", REDIRECT_URI),
+                ("response_type", "code"),
+                ("scope", scope),
+                ("prompt", "none"),
+            ],
+        )
+        .await;
+        if scope == "openid" {
+            assert!(result.contains_key("code"));
+        } else {
+            assert_eq!(result["error"], "consent_required");
+            assert!(!result.contains_key("code"));
+        }
+    }
 }

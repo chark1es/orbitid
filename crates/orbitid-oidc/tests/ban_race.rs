@@ -97,6 +97,7 @@ async fn application(
     create_application(
         state,
         CreateApplicationInput {
+            pkce_required: Some(false),
             name: name.into(),
             redirect_uris: Some(vec![REDIRECT_URI.into()]),
             scopes: Some("openid offline_access".into()),
