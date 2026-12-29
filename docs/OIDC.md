@@ -21,7 +21,7 @@ The provider exposes the following client contract.
 | Token endpoint auth | `client_secret_basic`, `client_secret_post`, and `none` for public clients with PKCE |
 | PKCE | `S256`; optional for confidential clients, mandatory for public clients and apps with "Require PKCE" |
 | Access tokens | Opaque by default; RS256 JWT when `oidcProvider.accessTokenFormat` is `jwt` |
-| Refresh tokens | Rotating, single-family, with a short retry grace window (see below) |
+| Refresh tokens | Rotating, single-family, with optional retries for confidential clients |
 | Errors | OAuth `{ "error", "error_description" }` bodies with standard HTTP status codes |
 
 **The issuer must match exactly.** Configure clients with the same base URL printed on the dashboard's
@@ -128,14 +128,14 @@ loser's replay revokes the family. A first exchange with no replay is unaffected
 Refresh tokens rotate on every use and are bound to a *token family*. Rotation persists the consumption time and
 the successor token id on the token that was consumed. Consuming the presented token, checking that the family is
 still live and inserting the successor + access token happen in **one transaction**, serialized against family
-revocation. A concurrent duplicate therefore waits (or retries) and sees the committed successor; it cannot
-observe a consumed token with no successor and revoke a live family, and a successor cannot be inserted into a
-family that was revoked concurrently. Reusing a rotated-out token **within the grace window**
-(`oidcProvider.refreshTokenReuseGraceSeconds`, default 30 seconds, measured from that original consumption) is
-treated as a retry of a lost response or a concurrent refresh: it returns the **same successor** refresh token
-and mints a fresh access token, without rotating again. Replaying the same old token cannot keep extending the
-window. Reuse **outside** the window is treated as theft and revokes the whole family, including its access
-tokens. Concurrent refreshes never destroy a grant on their own.
+revocation. Strict rotation is the default. Reuse, including a simultaneous refresh, revokes the entire
+family. Serialize refresh across tabs or workers. A lost response can require a new sign-in.
+
+Public clients always use strict rotation. Confidential clients can opt into retries through the instance
+setting `oidcProvider.refreshTokenReuseGraceSeconds` (0–600 seconds, default 0). Existing configured
+values continue to apply to confidential clients. During that window, a retry can receive the same live
+successor and a fresh access token. The window starts with the original consumption and does not extend.
+Reuse outside the window revokes the entire family.
 
 An access or refresh token is only usable while the browser session that authorized it is still active. Signing
 out, an operator revoke, a ban, sign-out-all, session removal or expiry revokes every code/access/refresh token
@@ -407,10 +407,10 @@ omit it, so the name is stored on the first sign-in and never overwritten with a
 | Access token | The application's `access_token_lifetime_seconds` (default 5 minutes for new applications) |
 | Refresh token | The application's `refresh_token_lifetime_seconds` (default 30 days), rotated on every use |
 | `id_token` | The application's `id_token_lifetime_seconds` (default 1 hour) |
-| Refresh retry grace | `oidcProvider.refreshTokenReuseGraceSeconds` (default 30 seconds) |
+| Refresh retry grace | `oidcProvider.refreshTokenReuseGraceSeconds` (default 0, confidential clients only) |
 | Device code | `deviceCodeLifetimeSeconds` (default 10 minutes) |
 
-The refresh-token reuse grace window is instance-wide; the three token lifetimes are per application.
+The retry window applies to confidential clients across the instance. Token lifetimes are per application.
 
 ## Client guides
 
@@ -454,12 +454,8 @@ error envelope. `invalid_client` also sets `WWW-Authenticate: Basic realm="orbit
   compared in constant time with `safeEqual`. A database dump does not hand out working tokens.
 - Public clients cannot introspect: introspection requires a confidential client. Revocation accepts a public
   client's own `client_id`, but a token belonging to another client is ignored rather than revoked.
-- Revoking a refresh token revokes its whole rotation family. Reusing a rotated-out refresh token revokes it too
-  when the retry grace window (measured from the original consumption) has passed; inside the window it is a
-  retry that returns the same successor (see above).
-- A seeded database dump does not hand out working tokens: tokens are stored as SHA-256 hashes. The one exception
-  is the successor refresh token kept **encrypted** (with `ORBITID_ENCRYPTION_KEY`) for the 30 s retry window, so
-  an idempotent retry can return the same token; it is useless without the encryption key.
+- Revoking a refresh token revokes its whole rotation family. Only confidential clients with retries enabled
+  store an encrypted successor alongside the token hash. The server checks the retry window before recovery.
 - The device page only accepts a decision posted from the instance's own origin (checked with `Origin` and
   `Sec-Fetch-Site`), so another site cannot approve a code it created for a signed-in visitor.
 - The device verification page is rendered by the server under

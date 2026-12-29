@@ -91,6 +91,7 @@ fn internal(error: OrbitError) -> OAuthError {
 async fn retry_rotated_refresh(
     state: &AppState,
     consumed: &OauthGrantRow,
+    grace_seconds: i64,
 ) -> Result<Option<RefreshRetry>> {
     let (Some(consumed_at), Some(successor_id), Some(sealed)) = (
         consumed.consumed_at,
@@ -99,11 +100,6 @@ async fn retry_rotated_refresh(
     ) else {
         return Ok(None);
     };
-    let grace_seconds = state
-        .settings
-        .get()
-        .oidc_provider
-        .refresh_token_reuse_grace_seconds;
     if grace_seconds <= 0 || now() - consumed_at > grace_seconds * 1000 {
         return Ok(None);
     }
@@ -220,10 +216,24 @@ pub async fn exchange_refresh_token(
         .filter(|row| row.kind == "refresh" && row.application_id == application.id)
         .ok_or_else(|| OAuthError::invalid_grant("Refresh token is invalid"))?;
     let family = row.family_id.clone().unwrap_or_default();
+    // A public client has no independent credential to authenticate a retry.
+    // Apply the same policy to stored predecessors and concurrent rotations.
+    let grace_seconds = if application.is_public {
+        0
+    } else {
+        state
+            .settings
+            .get()
+            .oidc_provider
+            .refresh_token_reuse_grace_seconds
+            .clamp(0, 600)
+    };
     let mut active = row.clone();
     let mut replay = None;
     if row.revoked {
-        replay = retry_rotated_refresh(state, &row).await.map_err(internal)?;
+        replay = retry_rotated_refresh(state, &row, grace_seconds)
+            .await
+            .map_err(internal)?;
         let Some(retry) = replay.as_ref() else {
             // A rotated-out token outside the grace window, or one whose family
             // is already dead: assume theft.
@@ -338,7 +348,9 @@ pub async fn exchange_refresh_token(
     if let Some(hooks) = options.hooks {
         hooks.before_consume().await;
     }
-    let sealed = encrypt(&state.env.encryption_key, &successor_token)
+    let sealed = (grace_seconds > 0)
+        .then(|| encrypt(&state.env.encryption_key, &successor_token))
+        .transpose()
         .map_err(|error| internal(OrbitError::internal(error.to_string())))?;
     let mut tx = state
         .pool
@@ -418,14 +430,13 @@ pub async fn exchange_refresh_token(
         }
     };
     if !claimed {
-        // Another request consumed this token first. That is a concurrent
-        // refresh, not necessarily theft: use the grace path, and never kill the
-        // family solely because we lost the race.
+        // Re-read after losing the race so only an eligible retry can
+        // recover the committed successor.
         let fresh = find_grant_by_id(state, &active.id)
             .await
             .map_err(internal)?;
         let retry = match fresh {
-            Some(fresh) => retry_rotated_refresh(state, &fresh)
+            Some(fresh) => retry_rotated_refresh(state, &fresh, grace_seconds)
                 .await
                 .map_err(internal)?,
             None => None,

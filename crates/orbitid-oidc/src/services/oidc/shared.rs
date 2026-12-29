@@ -63,8 +63,8 @@ pub const LIFETIME_BOUNDS_ACCESS: (i64, i64) = (60, 24 * 60 * 60);
 pub const LIFETIME_BOUNDS_REFRESH: (i64, i64) = (60, 365 * 24 * 60 * 60);
 pub const LIFETIME_BOUNDS_ID: (i64, i64) = (60, 24 * 60 * 60);
 
-/// How long a just-rotated refresh token stays usable for a retry of a lost response.
-pub const REFRESH_REUSE_GRACE_SECONDS: i64 = 30;
+/// Default retry window for confidential clients. Public clients always use zero.
+pub const REFRESH_REUSE_GRACE_SECONDS: i64 = 0;
 
 /// RFC 6749 error surfaced on OAuth endpoints (`{ error, error_description }`,
 /// never the OrbitID error envelope).

@@ -591,6 +591,11 @@ async fn jwt_access_token_refresh_preserves_the_session_binding() {
 #[tokio::test]
 async fn concurrent_refreshes_do_not_destroy_the_grant() {
     let h = harness().await;
+    common::settings(
+        &h,
+        serde_json::json!({"oidcProvider":{"refreshTokenReuseGraceSeconds":30}}),
+    )
+    .await;
     let browser = insert_user(&h, "user@example.com").await;
     let app = h.create_app(json!({})).await;
     let flow = code_flow(&h, &browser, &app, "openid email offline_access").await;

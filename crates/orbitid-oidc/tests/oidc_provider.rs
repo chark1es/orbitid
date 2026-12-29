@@ -427,6 +427,11 @@ async fn token_lifecycle_userinfo_replay_and_claims() {
 #[tokio::test]
 async fn refresh_rotates_detects_reuse_and_has_a_grace_window() {
     let h = harness().await;
+    common::settings(
+        &h,
+        serde_json::json!({"oidcProvider":{"refreshTokenReuseGraceSeconds":30}}),
+    )
+    .await;
     let browser = insert_user(&h, "user@example.com").await;
     let app = h.create_app(json!({})).await;
     let flow = code_flow(&h, &browser, &app, "openid email offline_access").await;
@@ -525,6 +530,11 @@ async fn refresh_rotates_detects_reuse_and_has_a_grace_window() {
 #[tokio::test]
 async fn refresh_scope_escalation_is_refused_and_narrowing_works() {
     let h = harness().await;
+    common::settings(
+        &h,
+        serde_json::json!({"oidcProvider":{"refreshTokenReuseGraceSeconds":30}}),
+    )
+    .await;
     let browser = insert_user(&h, "user@example.com").await;
     let app = h.create_app(json!({})).await;
     let flow = code_flow(&h, &browser, &app, "openid email offline_access").await;
