@@ -1,8 +1,6 @@
-"use client";
-
 import * as React from "react";
-import { ClientOrbitIDProvider } from "@orbitid/nextjs";
-import type { InitialAuthState } from "@orbitid/nextjs";
+import { ClientOrbitIDProvider } from "@orbitid/tanstack-start";
+import type { InitialAuthState } from "@orbitid/tanstack-start";
 import { themes, type BaseTheme } from "@orbitid/react";
 import { useTheme } from "./theme-provider";
 

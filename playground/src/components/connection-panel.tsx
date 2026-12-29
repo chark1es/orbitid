@@ -1,3 +1,4 @@
+import { useHydrated } from "@tanstack/react-router";
 import { CopyButton } from "./copy-button";
 import { StatusChip } from "./status-chip";
 import type { InstanceStatus } from "@/lib/env";
@@ -15,6 +16,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 /** Where every value came from, so the operator can tell a stale env file from a wrong server. */
 export function ConnectionPanel({ status }: { status: InstanceStatus }) {
   const health = status.health;
+  const timeZone = useHydrated() ? undefined : "UTC";
   return (
     <section aria-labelledby="connection-title" className="border">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
@@ -22,7 +24,7 @@ export function ConnectionPanel({ status }: { status: InstanceStatus }) {
           Connection
         </h2>
         <div className="flex items-center gap-4 text-xs text-muted-foreground">
-          <span>{status.publishableKey ? `Checked at ${formatClock(health.checkedAt)}` : "Not checked"}</span>
+          <span>{status.publishableKey ? `Checked at ${formatClock(health.checkedAt, timeZone)}` : "Not checked"}</span>
           {!status.publishableKey ? (
             <StatusChip kind="needs-config" label="No instance" />
           ) : health.reachable ? (
@@ -37,12 +39,12 @@ export function ConnectionPanel({ status }: { status: InstanceStatus }) {
           <div className="flex flex-wrap items-start gap-2">
             <div className="min-w-0 flex-1">
               <p className="font-data text-xs break-all text-foreground">
-                {status.publishableKey ?? "NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY is not set"}
+                {status.publishableKey ?? "VITE_ORBITID_PUBLISHABLE_KEY is not set"}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {status.publishableKey
                   ? status.publishableKeyValid
-                    ? `Read from NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY, ${status.publishableKeyEnv ?? "unknown"} key.`
+                    ? `Read from VITE_ORBITID_PUBLISHABLE_KEY, ${status.publishableKeyEnv ?? "unknown"} key.`
                     : "The value is not a valid pk_test or pk_live key."
                   : "Add it to playground/.env.local, then restart the dev server."}
               </p>
@@ -100,6 +102,11 @@ export function ConnectionPanel({ status }: { status: InstanceStatus }) {
           )}
         </Row>
       </dl>
+      {status.legacyPublicKeys?.map((key) => (
+        <p key={key} role="alert" className="text-sm text-signal">
+          Rename {key} to {key.replace("NEXT_PUBLIC_", "VITE_")} in playground/.env.local, then restart the dev server or rebuild.
+        </p>
+      ))}
       {health.keyMatches === false ? (
         <p role="alert" className="border-t px-4 py-3 text-xs text-signal">
           The server reports a different publishable key. Copy the key printed by this server into{" "}

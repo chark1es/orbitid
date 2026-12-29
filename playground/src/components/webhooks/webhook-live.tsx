@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 import { Button } from "@orbitid/ui";
 import { StatusChip } from "../status-chip";

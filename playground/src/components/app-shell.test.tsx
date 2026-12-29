@@ -13,9 +13,14 @@ vi.mock("@orbitid/react", () => ({
   UserButton: () => <button data-testid="playground-user-button">Account</button>,
 }));
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
-vi.mock("next/link", () => ({
-  default: ({ href, children, ...props }: React.ComponentProps<"a">) => (
+vi.mock("@tanstack/react-router", () => ({
+  useLocation: () => "/",
+  Link: ({
+    to: href,
+    children,
+    activeOptions: _activeOptions,
+    ...props
+  }: React.ComponentProps<"a"> & { to: string; activeOptions?: unknown }) => (
     <a href={href} {...props}>
       {children}
     </a>

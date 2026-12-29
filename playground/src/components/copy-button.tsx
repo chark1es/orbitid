@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@orbitid/ui";

@@ -1,7 +1,8 @@
 import { SetupRequired } from "./setup-required";
-import { decodeKey, readPublishableKey } from "@/lib/env";
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { shellQuery } from "@/lib/shell";
 
-/** Server guard for pages that need the browser SDK. Rendering hooks without a key throws. */
+/** Guard for pages that need the browser SDK. Rendering hooks without a key throws. */
 export function ProviderGate({
   title,
   description,
@@ -11,15 +12,16 @@ export function ProviderGate({
   description: string;
   children: React.ReactNode;
 }) {
-  if (!readPublishableKey()) {
-    return <SetupRequired title={title} description={description} missing="NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY is not set" />;
+  const { data: { status } } = useSuspenseQuery(shellQuery);
+  if (!status.publishableKey) {
+    return <SetupRequired title={title} description={description} missing="VITE_ORBITID_PUBLISHABLE_KEY is not set" />;
   }
-  if (!decodeKey()) {
+  if (!status.publishableKeyValid) {
     return (
       <SetupRequired
         title={title}
         description={description}
-        missing="NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY is not a valid pk_test or pk_live key"
+        missing="VITE_ORBITID_PUBLISHABLE_KEY is not a valid pk_test or pk_live key"
       />
     );
   }
