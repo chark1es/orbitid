@@ -1,3 +1,4 @@
+import { statusFilters } from "../lib/table-search";
 import { waitlistQuery } from "../lib/page-queries";
 import { useEffect, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
@@ -33,7 +34,7 @@ import { EmailSetupNotice } from "../components/shared/email-setup-notice";
 const STATUSES = ["all", "pending", "invited", "completed", "rejected"];
 
 export default function WaitlistPage() {
-  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: ["status"] });
+  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: statusFilters });
   const queryClient = useQueryClient();
   const [search, setSearch] = useUrlSyncedInput(table.query, table.setQuery, 300);
   const [selected, setSelected] = useState<Set<string>>(new Set());

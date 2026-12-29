@@ -37,27 +37,27 @@ function list<T>(key: string, path: string) {
   return resource<{ data: T[]; total_count: number }>([key, path], path);
 }
 
-export function usersQuery({ page, limit, query, orderBy, filter }: TableValues) {
-  const banned = filter("banned") === "true";
-  const anonymous = filter("is_anonymous");
+export function usersQuery({ page, limit, query, orderBy, filters }: TableValues) {
+  const banned = filters.banned === "true";
+  const anonymous = filters.is_anonymous;
   return list<UserJSON>("users", usersListPath({
     page, limit, query, orderBy,
     banned,
-    locked: !banned && filter("locked") === "true",
-    mfa: filter("mfa") === "true",
+    locked: !banned && filters.locked === "true",
+    mfa: filters.mfa === "true",
     isAnonymous: anonymous === "true" ? true : anonymous === "false" ? false : undefined,
-    createdAfter: filter("created_after") ? Number(filter("created_after")) : undefined,
-    createdBefore: filter("created_before") ? Number(filter("created_before")) : undefined,
+    createdAfter: filters.created_after ? Number(filters.created_after) : undefined,
+    createdBefore: filters.created_before ? Number(filters.created_before) : undefined,
   }));
 }
 
 function statusFilter(table: TableValues) {
-  const status = table.filter("status");
+  const status = table.filters.status;
   return status === "all" ? undefined : status;
 }
 
 export const sessionsQuery = (table: TableValues) => list<SessionJSON>("sessions", buildListPath("/sessions", {
-  ...table, extra: { status: statusFilter(table), user_id: table.filter("user_id") },
+  ...table, extra: { status: statusFilter(table), user_id: table.filters.user_id },
 }));
 export const invitationsQuery = (table: TableValues) => list<InvitationJSON>("invitations", buildListPath("/invitations", {
   ...table, extra: { status: statusFilter(table) },

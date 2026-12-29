@@ -1,3 +1,4 @@
+import { statusFilters } from "../lib/table-search";
 import { invitationsQuery } from "../lib/page-queries";
 import { useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
@@ -190,7 +191,7 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
 }
 
 export default function InvitationsPage() {
-  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: ["status"] });
+  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: statusFilters });
   const [search, setSearch] = useUrlSyncedInput(table.query, table.setQuery, 300);
   const [createOpen, setCreateOpen] = useState(false);
   const [revoking, setRevoking] = useState<InvitationJSON | null>(null);
