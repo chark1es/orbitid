@@ -1,11 +1,12 @@
-import { useForm } from "react-hook-form";
-import { Button, Input, cn } from "@orbitid/ui";
+import { useState } from "react";
+import { Button, cn } from "@orbitid/ui";
 import { FingerprintIcon, Loader2Icon } from "lucide-react";
 import { signUpUrlFor } from "../flow";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
-import { Field } from "../../_shared/field";
+import { AuthForm } from "../../_shared/auth-form";
+import { requiredText, useAuthForm } from "../../_shared/field";
 import { SocialButtons } from "../../_shared/social-buttons";
 import { IDENTIFIER_STRATEGIES, LastUsedBadge } from "../../_shared/last-used-badge";
 import {
@@ -23,10 +24,7 @@ export function StartStep({ flow, props }: StepProps) {
   const runtime = useAuthRuntime();
   const { environment, t, navigate, orbit } = runtime;
   const { ep, appearance } = useComponentElements();
-  const form = useForm<{ identifier: string }>({
-    defaultValues: { identifier: flow.identifierDraft },
-    mode: "onSubmit",
-  });
+  const [defaultValues] = useState({ identifier: flow.identifierDraft });
   const hasIdentifiers = environment.identifiers.length > 0;
   // Resetting a password sends a code to an email address, so it needs both a password and an email to send it to.
   const canResetPassword = environment.attributes.password.enabled && environment.attributes.email_address.enabled;
@@ -39,17 +37,16 @@ export function StartStep({ flow, props }: StepProps) {
 
   useConditionalPasskey(flow, passkeyEnabled && environment.passkey.allowAutofill);
 
-  const submit = form.handleSubmit(async (values) => {
-    if (!values.identifier.trim()) {
-      form.setError("identifier", { message: t("formFieldError__required") });
-      return;
-    }
-    flow.setIdentifierDraft(values.identifier.trim());
-    if (!hasIdentifiers) {
-      flow.go("choose-strategy");
-      return;
-    }
-    await flow.create({ identifier: values.identifier.trim() });
+  const form = useAuthForm({
+    defaultValues,
+    onSubmit: async ({ value: values }) => {
+      flow.setIdentifierDraft(values.identifier.trim());
+      if (!hasIdentifiers) {
+        flow.go("choose-strategy");
+        return;
+      }
+      await flow.create({ identifier: values.identifier.trim() });
+    },
   });
 
   const social = environment.social.length > 0 ? (
@@ -71,17 +68,13 @@ export function StartStep({ flow, props }: StepProps) {
         </>
       ) : null}
       {hasIdentifiers ? (
-        <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
-          <Field
-            control={form.control}
-            name="identifier"
-            label={identifierLabel(t, environment.identifiers)}
-            required
-            labelAccessory={identifierLastUsed ? <LastUsedBadge testId="identifier-last-used" /> : undefined}
-          >
+        <AuthForm onSubmit={form.handleSubmit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
+          <form.AppField name="identifier" validators={requiredText(t("formFieldError__required"))}>
             {(field) => (
-              <Input
-                {...field}
+              <field.TextField
+                label={identifierLabel(t, environment.identifiers)}
+                required
+                labelAccessory={identifierLastUsed ? <LastUsedBadge testId="identifier-last-used" /> : undefined}
                 type={identifierInputType(environment.identifiers)}
                 autoComplete={`${identifierAutoComplete(environment.identifiers)}${passkeyEnabled && environment.passkey.allowAutofill ? " webauthn" : ""}`}
                 placeholder={t("signIn.start.identifierPlaceholder")}
@@ -90,12 +83,12 @@ export function StartStep({ flow, props }: StepProps) {
                 {...ep("formFieldInput")}
               />
             )}
-          </Field>
+          </form.AppField>
           <Button type="submit" disabled={flow.busy} {...ep("formButtonPrimary", "w-full")}>
             {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
             {t("signIn.start.actionText")}
           </Button>
-        </form>
+        </AuthForm>
       ) : null}
       {passkeyEnabled && environment.passkey.showSignInButton ? (
         <Button

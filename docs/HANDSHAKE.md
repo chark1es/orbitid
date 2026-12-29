@@ -162,7 +162,7 @@ sent to the proxied origin instead.
 
 ## What changes for apps
 
-- **Nothing to configure in Next.js.** `orbitIdMiddleware` performs the handshake by default. Turn it
+- **Nothing to configure in Next.js or TanStack Start.** `orbitIdMiddleware` performs the handshake by default. Turn it
   off with `orbitIdMiddleware(handler, { handshake: { enabled: false } })`, set a cookie domain with
   `{ handshake: { cookieDomain: ".example.com" } }` when the SDK writes `__session` on a parent
   domain, or force `Secure` with `{ handshake: { secure: true } }` behind a TLS-terminating proxy that

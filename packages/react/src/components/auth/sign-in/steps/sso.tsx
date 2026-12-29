@@ -1,41 +1,38 @@
 import { Component, useEffect, useState, type ReactNode } from "react";
-import { useForm } from "react-hook-form";
-import { Alert, AlertDescription, AlertTitle, Button, Input, cn } from "@orbitid/ui";
+import { Alert, AlertDescription, AlertTitle, Button } from "@orbitid/ui";
 import { CheckCircle2Icon, Loader2Icon } from "lucide-react";
 import { AuthenticateWithRedirectCallback } from "../../../../control";
 import { signUpUrlFor } from "../flow";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
-import { Field } from "../../_shared/field";
+import { AuthForm } from "../../_shared/auth-form";
+import { requiredText, useAuthForm } from "../../_shared/field";
 import { LinkButton, type StepProps } from "./shared";
 
 export function EnterpriseSsoStep({ flow }: StepProps) {
   const { t } = useAuthRuntime();
   const { ep } = useComponentElements();
-  const form = useForm<{ email: string }>({
-    defaultValues: { email: flow.identifierDraft },
-    mode: "onSubmit",
-  });
+  const [defaultValues] = useState({ email: flow.identifierDraft });
 
-  const submit = form.handleSubmit(async (values) => {
-    const email = values.email.trim();
-    if (!email) {
-      form.setError("email", { message: t("formFieldError__required") });
-      return;
-    }
-    flow.setIdentifierDraft(email);
-    await flow.authenticateWithRedirect("enterprise_sso", { identifier: email });
+  const form = useAuthForm({
+    defaultValues,
+    onSubmit: async ({ value: values }) => {
+      const email = values.email.trim();
+      flow.setIdentifierDraft(email);
+      await flow.authenticateWithRedirect("enterprise_sso", { identifier: email });
+    },
   });
 
   return (
     <div className="flex flex-col gap-4">
       <FormError message={flow.error} />
-      <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
-        <Field control={form.control} name="email" label={t("formFieldLabel__emailAddress")} required>
+      <AuthForm onSubmit={form.handleSubmit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
+        <form.AppField name="email" validators={requiredText(t("formFieldError__required"))}>
           {(field) => (
-            <Input
-              {...field}
+            <field.TextField
+              label={t("formFieldLabel__emailAddress")}
+              required
               type="email"
               autoComplete="email"
               placeholder={t("formFieldPlaceholder__emailAddress")}
@@ -44,11 +41,11 @@ export function EnterpriseSsoStep({ flow }: StepProps) {
               {...ep("formFieldInput")}
             />
           )}
-        </Field>
+        </form.AppField>
         <Button type="submit" disabled={flow.busy} {...ep("formButtonPrimary", "w-full")}>
           {t("signIn.enterpriseSso.action")}
         </Button>
-      </form>
+      </AuthForm>
       <div className="flex justify-center">
         <LinkButton label={t("common.back")} onClick={() => flow.go("start")} />
       </div>

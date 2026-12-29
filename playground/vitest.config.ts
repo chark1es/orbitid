@@ -1,9 +1,9 @@
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  // Next keeps JSX untouched in tsconfig; tests need it compiled.
-  oxc: { jsx: { runtime: "automatic" } },
+  plugins: [tanstackStart({ router: { enableRouteTreeFormatting: false } })],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

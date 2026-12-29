@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { statusFilters } from "../lib/table-search";
+import { waitlistQuery } from "../lib/page-queries";
+import { useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
-  Checkbox,
   Input,
   SearchInput,
   Select,
@@ -15,14 +16,14 @@ import {
 import { Clock, MailPlus, Trash2, UserX, X } from "lucide-react";
 import { toast } from "sonner";
 import type { WaitlistEntryJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatDate } from "../lib/format";
-import { buildListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
-import { DataTable, type DataTableColumn } from "../components/shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../components/shared/data-table";
+import { selectionColumn, usePageSelection, useRowAction } from "../components/shared/table-model";
 import { TablePagination } from "../components/shared/table-pagination";
 import { EmptyState } from "../components/shared/empty-state";
 import { StatusBadge } from "../components/shared/status-badge";
@@ -33,31 +34,20 @@ import { EmailSetupNotice } from "../components/shared/email-setup-notice";
 const STATUSES = ["all", "pending", "invited", "completed", "rejected"];
 
 export default function WaitlistPage() {
-  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: ["status"] });
+  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: statusFilters });
   const queryClient = useQueryClient();
   const [search, setSearch] = useUrlSyncedInput(table.query, table.setQuery, 300);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selection = usePageSelection(table.searchParams);
+  const { selected } = selection;
   const [pending, setPending] = useState<string | null>(null);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [deleting, setDeleting] = useState<WaitlistEntryJSON | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
 
-  useEffect(() => setSelected(new Set()), [table.searchParams]);
 
   const status = table.filter("status") || "all";
-  const path = buildListPath("/waitlist_entries", {
-    limit: table.limit,
-    page: table.page,
-    query: table.query,
-    orderBy: table.orderBy,
-    extra: { status: status === "all" ? undefined : status },
-  });
-  const entries = useApi<{ data: WaitlistEntryJSON[]; total_count: number }>(["waitlist", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const entries = useQuery({ ...waitlistQuery(table), placeholderData: keepPreviousData });
   const rows = entries.data?.data ?? [];
-  const allSelected = rows.length > 0 && rows.every((entry) => selected.has(entry.id));
-  const someSelected = rows.some((entry) => selected.has(entry.id));
 
   async function refresh() {
     await Promise.all([
@@ -126,64 +116,31 @@ export default function WaitlistPage() {
     );
     setPending(null);
     setConfirmBulkDelete(false);
-    setSelected(new Set());
+    selection.clear();
     await refresh();
     if (failures) toast.error(`${ids.length - failures} of ${ids.length} entries updated`);
     else toast.success(`${ids.length} entries ${action === "invite" ? "invited" : action === "reject" ? "rejected" : "deleted"}`);
   }
 
-  const columns: DataTableColumn<WaitlistEntryJSON>[] = [
-    {
-      id: "select",
-      className: "w-9",
-      headerClassName: "w-9",
-      header: (
-        <Checkbox
-          checked={allSelected ? true : someSelected ? "indeterminate" : false}
-          onCheckedChange={(checked) =>
-            setSelected((current) => {
-              const next = new Set(current);
-              for (const entry of rows) {
-                if (checked === true) next.add(entry.id);
-                else next.delete(entry.id);
-              }
-              return next;
-            })
-          }
-          aria-label="Select all waitlist entries on this page"
-        />
-      ),
-      cell: (entry) => (
-        <Checkbox
-          checked={selected.has(entry.id)}
-          onCheckedChange={(checked) =>
-            setSelected((current) => {
-              const next = new Set(current);
-              if (checked === true) next.add(entry.id);
-              else next.delete(entry.id);
-              return next;
-            })
-          }
-          aria-label={`Select ${entry.email_address}`}
-        />
-      ),
-    },
+  const inviteEntry = useRowAction(invite);
+  const rejectEntry = useRowAction(reject);
+  const columns = useMemo<DataTableColumn<WaitlistEntryJSON>[]>(() => [
+    selectionColumn<WaitlistEntryJSON>("Select all waitlist entries on this page", (entry) => entry.email_address),
     {
       id: "email",
       header: "Email",
-      cell: (entry) => <span className="text-[0.8125rem]">{entry.email_address}</span>,
+      cell: ({ row: { original: entry } }) => <span className="text-[0.8125rem]">{entry.email_address}</span>,
     },
     {
       id: "status",
       header: "Status",
-      cell: (entry) => <StatusBadge status={entry.status} />,
+      cell: ({ row: { original: entry } }) => <StatusBadge status={entry.status} />,
     },
     {
       id: "invitation",
       header: "Invitation",
-      headerClassName: "hidden md:table-cell",
-      className: "hidden md:table-cell",
-      cell: (entry) =>
+      meta: { headerClassName: "hidden md:table-cell", className: "hidden md:table-cell" },
+      cell: ({ row: { original: entry } }) =>
         entry.invitation ? (
           <StatusBadge status={entry.invitation.status} label={`Invitation ${entry.invitation.status}`} />
         ) : (
@@ -191,24 +148,23 @@ export default function WaitlistPage() {
         ),
     },
     {
-      id: "created",
+      accessorKey: "created_at",
       header: "Joined waitlist",
-      sortKey: "created_at",
-      cell: (entry) => (
+      cell: ({ row: { original: entry } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(entry.created_at)}</span>
       ),
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-52 text-right",
-      cell: (entry) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-52 text-right" },
+      cell: ({ row: { original: entry } }) => (
         <div className="flex justify-end gap-1">
           <Button
             size="xs"
             variant="outline"
             disabled={pending !== null || entry.status === "invited" || entry.status === "completed"}
-            onClick={() => void invite(entry)}
+            onClick={() => inviteEntry(entry)}
             aria-label={`Invite ${entry.email_address}`}
           >
             <MailPlus aria-hidden /> Invite
@@ -217,7 +173,7 @@ export default function WaitlistPage() {
             size="xs"
             variant="ghost"
             disabled={pending !== null || entry.status === "rejected"}
-            onClick={() => void reject(entry)}
+            onClick={() => rejectEntry(entry)}
             aria-label={`Reject ${entry.email_address}`}
           >
             <UserX aria-hidden /> Reject
@@ -234,7 +190,11 @@ export default function WaitlistPage() {
         </div>
       ),
     },
-  ];
+  ], [pending, inviteEntry, rejectEntry]);
+  const grid = useDataTable({
+    columns, rows, rowKey: (entry) => entry.id,
+    controls: table, total: entries.data?.total_count ?? 0, selection,
+  });
 
   return (
     <PageLayout>
@@ -300,7 +260,7 @@ export default function WaitlistPage() {
             >
               <Trash2 aria-hidden /> Delete
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+            <Button size="sm" variant="ghost" onClick={selection.clear}>
               Clear selection
             </Button>
           </div>
@@ -308,15 +268,10 @@ export default function WaitlistPage() {
       ) : null}
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(entry) => entry.id}
+        table={grid}
         isLoading={entries.isLoading}
         error={entries.error}
         onRetry={() => void entries.refetch()}
-        sortKey={table.sortKey}
-        sortDescending={table.sortDescending}
-        onSort={table.toggleSort}
         empty={
           <EmptyState
             icon={Clock}
@@ -330,14 +285,7 @@ export default function WaitlistPage() {
         }
       />
 
-      <TablePagination
-        page={table.page}
-        limit={table.limit}
-        total={entries.data?.total_count ?? 0}
-        onPageChange={table.setPage}
-        onLimitChange={table.setLimit}
-        disabled={entries.isFetching}
-      />
+      <TablePagination table={grid} disabled={entries.isFetching} />
 
       <SecretReveal
         open={!!inviteUrl}

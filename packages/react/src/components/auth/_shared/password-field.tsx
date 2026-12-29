@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { CheckIcon, EyeIcon, EyeOffIcon, XIcon } from "lucide-react";
 import { Button, Input, Label, Progress, cn } from "@orbitid/ui";
+import { useAutofill } from "./auth-form";
 import type { PasswordSettingsView } from "./environment";
 import { useComponentElements } from "./appearance";
 import { OptionalTag } from "./field";
@@ -96,9 +97,11 @@ export function PasswordInput({
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const [visible, setVisible] = useState(false);
+  const autofill = useAutofill(onChange);
   return (
     <div className="relative">
       <Input
+        ref={autofill}
         id={inputId}
         name={name}
         type={visible ? "text" : "password"}

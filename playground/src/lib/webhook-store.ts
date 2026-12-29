@@ -1,3 +1,4 @@
+import "@tanstack/react-start/server-only";
 import type { WebhookEvent } from "@orbitid/shared";
 
 export interface StoredWebhookEvent {

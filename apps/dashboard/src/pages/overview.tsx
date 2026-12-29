@@ -1,14 +1,14 @@
+import { useQuery } from "@tanstack/react-query";
+import { recentSessionsQuery, recentUsersQuery, statsQuery } from "../lib/page-queries";
 import { DeferredTrendChart } from "../components/overview/deferred-trend-chart";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { Page as PageLayout } from "../components/shared/page";
 import { ActivityBoard, Button, Skeleton } from "@orbitid/ui";
 import { RefreshCw, Users } from "lucide-react";
-import { useApi } from "../lib/api";
 import { useHealth, useInstance } from "../lib/instance";
-import type { InstanceStatsJSON } from "../lib/types";
 import { errorMessage } from "../lib/errors";
 import { formatNumber } from "../lib/format";
-import { sessionActivityRows, type RecentSession } from "../lib/activity";
+import { sessionActivityRows } from "../lib/activity";
 import { PageHeader } from "../components/shared/page-header";
 import { Section } from "../components/shared/section";
 import { UserAvatar } from "../components/shared/user-avatar";
@@ -17,26 +17,14 @@ import { TimeAgo } from "../components/shared/time-ago";
 import { InstanceSheet } from "../components/overview/instance-sheet";
 import { InstanceKeys } from "../components/overview/instance-keys";
 
-interface RecentUser {
-  id: string;
-  label: string;
-  image_url: string;
-  email: string | null;
-  created_at: number;
-}
-
 const sumCounts = (series: { count: number }[] | undefined) => (series ?? []).reduce((total, point) => total + point.count, 0);
 
 export default function OverviewPage() {
-  const stats = useApi<InstanceStatsJSON>(["stats"], "/stats", { refetchInterval: 30_000 });
+  const stats = useQuery({ ...statsQuery, refetchInterval: 30_000 });
   const health = useHealth();
   const instance = useInstance();
-  const recentUsers = useApi<{ data: RecentUser[] }>(["users", "recent"], "/stats/recent_users");
-  const recentSessions = useApi<{ data: RecentSession[] }>(
-    ["sessions", "recent"],
-    "/stats/recent_sessions",
-    { refetchInterval: 15_000 },
-  );
+  const recentUsers = useQuery(recentUsersQuery);
+  const recentSessions = useQuery({ ...recentSessionsQuery, refetchInterval: 15_000 });
 
   const data = stats.data;
   const providers = data?.top_social_providers ?? [];
@@ -181,7 +169,7 @@ export default function OverviewPage() {
                 description="Create the first user, or let someone sign up from your app."
                 action={
                   <Button size="sm" asChild>
-                    <Link to="/users?create=1">Create user</Link>
+                    <Link to="/users" search={{ create: "1" }}>Create user</Link>
                   </Button>
                 }
               />
@@ -190,7 +178,7 @@ export default function OverviewPage() {
                 {users.map((user) => (
                   <li key={user.id}>
                     <Link
-                      to={`/users/${user.id}`}
+                      to="/users/$id" params={{ id: user.id }}
                       className="-mx-2 flex items-center gap-2.5 rounded-[3px] px-2 py-2 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <UserAvatar name={user.label} imageUrl={user.image_url} size="sm" />

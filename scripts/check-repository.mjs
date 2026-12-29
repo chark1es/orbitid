@@ -36,7 +36,7 @@ export function isShippedSource(path) {
   const normalized = path.replaceAll("\\", "/");
   if (!isMaintainedText(normalized)) return false;
   if (normalized.startsWith("playground/")) return false;
-  if (/(^|\/)(node_modules|dist|build|coverage|\.next|data)(\/|$)/.test(normalized)) return false;
+  if (/(^|\/)(node_modules|dist|build|coverage|\.next|\.output|\.nitro|data)(\/|$)/.test(normalized)) return false;
   if (/(^|\/)(test|tests|__tests__)(\/|$)/.test(normalized)) return false;
   if (/\.(test|spec)\.[cm]?[jt]sx?$/.test(normalized)) return false;
   return true;
@@ -104,12 +104,14 @@ export function paywallFindings(root) {
 /** Generated artifacts retain their canonical format; splitting them would break their consumers. */
 export function isMaintainedText(path) {
   const normalized = path.replaceAll("\\", "/");
-  if (/(^|\/)(node_modules|dist|build|coverage|\.next)(\/|$)/.test(normalized)) return false;
+  if (/(^|\/)(node_modules|dist|build|coverage|\.next|\.output|\.nitro)(\/|$)/.test(normalized)) return false;
   // sqlx migrations are canonical SQL: a baseline replay is long by design and splitting it would
   // change the schema history. The fixtures below are a frozen copy of the pre-Rust drizzle
   // migrations, kept only to prove that an old database is baselined correctly.
   if (normalized.startsWith("crates/orbitid-core/migrations/")) return false;
   if (normalized.startsWith("crates/orbitid-core/tests/fixtures/drizzle/")) return false;
+  // TanStack Router writes the route tree on every dev run and build.
+  if (/(^|\/)routeTree\.gen\.ts$/.test(normalized)) return false;
   if (normalized === "docs/openapi.json" || /(^|\/)(package-lock|npm-shrinkwrap)\.json$/.test(normalized)) return false;
   return textExtensions.has(extname(normalized));
 }

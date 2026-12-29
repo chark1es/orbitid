@@ -7,16 +7,23 @@ import { ThemeProvider } from "./theme-provider";
 import type { InstanceStatus } from "@/lib/env";
 
 const auth = vi.hoisted(() => ({ signedIn: false, userId: "user_1" }));
+const location = vi.hoisted(() => ({ pathname: "/" }));
 
 vi.mock("@orbitid/react", () => ({
   useAuth: () => ({ isLoaded: true, isSignedIn: auth.signedIn, userId: auth.userId }),
   UserButton: () => <button data-testid="playground-user-button">Account</button>,
 }));
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
-vi.mock("next/link", () => ({
-  default: ({ href, children, ...props }: React.ComponentProps<"a">) => (
-    <a href={href} {...props}>
+vi.mock("@tanstack/react-router", () => ({
+  useLocation: () => location.pathname,
+  Link: ({
+    to: href,
+    children,
+    activeOptions: _activeOptions,
+    reloadDocument,
+    ...props
+  }: React.ComponentProps<"a"> & { to: string; activeOptions?: unknown; reloadDocument?: boolean }) => (
+    <a href={href} data-reload={reloadDocument || undefined} {...props}>
       {children}
     </a>
   ),
@@ -59,6 +66,24 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   auth.signedIn = false;
+  location.pathname = "/";
+});
+
+describe("links out of a widget step", () => {
+  const reloads = () => [...document.querySelectorAll("a[data-reload]")].map((link) => link.getAttribute("href"));
+
+  it("loads a fresh sign-in page instead of keeping the recovery step on screen", () => {
+    location.pathname = "/sign-in/forgot-password";
+    renderShell();
+    // The rail link and the header link.
+    expect(reloads()).toEqual(["/sign-in", "/sign-in"]);
+  });
+
+  it("navigates in place everywhere else", () => {
+    location.pathname = "/sign-in";
+    renderShell();
+    expect(reloads()).toEqual([]);
+  });
 });
 
 describe("playground header account control", () => {

@@ -1,22 +1,16 @@
-"use client";
-
+import type { DeviceApplicationSummary } from "@/lib/device-actions.server";
+import { useForm, useSelector } from "@tanstack/react-form";
+import { submitForm } from "@/components/submit-form";
+import { usePlaygroundAction } from "@/components/use-playground-action";
 import * as React from "react";
-import Link from "next/link";
+import { Link, useHydrated } from "@tanstack/react-router";
 import { Button, Input } from "@orbitid/ui";
 import { CopyButton } from "./copy-button";
 import { StatusChip, type StatusKind } from "./status-chip";
 import type { ActionResult } from "@/lib/action-state";
 import type { DeviceFlowView, DevicePollState } from "@/lib/device-flow";
 import { formatClock, formatDateTime } from "@/lib/format";
-import {
-  createDeviceApplication,
-  pollDeviceFlow,
-  resetDeviceFlow,
-  startDeviceFlow,
-  type DeviceApplicationSummary,
-} from "@/app/device/actions";
-
-const INITIAL: ActionResult = { ok: false, message: "" };
+import { createDeviceApplication, pollDeviceFlow, resetDeviceFlow, startDeviceFlow } from "@/lib/actions";
 
 const POLL_KIND: Record<DevicePollState, StatusKind> = {
   pending: "pending",
@@ -46,11 +40,8 @@ function Feedback({ state }: { state: ActionResult }) {
             <CopyButton value={state.secret} label="Copy access token" />
           </div>
           <p className="mt-1 text-muted-foreground">
-            Paste it into{" "}
-            <code className="font-data">
-              GET {"/oauth/userinfo"}
-            </code>{" "}
-            with <code className="font-data">Authorization: Bearer …</code> to read the claims.
+            Paste it into <code className="font-data">GET {"/oauth/userinfo"}</code> with{" "}
+            <code className="font-data">Authorization: Bearer …</code> to read the claims.
           </p>
         </div>
       ) : null}
@@ -64,40 +55,58 @@ export function DeviceDemo({
   flow,
   secretKeyPresent,
   instanceUrl,
+  checkedAt,
 }: {
   applications: DeviceApplicationSummary[];
   loadError?: string;
   flow: DeviceFlowView | null;
   secretKeyPresent: boolean;
   instanceUrl: string;
+  checkedAt: number;
 }) {
-  const [selected, setSelected] = React.useState(() => applications[0]?.clientId ?? "");
-  const [scopes, setScopes] = React.useState("openid profile email offline_access");
-  const [applicationName, setApplicationName] = React.useState("Playground device flow");
-  const [startState, startAction, starting] = React.useActionState(startDeviceFlow, INITIAL);
-  const [pollState, pollAction, polling] = React.useActionState(pollDeviceFlow, INITIAL);
-  const [resetState, resetAction, resetting] = React.useActionState(resetDeviceFlow, INITIAL);
-  const [createState, createAction, creating] = React.useActionState(createDeviceApplication, INITIAL);
+  const hydrated = useHydrated();
+  const timeZone = hydrated ? undefined : "UTC";
+  const [startState, startAction, starting] = usePlaygroundAction(startDeviceFlow, "/device");
+  const [pollState, pollAction, polling] = usePlaygroundAction(pollDeviceFlow, "/device");
+  const [resetState, resetAction, resetting] = usePlaygroundAction(resetDeviceFlow, "/device");
+  const [createState, createAction, creating] = usePlaygroundAction(createDeviceApplication, "/device");
   const [autoPoll, setAutoPoll] = React.useState(false);
 
+  const createForm = useForm({
+    defaultValues: { name: "Playground device flow" },
+    onSubmit: ({ value }) => createAction(value),
+  });
+  const applicationName = useSelector(createForm.store, (state) => state.values.name);
+  const startForm = useForm({
+    defaultValues: { clientId: applications[0]?.clientId ?? "", scopes: "openid profile email offline_access" },
+    onSubmit: ({ value }) => {
+      const application = applications.find((app) => app.clientId === value.clientId);
+      startAction({
+        ...value,
+        applicationId: application?.id ?? "",
+        applicationName: application?.name ?? "Device flow",
+      });
+    },
+  });
+  const { clientId: selected, scopes } = useSelector(startForm.store, (state) => state.values);
   const chosen = applications.find((application) => application.clientId === selected);
   const complete = pollState.ok && flow?.polls.some((poll) => poll.state === "complete");
   const expired =
-    flow !== null && Date.now() > flow.startedAt + flow.expiresIn * 1000 && !complete;
+    flow !== null && (hydrated ? Date.now() : checkedAt) > flow.startedAt + flow.expiresIn * 1000 && !complete;
 
   // "Poll every interval" is an explicit opt-in: the button also polls once on its own.
   React.useEffect(() => {
     if (!autoPoll || !flow || complete) return;
     const every = Math.max(5, flow.interval) * 1000;
     const timer = window.setInterval(() => {
-      const form = new FormData();
-      void pollAction(form);
+      if (!polling) pollAction(undefined);
     }, every);
     return () => window.clearInterval(timer);
-  }, [autoPoll, flow, complete, pollAction]);
+  }, [autoPoll, flow, complete, pollAction, polling]);
 
+  // Submitting needs the page's script, so nothing here can be used until it runs.
   return (
-    <div className="space-y-8">
+    <fieldset disabled={!hydrated} className="min-w-0 space-y-8">
       <section aria-labelledby="start-title" className="border">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <div>
@@ -115,8 +124,8 @@ export function DeviceDemo({
           <div className="px-4 py-4 text-sm text-muted-foreground">
             <p>
               The device grant needs an OAuth application, and applications are managed with the secret key. Add{" "}
-              <code className="font-data">ORBITID_SECRET_KEY</code> to <code className="font-data">playground/.env.local</code>{" "}
-              and restart the dev server.
+              <code className="font-data">ORBITID_SECRET_KEY</code> to{" "}
+              <code className="font-data">playground/.env.local</code> and restart the dev server.
             </p>
             <p className="mt-2">
               Without it you can still walk the flow by hand: {instanceUrl}/oauth/device_authorization takes{" "}
@@ -130,7 +139,11 @@ export function DeviceDemo({
                 ? `Applications could not be listed: ${loadError}`
                 : "This instance has no OAuth application yet. Register a public one to try the grant."}
             </p>
-            <form action={createAction} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <form
+              method="post"
+              onSubmit={submitForm(createForm)}
+              className="flex flex-col gap-2 sm:flex-row sm:items-end"
+            >
               <div className="flex-1">
                 <label htmlFor="application-name" className="text-xs font-medium">
                   Application name
@@ -139,7 +152,7 @@ export function DeviceDemo({
                   id="application-name"
                   name="name"
                   value={applicationName}
-                  onChange={(event) => setApplicationName(event.target.value)}
+                  onChange={(event) => createForm.setFieldValue("name", event.target.value)}
                   className="mt-1 h-8"
                   autoComplete="off"
                 />
@@ -151,10 +164,7 @@ export function DeviceDemo({
             <Feedback state={createState} />
           </div>
         ) : (
-          <form action={startAction} className="space-y-3 px-4 py-4">
-            <input type="hidden" name="clientId" value={selected} />
-            <input type="hidden" name="applicationId" value={chosen?.id ?? ""} />
-            <input type="hidden" name="applicationName" value={chosen?.name ?? "Device flow"} />
+          <form method="post" onSubmit={submitForm(startForm)} className="space-y-3 px-4 py-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="device-application" className="text-xs font-medium">
@@ -163,7 +173,7 @@ export function DeviceDemo({
                 <select
                   id="device-application"
                   value={selected}
-                  onChange={(event) => setSelected(event.target.value)}
+                  onChange={(event) => startForm.setFieldValue("clientId", event.target.value)}
                   className="mt-1 h-8 w-full rounded-sm border bg-background px-2 text-sm"
                 >
                   {applications.map((application) => (
@@ -184,7 +194,7 @@ export function DeviceDemo({
                   id="device-scopes"
                   name="scopes"
                   value={scopes}
-                  onChange={(event) => setScopes(event.target.value)}
+                  onChange={(event) => startForm.setFieldValue("scopes", event.target.value)}
                   className="font-data mt-1 h-8"
                   autoComplete="off"
                 />
@@ -210,7 +220,11 @@ export function DeviceDemo({
 
         {applications.length > 0 ? (
           <div className="border-t px-4 py-3">
-            <form action={createAction} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <form
+              method="post"
+              onSubmit={submitForm(createForm)}
+              className="flex flex-col gap-2 sm:flex-row sm:items-end"
+            >
               <div className="flex-1">
                 <label htmlFor="new-application-name" className="text-xs font-medium">
                   Register another public application for this site
@@ -219,7 +233,7 @@ export function DeviceDemo({
                   id="new-application-name"
                   name="name"
                   value={applicationName}
-                  onChange={(event) => setApplicationName(event.target.value)}
+                  onChange={(event) => createForm.setFieldValue("name", event.target.value)}
                   className="mt-1 h-8"
                   autoComplete="off"
                 />
@@ -244,7 +258,10 @@ export function DeviceDemo({
             </p>
           </div>
           {flow ? (
-            <StatusChip kind={complete ? "success" : expired ? "failed" : "pending"} label={complete ? "Approved" : expired ? "Expired" : "Waiting"} />
+            <StatusChip
+              kind={complete ? "success" : expired ? "failed" : "pending"}
+              label={complete ? "Approved" : expired ? "Expired" : "Waiting"}
+            />
           ) : (
             <StatusChip kind="off" label="No request" />
           )}
@@ -279,13 +296,13 @@ export function DeviceDemo({
                   Expires
                 </p>
                 <p className="font-data mt-1 text-xs">
-                  {formatDateTime(flow.startedAt + flow.expiresIn * 1000)} ({flow.expiresIn}s)
+                  {formatDateTime(flow.startedAt + flow.expiresIn * 1000, timeZone)} ({flow.expiresIn}s)
                 </p>
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
               Application {flow.applicationName}, client_id <code className="font-data">{flow.clientId}</code>, scopes{" "}
-              <code className="font-data">{flow.scopes}</code>. Started at {formatClock(flow.startedAt)}.
+              <code className="font-data">{flow.scopes}</code>. Started at {formatClock(flow.startedAt, timeZone)}.
             </p>
           </div>
         )}
@@ -302,11 +319,14 @@ export function DeviceDemo({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <form action={pollAction}>
-              <Button type="submit" size="sm" disabled={!flow || polling || complete}>
-                {polling ? "Polling" : "Poll once"}
-              </Button>
-            </form>
+            <Button
+              type="button"
+              onClick={() => pollAction(undefined)}
+              size="sm"
+              disabled={!flow || polling || complete}
+            >
+              {polling ? "Polling" : "Poll once"}
+            </Button>
             <Button
               type="button"
               variant={autoPoll ? "default" : "outline"}
@@ -317,11 +337,15 @@ export function DeviceDemo({
             >
               {autoPoll ? "Polling automatically" : "Poll every interval"}
             </Button>
-            <form action={resetAction}>
-              <Button type="submit" variant="ghost" size="sm" disabled={!flow || resetting}>
-                Clear
-              </Button>
-            </form>
+            <Button
+              type="button"
+              onClick={() => resetAction(undefined)}
+              variant="ghost"
+              size="sm"
+              disabled={!flow || resetting}
+            >
+              Clear
+            </Button>
           </div>
         </div>
 
@@ -333,13 +357,22 @@ export function DeviceDemo({
             <caption className="sr-only">Poll answers for this device code</caption>
             <thead>
               <tr className="border-b text-left">
-                <th scope="col" className="w-24 px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase">
+                <th
+                  scope="col"
+                  className="w-24 px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase"
+                >
                   Time
                 </th>
-                <th scope="col" className="w-32 px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase">
+                <th
+                  scope="col"
+                  className="w-32 px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase"
+                >
                   Answer
                 </th>
-                <th scope="col" className="px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase">
+                <th
+                  scope="col"
+                  className="px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase"
+                >
                   Detail
                 </th>
               </tr>
@@ -347,7 +380,9 @@ export function DeviceDemo({
             <tbody className="divide-y">
               {[...flow.polls].reverse().map((poll, index) => (
                 <tr key={`${poll.at}-${index}`}>
-                  <td className="font-data px-4 py-2 text-xs text-muted-foreground">{formatClock(poll.at)}</td>
+                  <td className="font-data px-4 py-2 text-xs text-muted-foreground">
+                    {formatClock(poll.at, timeZone)}
+                  </td>
                   <td className="px-4 py-2">
                     <StatusChip kind={POLL_KIND[poll.state]} label={poll.state} />
                   </td>
@@ -365,13 +400,13 @@ export function DeviceDemo({
       </section>
 
       <p className="max-w-[75ch] text-xs leading-5 text-muted-foreground">
-        The device code never reaches the browser: it stays in the dev server and is posted to the token endpoint
-        from there. Tokens shown above are real, so treat them like a password. See{" "}
-        <Link href="/api-lab" className="underline underline-offset-4 hover:text-foreground">
+        The device code never reaches the browser: it stays in the dev server and is posted to the token endpoint from
+        there. Tokens shown above are real, so treat them like a password. See{" "}
+        <Link to="/api-lab" className="underline underline-offset-4 hover:text-foreground">
           the API lab
         </Link>{" "}
         for the handshake and the other new endpoints.
       </p>
-    </div>
+    </fieldset>
   );
 }

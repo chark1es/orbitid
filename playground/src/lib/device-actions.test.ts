@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDeviceFlow, getDeviceFlow, rememberDeviceFlow } from "./device-flow";
 
-const revalidatePath = vi.fn();
-vi.mock("next/cache", () => ({ revalidatePath: (path: string) => revalidatePath(path) }));
-
 const listApplications = vi.fn();
 vi.mock("@orbitid/backend", () => ({
   createOrbitIdClient: () => ({ oauthApplications: { getOAuthApplicationList: listApplications } }),
@@ -28,14 +25,12 @@ vi.mock("@/lib/env", () => ({
 }));
 
 const { pollDeviceFlow, startDeviceFlow, listDeviceApplications, resetDeviceFlow } = await import(
-  "../app/device/actions"
+  "./device-actions.server"
 );
 
-const form = (entries: Record<string, string>) => {
-  const data = new FormData();
-  for (const [key, value] of Object.entries(entries)) data.set(key, value);
-  return data;
-};
+const form = (entries: Record<string, string>) => ({
+  clientId: "", applicationId: "", applicationName: "", scopes: "", ...entries,
+});
 
 const DEVICE_RESPONSE = {
   device_code: "odc_1",
@@ -64,7 +59,6 @@ const record = () => ({
 describe("device flow server actions", () => {
   beforeEach(() => {
     clearDeviceFlow();
-    revalidatePath.mockReset();
     listApplications.mockReset();
     process.env.ORBITID_SECRET_KEY = "sk_test_playground";
     vi.restoreAllMocks();
@@ -99,7 +93,6 @@ describe("device flow server actions", () => {
     });
 
     const result = await startDeviceFlow(
-      { ok: false, message: "" },
       form({ clientId: "oa_client", applicationId: "oa_1", applicationName: "CLI", scopes: "openid" }),
     );
 
@@ -112,7 +105,7 @@ describe("device flow server actions", () => {
     const flow = getDeviceFlow();
     expect(flow?.deviceCode).toBe("odc_1");
     expect(flow?.userCode).toBe("BCDF-2345");
-    expect(revalidatePath).toHaveBeenCalledWith("/device");
+    // The component now invalidates the device query. See device-demo.test.tsx.
   });
 
   it("explains a 404 as the grant being off", async () => {
@@ -123,13 +116,13 @@ describe("device flow server actions", () => {
           headers: { "Content-Type": "application/json" },
         }),
     );
-    const result = await startDeviceFlow({ ok: false, message: "" }, form({ clientId: "oa_client" }));
+    const result = await startDeviceFlow(form({ clientId: "oa_client" }));
     expect(result.ok).toBe(false);
     expect(result.message).toContain("device grant is off");
   });
 
   it("asks for an application when no client id was sent", async () => {
-    const result = await startDeviceFlow({ ok: false, message: "" }, form({}));
+    const result = await startDeviceFlow(form({}));
     expect(result.ok).toBe(false);
     expect(result.message).toContain("Choose an application");
   });
@@ -145,7 +138,7 @@ describe("device flow server actions", () => {
       );
     });
 
-    const result = await pollDeviceFlow({ ok: false, message: "" }, form({}));
+    const result = await pollDeviceFlow();
     expect(result.message).toContain("Waiting for the code");
     expect(calls[0]).toContain("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code");
     expect(calls[0]).toContain("device_code=odc_1");
@@ -168,7 +161,7 @@ describe("device flow server actions", () => {
         ),
     );
 
-    const result = await pollDeviceFlow({ ok: false, message: "" }, form({}));
+    const result = await pollDeviceFlow();
     expect(result.ok).toBe(true);
     expect(result.message).toContain("Approved");
     expect(result.detail).toContain("A refresh token came with it");
@@ -177,14 +170,14 @@ describe("device flow server actions", () => {
   });
 
   it("refuses to poll without a request in progress", async () => {
-    const result = await pollDeviceFlow({ ok: false, message: "" }, form({}));
+    const result = await pollDeviceFlow();
     expect(result.ok).toBe(false);
     expect(result.message).toContain("No device request");
   });
 
   it("clears the request", async () => {
     rememberDeviceFlow(record());
-    const result = await resetDeviceFlow({ ok: false, message: "" }, form({}));
+    const result = await resetDeviceFlow();
     expect(result.ok).toBe(true);
     expect(getDeviceFlow()).toBeNull();
   });

@@ -11,7 +11,7 @@ describe("SetupRequired", () => {
       <SetupRequired
         title="No instance connected"
         description="The test site reads the instance from the publishable key."
-        missing="NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY is not set"
+        missing="VITE_ORBITID_PUBLISHABLE_KEY is not set"
       />,
     );
     expect(container.querySelectorAll("section")).toHaveLength(1);
@@ -24,14 +24,14 @@ describe("SetupRequired", () => {
       <SetupRequired
         title="No instance connected"
         description="Connect an instance."
-        missing="NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY is not set"
+        missing="VITE_ORBITID_PUBLISHABLE_KEY is not set"
       />,
     );
     const missingBlock = container.querySelector("section p.text-signal")!;
     expect(missingBlock.querySelectorAll("wbr").length).toBeGreaterThanOrEqual(4);
     const code = missingBlock.querySelector("code")!;
     expect(code.className).toContain("[overflow-wrap:anywhere]");
-    expect(missingBlock.textContent).toBe("NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY is not set");
+    expect(missingBlock.textContent).toBe("VITE_ORBITID_PUBLISHABLE_KEY is not set");
   });
 
   it("breaks the long env names in the what-to-set list the same way", () => {

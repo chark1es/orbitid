@@ -1,5 +1,3 @@
-"use client";
-
 import { useAuth } from "@orbitid/react";
 import { useClientActivity } from "./inspector/use-client-activity";
 import { SessionState } from "./inspector/session-state";

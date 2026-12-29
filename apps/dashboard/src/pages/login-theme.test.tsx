@@ -1,13 +1,12 @@
+import { TestRouter } from "../test/router";
 import type { ReactNode } from "react";
-import indexHtml from "../../index.html?raw";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
+import { renderToStaticMarkup } from "react-dom/server";
+import { BootHead } from "../components/layout/boot-head";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import { ThemeProvider, initTheme, useTheme } from "@orbitid/ui";
 import type { Appearance, BaseTheme } from "@orbitid/react";
-import App from "../App";
-import { AuthProvider } from "../lib/auth";
+import { getRouter } from "../router";
 import { syncFavicon } from "../components/layout/favicon-sync";
 
 // The real `AccountSignIn` runs; only the SDK under it is stubbed. The stub reports which scheme the form was given.
@@ -68,20 +67,13 @@ function ThemeHandle() {
   return null;
 }
 
-/** Boots the way `main.tsx` does: apply the stored theme before the first render, then mount under the provider. */
+/** Boots the way the dashboard does: apply the stored theme before the first render, then mount under the provider. */
 function renderLogin() {
   initTheme();
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <ThemeProvider defaultTheme="system" storageKey="orbitid-theme">
       <ThemeHandle />
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/login"]}>
-          <AuthProvider>
-            <App />
-          </AuthProvider>
-        </MemoryRouter>
-      </QueryClientProvider>
+      <TestRouter dashboard={getRouter} initialEntries={["/login"]} />
     </ThemeProvider>,
   );
 }
@@ -93,6 +85,7 @@ afterEach(() => {
 });
 
 describe("the pre-paint script in index.html", () => {
+  const indexHtml = renderToStaticMarkup(<BootHead />);
   // The first inline script runs before any CSS or app code, so the first frame already has the right scheme.
   const source = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]!).find((code) => code.includes("orbitid-theme"));
 

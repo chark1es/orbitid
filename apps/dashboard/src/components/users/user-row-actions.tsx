@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "@tanstack/react-router";
 import type { UserJSON } from "@orbitid/shared";
 import {
   DropdownMenu,
@@ -45,7 +45,7 @@ export function UserRowActions({ user, onDeleted }: { user: UserJSON; onDeleted?
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52 rounded-[4px] border-border">
-          <DropdownMenuItem onSelect={() => navigate(`/users/${user.id}`)}>
+          <DropdownMenuItem onSelect={() => void navigate({ to: "/users/$id", params: { id: user.id } })}>
             <Eye aria-hidden /> View details
           </DropdownMenuItem>
           <DropdownMenuItem

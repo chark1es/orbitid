@@ -1,7 +1,8 @@
-import type { PaginatedList, RoleJSON } from "@orbitid/shared";
+import { useQuery } from "@tanstack/react-query";
+import { organizationRolesQuery } from "../lib/page-queries";
+import type { RoleJSON } from "@orbitid/shared";
 import { Page as PageLayout } from "../components/shared/page";
 import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
-import { apiAllPages, useApi } from "../lib/api";
 import { unwrapList } from "./_config/data";
 import {
   ErrorAlert,
@@ -23,10 +24,7 @@ const FALLBACK_ROLES = [
 export default function Page() {
   const editor = useSettingsEditor();
   const settings = editor.settings;
-  const rolesPath = "/roles?query=org%3A&order_by=key";
-  const rolesQuery = useApi<PaginatedList<RoleJSON>>(["roles", "roles-for-organizations"], rolesPath, {
-    queryFn: ({ signal }) => apiAllPages<RoleJSON>(rolesPath, { signal }),
-  });
+  const rolesQuery = useQuery(organizationRolesQuery);
   const roles = unwrapList<RoleJSON>(rolesQuery.data).filter((role) => role.key.startsWith("org:") && role.organization_id == null);
   const roleOptions = roles.length > 0 ? roles.map((role) => ({ key: role.key, name: role.name })) : FALLBACK_ROLES;
 

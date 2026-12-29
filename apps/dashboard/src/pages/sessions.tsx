@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { sessionFilters } from "../lib/table-search";
+import { sessionsQuery } from "../lib/page-queries";
+import { useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { Link } from "react-router-dom";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Input,
@@ -15,14 +17,13 @@ import {
 import { LogOut, MonitorSmartphone } from "lucide-react";
 import { toast } from "sonner";
 import type { SessionJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatSessionExpiry } from "../lib/format";
-import { buildListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
-import { DataTable, type DataTableColumn } from "../components/shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../components/shared/data-table";
 import { TablePagination } from "../components/shared/table-pagination";
 import { EmptyState } from "../components/shared/empty-state";
 import { StatusBadge } from "../components/shared/status-badge";
@@ -32,7 +33,7 @@ import { ConfirmDialog } from "../components/shared/confirm-dialog";
 const STATUSES = ["all", "active", "ended", "expired", "revoked", "removed", "pending"];
 
 export default function SessionsPage() {
-  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: ["status", "user_id"] });
+  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: sessionFilters });
   const queryClient = useQueryClient();
   const [userId, setUserId] = useUrlSyncedInput(table.filter("user_id"), (value) =>
     table.setFilter("user_id", value || null),
@@ -42,16 +43,7 @@ export default function SessionsPage() {
   const [pending, setPending] = useState(false);
 
   const status = table.filter("status") || "all";
-  const path = buildListPath("/sessions", {
-    limit: table.limit,
-    page: table.page,
-    query: table.query,
-    orderBy: table.orderBy,
-    extra: { status: status === "all" ? undefined : status, user_id: table.filter("user_id") || undefined },
-  });
-  const sessions = useApi<{ data: SessionJSON[]; total_count: number }>(["sessions", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const sessions = useQuery({ ...sessionsQuery(table), placeholderData: keepPreviousData });
   const rows = sessions.data?.data ?? [];
 
   async function revoke() {
@@ -69,20 +61,20 @@ export default function SessionsPage() {
     }
   }
 
-  const columns: DataTableColumn<SessionJSON>[] = [
+  const columns = useMemo<DataTableColumn<SessionJSON>[]>(() => [
     {
       id: "status",
       header: "Status",
-      cell: (session) => <StatusBadge status={session.status} />,
+      cell: ({ row: { original: session } }) => <StatusBadge status={session.status} />,
     },
     {
       id: "user",
       header: "User",
-      cell: (session) =>
+      cell: ({ row: { original: session } }) =>
         session.public_user_data ? (
           <div className="min-w-0">
             <Link
-              to={`/users/${session.public_user_data.user_id}`}
+              to="/users/$id" params={{ id: session.public_user_data.user_id }}
               className="block max-w-[30ch] truncate text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {[session.public_user_data.first_name, session.public_user_data.last_name].filter(Boolean).join(" ") ||
@@ -97,32 +89,28 @@ export default function SessionsPage() {
         ),
     },
     {
-      id: "created",
+      accessorKey: "created_at",
       header: "Started",
-      sortKey: "created_at",
-      cell: (session) => <TimeAgo value={session.created_at} className="font-data text-xs text-muted-foreground" />,
+      cell: ({ row: { original: session } }) => <TimeAgo value={session.created_at} className="font-data text-xs text-muted-foreground" />,
     },
     {
-      id: "last_active",
+      accessorKey: "last_active_at",
       header: "Last active",
-      sortKey: "last_active_at",
-      cell: (session) => <TimeAgo value={session.last_active_at} className="font-data text-xs text-muted-foreground" />,
+      cell: ({ row: { original: session } }) => <TimeAgo value={session.last_active_at} className="font-data text-xs text-muted-foreground" />,
     },
     {
       id: "expires",
       header: "Expires",
-      headerClassName: "hidden lg:table-cell",
-      className: "hidden lg:table-cell",
-      cell: (session) => (
+      meta: { headerClassName: "hidden lg:table-cell", className: "hidden lg:table-cell" },
+      cell: ({ row: { original: session } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatSessionExpiry(session.expire_at)}</span>
       ),
     },
     {
       id: "device",
       header: "IP / browser",
-      headerClassName: "hidden xl:table-cell",
-      className: "hidden xl:table-cell",
-      cell: (session) => (
+      meta: { headerClassName: "hidden xl:table-cell", className: "hidden xl:table-cell" },
+      cell: ({ row: { original: session } }) => (
         <div className="min-w-0 text-xs text-muted-foreground">
           <p className="truncate font-data" title={session.latest_activity?.ip_address ?? undefined}>{session.latest_activity?.ip_address || "No activity recorded"}</p>
           <p className="truncate" title={session.latest_activity?.browser_name ?? undefined}>{session.latest_activity?.browser_name || "Unknown browser"}</p>
@@ -131,9 +119,9 @@ export default function SessionsPage() {
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-24 text-right",
-      cell: (session) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-24 text-right" },
+      cell: ({ row: { original: session } }) => (
         <Button
           size="xs"
           variant="outline"
@@ -145,7 +133,11 @@ export default function SessionsPage() {
         </Button>
       ),
     },
-  ];
+  ], []);
+  const grid = useDataTable({
+    columns, rows, rowKey: (session) => session.id,
+    controls: table, total: sessions.data?.total_count ?? 0,
+  });
 
   return (
     <PageLayout>
@@ -190,15 +182,10 @@ export default function SessionsPage() {
       </div>
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(session) => session.id}
+        table={grid}
         isLoading={sessions.isLoading}
         error={sessions.error}
         onRetry={() => void sessions.refetch()}
-        sortKey={table.sortKey}
-        sortDescending={table.sortDescending}
-        onSort={table.toggleSort}
         empty={
           <EmptyState
             icon={MonitorSmartphone}
@@ -212,14 +199,7 @@ export default function SessionsPage() {
         }
       />
 
-      <TablePagination
-        page={table.page}
-        limit={table.limit}
-        total={sessions.data?.total_count ?? 0}
-        onPageChange={table.setPage}
-        onLimitChange={table.setLimit}
-        disabled={sessions.isFetching}
-      />
+      <TablePagination table={grid} disabled={sessions.isFetching} />
 
       <ConfirmDialog
         open={!!revoking}

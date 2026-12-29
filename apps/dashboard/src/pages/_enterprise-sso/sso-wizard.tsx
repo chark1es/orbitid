@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Input,
@@ -27,19 +27,18 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
     setWizardOpen,
     step,
     setStep,
-    form,
-    setForm,
-    saving,
+    editor,
     apiBase,
     domains,
     mapping,
     step0Errors,
     step1Errors,
     allErrors,
-    createConnection,
   } = ctl;
+  const { values: form, setFieldValue, pending: saving, submit: createConnection } = editor;
   const errorRef = useRef<HTMLDivElement>(null);
   const [attemptedSteps, setAttemptedSteps] = useState<number[]>([]);
+  useEffect(() => { if (!wizardOpen) setAttemptedSteps([]); }, [wizardOpen]);
   const stepErrors = step === 0 ? step0Errors : step1Errors;
   /** A fresh step is not an error state: only a Next attempt on it reveals its validation list. */
   const showStepErrors = attemptedSteps.includes(step);
@@ -90,11 +89,11 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
       </div>
       {step === 0 ? (
         <div className="space-y-4">
-          <Field label="Connection name" htmlFor="sso-name" required>
-            <Input id="sso-name" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="Corporate identity provider" />
-          </Field>
+          <editor.AppField name="name">{(field) => (
+            <field.TextField label="Connection name" id="sso-name" required placeholder="Corporate identity provider" />
+          )}</editor.AppField>
           <Field label="Protocol" htmlFor="sso-protocol">
-            <Select value={form.protocol} onValueChange={(protocol) => setForm((current) => ({ ...current, protocol: protocol as Protocol }))}>
+            <Select value={form.protocol} onValueChange={(protocol) => setFieldValue("protocol", protocol as Protocol)}>
               <SelectTrigger id="sso-protocol" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -107,7 +106,7 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
           <Field label="Email domains" required description="Sign-ins with these email domains route to this connection.">
             <StringListEditor
               values={form.domains}
-              onChange={(nextDomains) => setForm((current) => ({ ...current, domains: nextDomains }))}
+              onChange={(nextDomains) => setFieldValue("domains", nextDomains)}
               placeholder="example.com"
               addLabel="Add domain"
               inputType="text"
@@ -129,7 +128,7 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
                 <Input
                   id="sso-idp-metadata-url"
                   value={form.idpMetadataUrl}
-                  onChange={(event) => setForm((current) => ({ ...current, idpMetadataUrl: event.target.value }))}
+                  onChange={(event) => setFieldValue("idpMetadataUrl", event.target.value)}
                   placeholder="https://idp.example.com/metadata"
                   className="font-data text-xs"
                 />
@@ -143,7 +142,7 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     if (!file) return;
-                    void file.text().then((xml) => setForm((current) => ({ ...current, idpMetadataXml: xml })));
+                    void file.text().then((xml) => setFieldValue("idpMetadataXml", xml));
                   }}
                 />
               </Field>
@@ -153,35 +152,23 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
                     id="sso-idp-metadata-xml"
                     rows={4}
                     value={form.idpMetadataXml}
-                    onChange={(event) => setForm((current) => ({ ...current, idpMetadataXml: event.target.value }))}
+                    onChange={(event) => setFieldValue("idpMetadataXml", event.target.value)}
                     className="font-data text-xs"
                   />
                 </Field>
               ) : null}
-              <Field label="IdP entity ID" htmlFor="sso-idp-entity" required={!form.idpMetadataUrl.trim() && !form.idpMetadataXml.trim()}>
-                <Input
-                  id="sso-idp-entity"
-                  value={form.idpEntityId}
-                  onChange={(event) => setForm((current) => ({ ...current, idpEntityId: event.target.value }))}
-                  placeholder="https://idp.example.com/entity"
-                  className="font-data text-xs"
-                />
-              </Field>
-              <Field label="IdP SSO URL" htmlFor="sso-idp-sso" required={!form.idpMetadataUrl.trim() && !form.idpMetadataXml.trim()}>
-                <Input
-                  id="sso-idp-sso"
-                  value={form.idpSsoUrl}
-                  onChange={(event) => setForm((current) => ({ ...current, idpSsoUrl: event.target.value }))}
-                  placeholder="https://idp.example.com/app/sso/saml"
-                  className="font-data text-xs"
-                />
-              </Field>
+              <editor.AppField name="idpEntityId">{(field) => (
+                <field.TextField label="IdP entity ID" id="sso-idp-entity" required={!form.idpMetadataUrl.trim() && !form.idpMetadataXml.trim()} placeholder="https://idp.example.com/entity" className="font-data text-xs" />
+              )}</editor.AppField>
+              <editor.AppField name="idpSsoUrl">{(field) => (
+                <field.TextField label="IdP SSO URL" id="sso-idp-sso" required={!form.idpMetadataUrl.trim() && !form.idpMetadataXml.trim()} placeholder="https://idp.example.com/app/sso/saml" className="font-data text-xs" />
+              )}</editor.AppField>
               <Field label="IdP signing certificate" htmlFor="sso-idp-cert" required={!form.idpMetadataUrl.trim() && !form.idpMetadataXml.trim()} description="PEM or Base64 X.509 certificate.">
                 <Textarea
                   id="sso-idp-cert"
                   rows={5}
                   value={form.idpCertificate}
-                  onChange={(event) => setForm((current) => ({ ...current, idpCertificate: event.target.value }))}
+                  onChange={(event) => setFieldValue("idpCertificate", event.target.value)}
                   className="font-data text-xs"
                   placeholder="-----BEGIN CERTIFICATE-----"
                 />
@@ -189,7 +176,7 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
               <Field label="Attribute mapping (JSON)" error={mapping.error}>
                 <JsonEditor
                   value={form.attributeMappingText}
-                  onChange={(attributeMappingText) => setForm((current) => ({ ...current, attributeMappingText }))}
+                  onChange={(attributeMappingText) => setFieldValue("attributeMappingText", attributeMappingText)}
                   rows={6}
                   error={mapping.error}
                   aria-label="Attribute mapping"
@@ -198,33 +185,16 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
             </>
           ) : (
             <>
-              <Field label="Discovery URL" htmlFor="sso-oidc-discovery" required>
-                <Input
-                  id="sso-oidc-discovery"
-                  value={form.discoveryUrl}
-                  onChange={(event) => setForm((current) => ({ ...current, discoveryUrl: event.target.value }))}
-                  placeholder="https://auth.example.com/.well-known/openid-configuration"
-                  className="font-data text-xs"
-                />
-              </Field>
+              <editor.AppField name="discoveryUrl">{(field) => (
+                <field.TextField label="Discovery URL" id="sso-oidc-discovery" required placeholder="https://auth.example.com/.well-known/openid-configuration" className="font-data text-xs" />
+              )}</editor.AppField>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Client ID" htmlFor="sso-oidc-client-id" required>
-                  <Input
-                    id="sso-oidc-client-id"
-                    value={form.clientId}
-                    onChange={(event) => setForm((current) => ({ ...current, clientId: event.target.value }))}
-                    className="font-data text-xs"
-                  />
-                </Field>
-                <Field label="Client secret" htmlFor="sso-oidc-client-secret" required>
-                  <Input
-                    id="sso-oidc-client-secret"
-                    type="password"
-                    autoComplete="new-password"
-                    value={form.clientSecret}
-                    onChange={(event) => setForm((current) => ({ ...current, clientSecret: event.target.value }))}
-                  />
-                </Field>
+                <editor.AppField name="clientId">{(field) => (
+                  <field.TextField label="Client ID" id="sso-oidc-client-id" required className="font-data text-xs" />
+                )}</editor.AppField>
+                <editor.AppField name="clientSecret">{(field) => (
+                  <field.TextField label="Client secret" id="sso-oidc-client-secret" required type="password" autoComplete="new-password" />
+                )}</editor.AppField>
               </div>
             </>
           )}
@@ -264,19 +234,19 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
             label="Allow subdomains"
             description="Match users in subdomains of the configured domains."
             checked={form.allowSubdomains}
-            onCheckedChange={(allowSubdomains) => setForm((current) => ({ ...current, allowSubdomains }))}
+            onCheckedChange={(allowSubdomains) => setFieldValue("allowSubdomains", allowSubdomains)}
           />
           <SwitchRow
             label="Allow IdP-initiated sign-in"
             description="Accept unsolicited SAML responses from the identity provider."
             checked={form.allowIdpInitiated}
-            onCheckedChange={(allowIdpInitiated) => setForm((current) => ({ ...current, allowIdpInitiated }))}
+            onCheckedChange={(allowIdpInitiated) => setFieldValue("allowIdpInitiated", allowIdpInitiated)}
           />
           <SwitchRow
             label="Sync user attributes"
             description="Update first name, last name, and image from IdP claims on each sign-in."
             checked={form.syncUserAttributes}
-            onCheckedChange={(syncUserAttributes) => setForm((current) => ({ ...current, syncUserAttributes }))}
+            onCheckedChange={(syncUserAttributes) => setFieldValue("syncUserAttributes", syncUserAttributes)}
           />
           <ValidationSummary errors={allErrors} title="Fix these before creating the connection" />
         </div>

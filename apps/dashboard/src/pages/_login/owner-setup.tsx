@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useForm } from "@tanstack/react-form";
 import { Button, Input, Label } from "@orbitid/ui";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { useAuth } from "../../lib/auth";
@@ -8,41 +9,51 @@ import { FormError } from "./form-error";
 /** First run: the person who finishes this form owns the instance. */
 export function OwnerSetup({ onDone }: { onDone: () => void }) {
   const { setupOwner } = useAuth();
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  const element = useRef<HTMLFormElement>(null);
+  const form = useForm({
+    defaultValues: { firstName: "", lastName: "", email: "", password: "" },
+    onSubmit: async ({ value, formApi }) => {
+      setError(null);
+      if (!value.email.trim()) {
+        setError("Enter the email address you will sign in with.");
+        return;
+      }
+      if (!value.password) {
+        setError("Choose a password for the owner account.");
+        return;
+      }
+      try {
+        await setupOwner({
+          first_name: value.firstName.trim() || undefined,
+          last_name: value.lastName.trim() || undefined,
+          email_address: value.email.trim(),
+          password: value.password,
+        });
+        formApi.setFieldValue("password", "");
+        onDone();
+      } catch (cause) {
+        setError(errorMessage(cause, "The instance did not answer. Check that the server is running, then try again."));
+      }
+    },
+  });
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    if (!email.trim()) {
-      setError("Enter the email address you will sign in with.");
-      return;
-    }
-    if (!password) {
-      setError("Choose a password for the owner account.");
-      return;
-    }
-    setPending(true);
-    try {
-      await setupOwner({
-        first_name: firstName.trim() || undefined,
-        last_name: lastName.trim() || undefined,
-        email_address: email.trim(),
-        password,
-      });
-      setPassword("");
-      onDone();
-    } catch (cause) {
-      setError(errorMessage(cause, "The instance did not answer. Check that the server is running, then try again."));
-    } finally {
-      setPending(false);
-    }
-  }
+  useEffect(() => {
+    const node = element.current;
+    if (!node) return;
+    // Password managers can fill silently before hydration or just before submit.
+    const sync = () => {
+      const data = new FormData(node);
+      for (const name of ["firstName", "lastName", "email", "password"] as const) {
+        const value = data.get(name);
+        if (typeof value === "string" && value !== form.getFieldValue(name)) form.setFieldValue(name, value);
+      }
+    };
+    sync();
+    node.addEventListener("submit", sync);
+    return () => node.removeEventListener("submit", sync);
+  }, [form]);
 
   return (
     <>
@@ -54,53 +65,82 @@ export function OwnerSetup({ onDone }: { onDone: () => void }) {
         no secret key needed.
       </p>
 
-      <form onSubmit={onSubmit} className="mt-8 space-y-5" noValidate>
+      <form
+        ref={element}
+        method="post"
+        className="mt-8 space-y-5"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!form.state.isSubmitting) void form.handleSubmit();
+        }}
+      >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="owner-first-name">First name</Label>
-            <Input
-              id="owner-first-name"
-              value={firstName}
-              onChange={(event) => setFirstName(event.target.value)}
-              autoComplete="given-name"
-            />
+            <form.Field name="firstName">
+              {(field) => (
+                <Input
+                  id="owner-first-name"
+                  name={field.name}
+                  value={field.state.value}
+                  onChange={(event) => field.handleChange(event.target.value)}
+                  autoComplete="given-name"
+                />
+              )}
+            </form.Field>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="owner-last-name">Last name</Label>
-            <Input
-              id="owner-last-name"
-              value={lastName}
-              onChange={(event) => setLastName(event.target.value)}
-              autoComplete="family-name"
-            />
+            <form.Field name="lastName">
+              {(field) => (
+                <Input
+                  id="owner-last-name"
+                  name={field.name}
+                  value={field.state.value}
+                  onChange={(event) => field.handleChange(event.target.value)}
+                  autoComplete="family-name"
+                />
+              )}
+            </form.Field>
           </div>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="owner-email">Email address</Label>
-          <Input
-            id="owner-email"
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            autoComplete="email"
-            spellCheck={false}
-            required
-            aria-invalid={!!error}
-            aria-describedby={error ? "setup-error" : undefined}
-          />
+          <form.Field name="email">
+            {(field) => (
+              <Input
+                id="owner-email"
+                type="email"
+                name={field.name}
+                value={field.state.value}
+                onChange={(event) => field.handleChange(event.target.value)}
+                autoComplete="email"
+                spellCheck={false}
+                required
+                aria-invalid={!!error}
+                aria-describedby={error ? "setup-error" : undefined}
+              />
+            )}
+          </form.Field>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="owner-password">Password</Label>
           <div className="relative">
-            <Input
-              id="owner-password"
-              type={showPassword ? "text" : "password"}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              autoComplete="new-password"
-              className="pr-9"
-              required
-            />
+            <form.Field name="password">
+              {(field) => (
+                <Input
+                  id="owner-password"
+                  type={showPassword ? "text" : "password"}
+                  name={field.name}
+                  value={field.state.value}
+                  onChange={(event) => field.handleChange(event.target.value)}
+                  autoComplete="new-password"
+                  className="pr-9"
+                  required
+                />
+              )}
+            </form.Field>
             <button
               type="button"
               className="absolute inset-y-0 right-0 grid w-9 place-items-center rounded-r-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
@@ -118,10 +158,14 @@ export function OwnerSetup({ onDone }: { onDone: () => void }) {
 
         {error ? <FormError id="setup-error" title="Could not create the owner" message={error} /> : null}
 
-        <Button type="submit" className="w-full" disabled={pending}>
-          {pending ? <Loader2 className="animate-spin" aria-hidden /> : null}
-          {pending ? "Creating the owner" : "Create owner and open the console"}
-        </Button>
+        <form.Subscribe selector={(state) => state.isSubmitting}>
+          {(pending) => (
+            <Button type="submit" className="w-full" disabled={pending}>
+              {pending ? <Loader2 className="animate-spin" aria-hidden /> : null}
+              {pending ? "Creating the owner" : "Create owner and open the console"}
+            </Button>
+          )}
+        </form.Subscribe>
       </form>
     </>
   );

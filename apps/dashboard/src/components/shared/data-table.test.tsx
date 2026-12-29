@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Button, Checkbox, TableCell } from "@orbitid/ui";
-import { DataTable, stackedCell, type DataTableColumn } from "./data-table";
+import { DataTable, useDataTable, stackedCell, type DataTableColumn } from "./data-table";
 import { EmptyState } from "./empty-state";
 
 interface Row {
@@ -13,11 +13,11 @@ interface Row {
 const ROWS: Row[] = [{ id: "row_1", name: "Ada Lovelace", status: "Active" }];
 
 const COLUMNS: DataTableColumn<Row>[] = [
-  { id: "name", header: "User", cell: (row) => <span>{row.name}</span> },
-  { id: "status", header: "Status", cell: (row) => <span>{row.status}</span> },
+  { id: "name", header: "User", cell: ({ row: { original: row } }) => <span>{row.name}</span> },
+  { id: "status", header: "Status", cell: ({ row: { original: row } }) => <span>{row.status}</span> },
   {
     id: "actions",
-    header: <span className="sr-only">Actions</span>,
+    header: () => <span className="sr-only">Actions</span>,
     cell: () => (
       <Button type="button" size="sm" variant="outline">
         Inspect
@@ -25,6 +25,26 @@ const COLUMNS: DataTableColumn<Row>[] = [
     ),
   },
 ];
+
+function TestTable({ columns, rows, rowKey, empty, sortKey, sortDescending, onSort }: {
+  columns: DataTableColumn<Row>[];
+  rows: Row[];
+  rowKey: (row: Row) => string;
+  empty?: React.ReactNode;
+  sortKey?: string;
+  sortDescending?: boolean;
+  onSort?: (key: string) => void;
+}) {
+  const sorting = sortKey ? [{ id: sortKey, desc: !!sortDescending }] : [];
+  const table = useDataTable({
+    columns, rows, rowKey,
+    controls: {
+      page: 1, limit: 20, setPage: vi.fn(), sorting,
+      onSortingChange: (update) => onSort?.((typeof update === "function" ? update(sorting) : update)[0].id),
+    },
+  });
+  return <DataTable table={table} empty={empty} />;
+}
 
 function withNarrowViewport() {
   const original = window.matchMedia;
@@ -51,7 +71,7 @@ afterEach(() => {
 
 describe("DataTable", () => {
   it("keeps the real table from sm up", () => {
-    render(<DataTable columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} />);
+    render(<TestTable columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} />);
     expect(screen.getByRole("table")).toBeTruthy();
     expect(document.querySelector('[data-slot="data-table-stack"]')).toBeNull();
   });
@@ -60,7 +80,7 @@ describe("DataTable", () => {
     const restore = withNarrowViewport();
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      render(<DataTable columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} />);
+      render(<TestTable columns={COLUMNS} rows={ROWS} rowKey={(row) => row.id} />);
       expect(screen.queryByRole("table")).toBeNull();
       const stack = document.querySelector('[data-slot="data-table-stack"]');
       expect(stack).toBeTruthy();
@@ -74,6 +94,24 @@ describe("DataTable", () => {
       expect(consoleError).not.toHaveBeenCalled();
     } finally {
       consoleError.mockRestore();
+      restore();
+    }
+  });
+
+  it.each([false, true])("excludes interactive descendants from row clicks (stacked=%s)", (stacked) => {
+    const restore = stacked ? withNarrowViewport() : () => {};
+    const onRowClick = vi.fn();
+    function Clickable() {
+      const table = useDataTable({ rows: ROWS, columns: COLUMNS, rowKey: (row) => row.id });
+      return <DataTable table={table} onRowClick={onRowClick} />;
+    }
+    try {
+      render(<Clickable />);
+      fireEvent.click(screen.getByRole("button", { name: "Inspect" }));
+      expect(onRowClick).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText("Ada Lovelace"));
+      expect(onRowClick).toHaveBeenCalledWith(ROWS[0]);
+    } finally {
       restore();
     }
   });
@@ -99,15 +137,14 @@ describe("DataTable", () => {
     const restore = withNarrowViewport();
     try {
       render(
-        <DataTable
+        <TestTable
           columns={[
             ...COLUMNS.slice(0, 2),
             {
               id: "ip",
               header: "IP address",
-              headerClassName: "hidden md:table-cell",
-              className: "hidden md:table-cell",
-              cell: (row) => <span>{row.id}</span>,
+              meta: { headerClassName: "hidden md:table-cell", className: "hidden md:table-cell" },
+              cell: ({ row: { original: row } }) => <span>{row.id}</span>,
             },
           ]}
           rows={ROWS}
@@ -129,15 +166,15 @@ describe("DataTable", () => {
     const onSelectAll = vi.fn();
     try {
       render(
-        <DataTable
+        <TestTable
           columns={[
             {
               id: "select",
-              header: <Checkbox aria-label="Select all rows" onCheckedChange={onSelectAll} />,
-              cell: (row) => <Checkbox aria-label={`Select ${row.name}`} />,
+              header: () => <Checkbox aria-label="Select all rows" onCheckedChange={onSelectAll} />,
+              cell: ({ row: { original: row } }) => <Checkbox aria-label={`Select ${row.name}`} />,
             },
-            { id: "name", header: "User", cell: (row) => <span>{row.name}</span> },
-            { id: "username", header: "Username", sortKey: "username", cell: (row) => <span>{row.status}</span> },
+            { id: "name", header: "User", cell: ({ row: { original: row } }) => <span>{row.name}</span> },
+            { id: "username", header: "Username", accessorKey: "status", cell: ({ row: { original: row } }) => <span>{row.status}</span> },
           ]}
           rows={ROWS}
           rowKey={(row) => row.id}
@@ -172,7 +209,7 @@ describe("DataTable", () => {
     const restore = withNarrowViewport();
     try {
       render(
-        <DataTable
+        <TestTable
           columns={COLUMNS}
           rows={[]}
           rowKey={(row) => row.id}
@@ -190,7 +227,7 @@ describe("DataTable", () => {
     try {
       const longToken = `operator_session.created_${"a".repeat(160)}`;
       render(
-        <DataTable
+        <TestTable
           columns={[
             { id: "action", header: "Action", cell: () => <code>{longToken}</code> },
             { id: "actor", header: "Actor", cell: () => <span>{longToken}</span> },
@@ -219,7 +256,7 @@ describe("DataTable", () => {
     try {
       const longValue = "x".repeat(200);
       render(
-        <DataTable
+        <TestTable
           columns={[
             { id: "event", header: "Event", cell: () => <span>Signed in</span> },
             { id: "detail", header: "Detail", cell: () => <span>{longValue}</span> },
@@ -255,7 +292,7 @@ describe("DataTable", () => {
 
   it("uses the compact empty state inside a table but a full one on a page", () => {
     const view = render(
-      <DataTable columns={COLUMNS} rows={[]} rowKey={(row) => row.id} empty={<EmptyState title="No users yet" />} />,
+      <TestTable columns={COLUMNS} rows={[]} rowKey={(row) => row.id} empty={<EmptyState title="No users yet" />} />,
     );
     expect(screen.getByText("No users yet").closest("[data-variant]")?.getAttribute("data-variant")).toBe("compact");
     view.unmount();

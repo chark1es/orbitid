@@ -1,7 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { Button, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@orbitid/ui";
+import { Button, TableCell } from "@orbitid/ui";
+import { useDataTable, type DataTableColumn } from "../../../components/shared/table-model";
 import { RuledTable } from "../ui/data";
+
+const rows = [{ id: "endpoint", url: "https://example.com/hooks" }];
+const columns: DataTableColumn<(typeof rows)[number]>[] = [
+  { id: "endpoint", header: "Endpoint", cell: ({ row }) => <TableCell className="max-w-[26rem]">{row.original.url}</TableCell> },
+  { id: "status", header: "Status", cell: () => <TableCell>Active</TableCell> },
+  {
+    id: "actions", header: "Actions", meta: { headerClassName: "text-right" },
+    cell: () => <TableCell><Button size="sm">Delete</Button></TableCell>,
+  },
+];
+
+function Example({ detail, empty }: { detail?: string; empty?: boolean }) {
+  const table = useDataTable({
+    columns: detail ? [
+      columns[0],
+      { id: "detail", header: "Detail", cell: () => <TableCell><span>{detail}</span></TableCell> },
+    ] : columns,
+    rows: empty ? [] : rows,
+    rowKey: (row) => row.id,
+  });
+  return <RuledTable table={table} fullWidth={empty ? <TableCell colSpan={3}>No rows yet</TableCell> : undefined} />;
+}
 
 function withNarrowViewport() {
   const original = window.matchMedia;
@@ -28,26 +51,7 @@ afterEach(() => {
 
 describe("RuledTable", () => {
   it("stays a real table from 640px up", () => {
-    render(
-      <RuledTable>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Endpoint</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className="text-right">Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow>
-            <TableCell>https://example.com/hooks</TableCell>
-            <TableCell>Active</TableCell>
-            <TableCell>
-              <Button size="sm">Delete</Button>
-            </TableCell>
-          </TableRow>
-        </TableBody>
-      </RuledTable>,
-    );
+    render(<Example />);
 
     expect(screen.getByRole("table")).toBeTruthy();
     expect(document.querySelector('[data-slot="ruled-table-stack"]')).toBeNull();
@@ -57,26 +61,7 @@ describe("RuledTable", () => {
     const restore = withNarrowViewport();
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      render(
-        <RuledTable>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Endpoint</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow>
-              <TableCell className="max-w-[26rem]">https://example.com/hooks</TableCell>
-              <TableCell>Active</TableCell>
-              <TableCell>
-                <Button size="sm">Delete</Button>
-              </TableCell>
-            </TableRow>
-          </TableBody>
-        </RuledTable>,
-      );
+      render(<Example />);
 
       expect(screen.queryByRole("table")).toBeNull();
       const stack = document.querySelector('[data-slot="ruled-table-stack"]');
@@ -102,24 +87,7 @@ describe("RuledTable", () => {
     const restore = withNarrowViewport();
     try {
       const longValue = "y".repeat(200);
-      render(
-        <RuledTable>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Endpoint</TableHead>
-              <TableHead>Detail</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow>
-              <TableCell>https://example.com/hooks</TableCell>
-              <TableCell>
-                <span>{longValue}</span>
-              </TableCell>
-            </TableRow>
-          </TableBody>
-        </RuledTable>,
-      );
+      render(<Example detail={longValue} />);
 
       const stack = document.querySelector('[data-slot="ruled-table-stack"]')!;
       const dd = screen.getByText(longValue).closest("dd")!;
@@ -145,20 +113,7 @@ describe("RuledTable", () => {
   it("renders a colSpan row full width in the stacked layout", () => {
     const restore = withNarrowViewport();
     try {
-      render(
-        <RuledTable>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <TableRow>
-              <TableCell colSpan={3}>No rows yet</TableCell>
-            </TableRow>
-          </TableBody>
-        </RuledTable>,
-      );
+      render(<Example empty />);
       expect(screen.getByText("No rows yet")).toBeTruthy();
     } finally {
       restore();

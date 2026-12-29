@@ -5,14 +5,9 @@
 #   SMOKE_KEEP=1 bash scripts/smoke-container.sh     # leave the resources behind for inspection
 #
 # What it checks, against the built image and not a source checkout:
-#   image layout and non-root uid, health and readiness, the served dashboard, the operator-session
-#   key exchange and its cookie, password sign-up (delivery-dependent factors disabled), password
-#   sign-in, an uploaded avatar stored in Postgres, survival across a restart, three replicas
-#   booting concurrently against an empty database without restarts, and a two-replica scale-out.
-#   The scale-out proves Caddy distributes requests to more than one replica (from each replica's
-#   request log, because the shipped proxy adds no upstream header), that a session created through
-#   the load balancer is valid on every replica, and that ORBITID_TRUST_PROXY=1 reads (and Caddy
-#   sanitises) the forwarded client address and scheme.
+#   Runtime images, health and readiness, dashboard, operator cookies, sign-up and sign-in,
+#   avatar persistence across a restart, concurrent first boot and two-replica scale-out.
+#   The scale-out checks Caddy distribution, session sharing and trusted proxy headers.
 #
 # Every container, volume, network, image and compose project is named for this run and removed at the end.
 # The script never touches a Docker resource it did not create.
@@ -367,6 +362,10 @@ if wait_ready 90; then ok "compose stack is ready (database reached)"; else bad 
 assert_eq "$(compose ps --status running --format json 2>/dev/null | grep -c '"Service"')" "2" "compose runs both services"
 assert_eq "$(compose exec -T orbitid id -u)" "10001" "the compose server runs unprivileged"
 assert_eq "$(compose exec -T postgres sh -c 'id -un; test -e /usr/local/bin/gosu || echo no-gosu' | xargs)" "postgres no-gosu" "the compose Postgres runs as postgres and ships no gosu"
+compose exec -T postgres apk info --installed \
+  'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' 'libxml2>=2.13.9-r5' 'krb5-libs>=1.22.4-r0' \
+  'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12' \
+  && ok "Postgres has patched Alpine packages" || bad "Postgres has missing or outdated Alpine packages"
 assert_eq "$(compose exec -T orbitid orbitid keys | awk -F': ' '/Secret key/ {print $2}' | xargs)" "$SECRET" "the CLI reports the configured secret key (documented docker exec command)"
 
 smoke_instance "$PG_BASE" compose_logs "$SECRET" "postgres"
@@ -444,7 +443,8 @@ fi
 # ORBITID_TRUST_PROXY=1 is set by the scale file.
 say "scaled replicas: trusted proxy headers"
 direct_id="$(printf '%s\n' "$replica_ids" | head -1)"
-if "$DOCKER" run --rm --network "container:$direct_id" --entrypoint wget postgres:17.12-alpine3.25 \
+PG_IMAGE="$(scaled images -q postgres)"
+if "$DOCKER" run --rm --network "container:$direct_id" --entrypoint wget "$PG_IMAGE" \
   -S -O /dev/null \
   --header='content-type: application/json' \
   --header='x-forwarded-for: 198.51.100.7' \
@@ -476,7 +476,7 @@ cookie="$(awk '
 ' "$WORKDIR/scaled.jar")"
 if [[ -n "$cookie" ]]; then
   for id in $replica_ids; do
-    if "$DOCKER" run --rm --network "container:$id" --entrypoint wget postgres:17.12-alpine3.25 \
+    if "$DOCKER" run --rm --network "container:$id" --entrypoint wget "$PG_IMAGE" \
       -q -O /dev/null --header="cookie: $cookie" http://127.0.0.1:4000/v1/client/me; then
       ok "the session created through the load balancer is valid on replica ${id:0:12}"
     else

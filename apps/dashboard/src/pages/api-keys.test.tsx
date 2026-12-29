@@ -63,6 +63,25 @@ describe("API keys page", () => {
     expect(await screen.findByText("Page two 0")).toBeTruthy();
   });
 
+  it("filters across all pages and restores the requested page after a temporary clamp", async () => {
+    const keys = [...keysOf(20), { ...KEY, id: "last", prefix: "unique_prefix", subject: "org_7" }];
+    mockApi({ handle: (call) => call.url.includes("/v1/api_keys") ? list(keys) : undefined });
+    renderPage(<ApiKeysPage />);
+    await screen.findByText("Key 0");
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(await screen.findByText("Reporting")).toBeTruthy();
+    const filter = screen.getByLabelText("Filter API keys");
+    fireEvent.change(filter, { target: { value: "  UNIQUE_  " } });
+    expect(screen.getByText("Showing 1–1 of 1")).toBeTruthy();
+    expect(screen.getByText("Reporting")).toBeTruthy();
+    fireEvent.change(filter, { target: { value: "user_1" } });
+    expect(screen.getByText("Key 0")).toBeTruthy();
+    expect(screen.getByText("Showing 1–20 of 20")).toBeTruthy();
+    fireEvent.change(filter, { target: { value: "" } });
+    expect(screen.getByText("Showing 21–21 of 21")).toBeTruthy();
+    expect(screen.getByText("Reporting")).toBeTruthy();
+  });
+
   it("shows a list error", async () => {
     mockApi({
       handle: (call) =>
@@ -161,4 +180,21 @@ describe("API keys page", () => {
     });
     expect(await screen.findByText(/"valid": true/)).toBeTruthy();
   });
+});
+
+it("discards the key draft and validation list when Cancel closes the create sheet", async () => {
+  mockApi();
+  renderPage(<ApiKeysPage />);
+  await screen.findByText("No API keys");
+  const open = screen.getAllByRole("button", { name: /Create API key/ })[0]!;
+  fireEvent.click(open);
+  const sheet = within(await screen.findByRole("dialog"));
+  fireEvent.change(sheet.getByLabelText(/Name/), { target: { value: "Abandoned" } });
+  fireEvent.click(sheet.getByRole("button", { name: "Create key" }));
+  await sheet.findByText("Fix these before creating the key");
+  fireEvent.click(sheet.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(open);
+  const fresh = within(await screen.findByRole("dialog"));
+  expect((fresh.getByLabelText(/Name/) as HTMLInputElement).value).toBe("");
+  expect(fresh.queryByText("Fix these before creating the key")).toBeNull();
 });

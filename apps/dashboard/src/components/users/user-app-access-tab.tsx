@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
 import { KeyRound } from "lucide-react";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ import { ownerLabel, useAllOAuthApplications, useAllOrganizations } from "../../
 import { errorMessage } from "../../lib/errors";
 import { formatDate, userLabel } from "../../lib/format";
 import { ConfirmDialog } from "../shared/confirm-dialog";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
 import { EmptyState } from "../shared/empty-state";
 import { Section } from "../shared/section";
 
@@ -64,11 +64,11 @@ export function UserAppAccessTab({ user }: { user: UserJSON }) {
     }
   }
 
-  const columns: DataTableColumn<OAuthApplicationAccessGrantJSON>[] = [
+  const columns = useMemo<DataTableColumn<OAuthApplicationAccessGrantJSON>[]>(() => [
     {
       id: "application",
       header: "Application",
-      cell: (row) => {
+      cell: ({ row: { original: row } }) => {
         const application = applicationOf(row.application_id);
         return (
           <div className="min-w-0">
@@ -83,11 +83,11 @@ export function UserAppAccessTab({ user }: { user: UserJSON }) {
     {
       id: "owner",
       header: "Owner",
-      cell: (row) => {
+      cell: ({ row: { original: row } }) => {
         const organizationId = applicationOf(row.application_id)?.organization_id;
         return organizationId ? (
           <Link
-            to={`/organizations/${organizationId}?tab=applications`}
+            to="/organizations/$id" params={{ id: organizationId }} search={{ tab: "applications" }}
             className="text-xs underline-offset-4 hover:underline"
           >
             {ownerLabel(organizationId, organizations)}
@@ -100,22 +100,23 @@ export function UserAppAccessTab({ user }: { user: UserJSON }) {
     {
       id: "granted",
       header: "Granted",
-      headerClassName: "hidden md:table-cell",
-      className: "hidden md:table-cell",
-      cell: (row) => <span className="font-data text-xs text-muted-foreground">{formatDate(row.created_at)}</span>,
+      meta: { headerClassName: "hidden md:table-cell", className: "hidden md:table-cell" },
+      cell: ({ row: { original: row } }) => <span className="font-data text-xs text-muted-foreground">{formatDate(row.created_at)}</span>,
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-10 text-right",
-      headerClassName: "w-10",
-      cell: (row) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-10 text-right", headerClassName: "w-10" },
+      cell: ({ row: { original: row } }) => (
         <Button size="xs" variant="outline" disabled={revoking} onClick={() => setSelected(row)}>
           Revoke
         </Button>
       ),
     },
-  ];
+  ], [applications, organizations, revoking]);
+  const grid = useDataTable({
+    columns, rows, rowKey: (row) => row.application_id,
+  });
 
   return (
     <Section
@@ -150,9 +151,7 @@ export function UserAppAccessTab({ user }: { user: UserJSON }) {
       </div>
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(row) => row.application_id}
+        table={grid} virtualize
         isLoading={grants.isLoading}
         error={grants.error}
         onRetry={() => void grants.refetch()}

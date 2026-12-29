@@ -1,3 +1,5 @@
+import type { PagePath } from "../page-path";
+
 export type FeatureStatus = "enabled" | "off" | "needs-config";
 
 export interface FeatureRow {
@@ -6,7 +8,7 @@ export interface FeatureRow {
   status: FeatureStatus;
   value: string;
   detail?: string;
-  tryHref: string;
+  tryHref: PagePath;
   /** OAuth strategy, present on social provider rows so the row can start a real sign-in. */
   strategy?: string;
 }

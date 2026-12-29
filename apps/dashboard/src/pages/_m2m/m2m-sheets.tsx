@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
 import {
   CheckboxRow,
   CopyButton,
@@ -15,18 +14,12 @@ export function MachineSheet({ ctl }: { ctl: M2MController }) {
   const {
     machineOpen,
     setMachineOpen,
-    machineForm,
-    setMachineForm,
-    machineSaving,
+    machineEditor,
     machines,
     machineErrors,
-    saveMachine,
     toggleScopedMachine,
   } = ctl;
-  const [attempted, setAttempted] = useState(false);
-  useEffect(() => {
-    if (!machineOpen) setAttempted(false);
-  }, [machineOpen]);
+  const { values: machineForm, pending: machineSaving, submit: saveMachine, attempted } = machineEditor;
 
   return (
     <DetailSheet
@@ -40,10 +33,7 @@ export function MachineSheet({ ctl }: { ctl: M2MController }) {
             Cancel
           </Button>
           <Button
-            onClick={() => {
-              setAttempted(true);
-              if (machineErrors.length === 0) void saveMachine();
-            }}
+            onClick={() => void saveMachine()}
             disabled={machineSaving}
           >
             {machineSaving ? "Saving…" : machineForm.id ? "Save changes" : "Create machine"}
@@ -52,23 +42,12 @@ export function MachineSheet({ ctl }: { ctl: M2MController }) {
       }
     >
       <div className="space-y-4">
-        <Field label="Name" htmlFor="machine-name" required>
-          <Input
-            id="machine-name"
-            value={machineForm.name}
-            onChange={(event) => setMachineForm((current) => ({ ...current, name: event.target.value }))}
-            placeholder="reporting-worker"
-          />
-        </Field>
-        <Field label="Default token TTL (seconds)" htmlFor="machine-ttl">
-          <Input
-            id="machine-ttl"
-            type="number"
-            min={1}
-            value={machineForm.ttl}
-            onChange={(event) => setMachineForm((current) => ({ ...current, ttl: event.target.value }))}
-          />
-        </Field>
+        <machineEditor.AppField name="name">{(field) => (
+          <field.TextField label="Name" id="machine-name" required placeholder="reporting-worker" />
+        )}</machineEditor.AppField>
+        <machineEditor.AppField name="ttl">{(field) => (
+          <field.TextField label="Default token TTL (seconds)" id="machine-ttl" type="number" min={1} />
+        )}</machineEditor.AppField>
         <Field label="Scoped machines" description="Allow this machine to act on behalf of the selected machines.">
           <div className="max-h-48 space-y-1 overflow-y-auto border border-border p-2">
             {machines.filter((machine) => machine.id !== machineForm.id).length === 0 ? (
@@ -125,15 +104,13 @@ export function MintTokenSheet({ ctl }: { ctl: M2MController }) {
   const {
     mintOpen,
     setMintOpen,
-    mint,
-    setMint,
-    minting,
+    mintEditor,
     mintedToken,
     machines,
     mintErrors,
     claimsParsed,
-    mintToken,
   } = ctl;
+  const { values: mint, setFieldValue, pending: minting, submit: mintToken } = mintEditor;
 
   return (
     <DetailSheet
@@ -154,7 +131,7 @@ export function MintTokenSheet({ ctl }: { ctl: M2MController }) {
     >
       <div className="space-y-4">
         <Field label="Machine" htmlFor="mint-machine">
-          <Select value={mint.machineId} onValueChange={(machineId) => setMint((current) => ({ ...current, machineId }))}>
+          <Select value={mint.machineId} onValueChange={(machineId) => setFieldValue("machineId", machineId)}>
             <SelectTrigger id="mint-machine" className="w-full">
               <SelectValue placeholder="Choose a machine" />
             </SelectTrigger>
@@ -167,19 +144,13 @@ export function MintTokenSheet({ ctl }: { ctl: M2MController }) {
             </SelectContent>
           </Select>
         </Field>
-        <Field label="TTL (seconds)" htmlFor="mint-ttl">
-          <Input
-            id="mint-ttl"
-            type="number"
-            min={1}
-            value={mint.ttl}
-            onChange={(event) => setMint((current) => ({ ...current, ttl: event.target.value }))}
-          />
-        </Field>
+        <mintEditor.AppField name="ttl">{(field) => (
+          <field.TextField label="TTL (seconds)" id="mint-ttl" type="number" min={1} />
+        )}</mintEditor.AppField>
         <Field label="Claims (JSON)">
           <JsonEditor
             value={mint.claimsText}
-            onChange={(claimsText) => setMint((current) => ({ ...current, claimsText }))}
+            onChange={(claimsText) => setFieldValue("claimsText", claimsText)}
             error={claimsParsed.error}
             rows={6}
             aria-label="Token claims"

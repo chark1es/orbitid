@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import type { DailyCount, InstanceStatsJSON } from "../../lib/types";
 import { formatNumber, percent } from "../../lib/format";

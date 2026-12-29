@@ -22,7 +22,7 @@
     "test:maintenance": "node --test scripts/check-repository.test.mjs scripts/ci-plan.test.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.22.0"
   },
   "packageManager": "bun@1.4.4",
   "trustedDependencies": [

@@ -14,7 +14,7 @@ export function socialRows(env: EnvironmentJSON): FeatureRow[] {
         status: "enabled" as const,
         value: config.authenticatable ? "Offered at sign-in and sign-up" : "Offered at sign-up only",
         detail: `Strategy ${strategy}. Client credentials are set on the instance.`,
-        tryHref: "/sign-in",
+        tryHref: "/sign-in" as const,
         strategy,
       };
     });

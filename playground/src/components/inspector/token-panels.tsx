@@ -1,7 +1,7 @@
-"use client";
-
+import { useForm, useSelector } from "@tanstack/react-form";
+import { submitForm } from "@/components/submit-form";
 import * as React from "react";
-import Link from "next/link";
+import { Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { Button, Input } from "@orbitid/ui";
 import { useAuth } from "@orbitid/react";
@@ -101,7 +101,7 @@ export function TokenPanel({
 
       {!isSignedIn ? (
         <p className="px-4 py-4 text-sm text-muted-foreground">
-          No session. <Link href="/sign-in" className="underline underline-offset-4 hover:text-foreground">Sign in</Link> to
+          No session. <Link to="/sign-in" className="underline underline-offset-4 hover:text-foreground">Sign in</Link> to
           mint a token.
         </p>
       ) : error ? (
@@ -171,12 +171,16 @@ export function TemplatePanel({
   record: (event: ClientActivityInput) => void;
 }) {
   const { getToken, isSignedIn } = useAuth();
-  const [template, setTemplate] = React.useState("custom");
+  const form = useForm({
+    defaultValues: { template: "custom" },
+    onSubmit: ({ value }) => fetchTemplate(value.template),
+  });
+  const template = useSelector(form.store, (state) => state.values.template);
   const [token, setToken] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
 
-  async function fetchTemplate() {
+  async function fetchTemplate(template: string) {
     const name = template.trim();
     if (!name) {
       setError("Enter a template name. Create templates in the dashboard under JWT templates.");
@@ -216,10 +220,7 @@ export function TemplatePanel({
       </div>
       <form
         className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-end"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void fetchTemplate();
-        }}
+        onSubmit={submitForm(form)}
       >
         <div className="flex-1">
           <label htmlFor="template-name" className="text-xs font-medium">
@@ -228,7 +229,7 @@ export function TemplatePanel({
           <Input
             id="template-name"
             value={template}
-            onChange={(event) => setTemplate(event.target.value)}
+            onChange={(event) => form.setFieldValue("template", event.target.value)}
             className="font-data mt-1 h-8"
             placeholder="custom"
             autoComplete="off"

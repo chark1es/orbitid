@@ -101,6 +101,8 @@ export interface OrbitIDOptions {
   domain?: string;
   proxyUrl?: string;
   frontendApi?: string;
+  /** Expected `iss` of session tokens, when requests go through another URL. Defaults to the URL requests use. */
+  issuer?: string;
   fetch?: typeof globalThis.fetch;
   signInUrl?: string;
   signUpUrl?: string;

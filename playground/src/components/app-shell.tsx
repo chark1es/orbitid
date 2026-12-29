@@ -1,8 +1,6 @@
-"use client";
-
 import * as React from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { Link, useLocation } from "@tanstack/react-router";
+import type { PagePath } from "@/lib/page-path";
 import type { LucideIcon } from "lucide-react";
 import {
   Building2,
@@ -30,7 +28,7 @@ import { useTheme } from "./theme-provider";
 import { StatusChip } from "./status-chip";
 
 interface NavItem {
-  href: string;
+  href: PagePath;
   label: string;
   icon: LucideIcon;
 }
@@ -76,6 +74,11 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
+/** Widgets keep their own step while mounted, so leaving a step such as `/sign-in/password` needs a fresh page. */
+function leavesStep(pathname: string, href: string): boolean {
+  return pathname !== href && isActive(pathname, href);
+}
+
 function currentLabel(pathname: string): string {
   const match = NAV_GROUPS.flatMap((group) => group.items)
     .filter((item) => isActive(pathname, item.href))
@@ -99,14 +102,18 @@ function ThemeToggle() {
   );
 }
 
-function SessionIndicator() {
+function SessionIndicator({ pathname }: { pathname: string }) {
   const { isLoaded, isSignedIn, userId } = useAuth();
   if (!isLoaded) {
     return <span className="hidden h-4 w-20 animate-pulse rounded-sm bg-muted sm:block" aria-hidden="true" />;
   }
   if (!isSignedIn) {
     return (
-      <Link href="/sign-in" className="text-sm text-muted-foreground hover:text-foreground">
+      <Link
+        to="/sign-in"
+        reloadDocument={leavesStep(pathname, "/sign-in")}
+        className="text-sm text-muted-foreground hover:text-foreground"
+      >
         Sign in
       </Link>
     );
@@ -173,7 +180,9 @@ function RailNav({ pathname, variant }: { pathname: string; variant: "rail" | "p
               return (
                 <li key={item.href}>
                   <Link
-                    href={item.href}
+                    to={item.href}
+                    reloadDocument={leavesStep(pathname, item.href)}
+                    activeOptions={{ exact: item.href === "/" }}
                     aria-current={active ? "page" : undefined}
                     title={rail ? item.label : undefined}
                     className={cn(
@@ -206,7 +215,7 @@ export function AppShell({
   hasProvider: boolean;
   children: React.ReactNode;
 }) {
-  const pathname = usePathname() ?? "/";
+  const pathname = useLocation({ select: (location) => location.pathname });
   const [mobileOpen, setMobileOpen] = React.useState(false);
 
   React.useEffect(() => {
@@ -221,7 +230,7 @@ export function AppShell({
 
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-16 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex lg:w-[232px]">
         <div className="flex h-12 shrink-0 items-center justify-center gap-2 border-b border-sidebar-border px-4 lg:justify-start">
-          <Link href="/" className="flex items-baseline gap-2" aria-label="OrbitID test site">
+          <Link to="/" activeOptions={{ exact: true }} className="flex items-baseline gap-2" aria-label="OrbitID test site">
             <span className="hidden text-base font-semibold tracking-tight lg:inline">OrbitID</span>
             <span className="text-base font-semibold tracking-tight lg:hidden" aria-hidden="true">
               O
@@ -262,7 +271,7 @@ export function AppShell({
               <span className="hidden md:inline">Test site, not for production</span>
             </span>
             <ThemeToggle />
-            {hasProvider ? <SessionIndicator /> : null}
+            {hasProvider ? <SessionIndicator pathname={pathname} /> : null}
           </div>
         </header>
 

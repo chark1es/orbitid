@@ -1,7 +1,5 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { preloadRoute } from "../../pages";
-import { PageFallback } from "../../lib/lazy-page";
+import { Link, Outlet, useLocation, useRouter } from "@tanstack/react-router";
 import {
   AppIcon,
   Sidebar,
@@ -23,7 +21,6 @@ import { useInstance } from "../../lib/instance";
 import { Breadcrumbs } from "./breadcrumbs";
 import { BreadcrumbLabelProvider } from "./breadcrumb-label";
 import { CommandPalette } from "./command-palette";
-import { DocumentTitle } from "./document-title";
 import { InstanceChip } from "./instance-chip";
 import { visibleNavGroups } from "./nav";
 import { ThemeToggle } from "./theme-toggle";
@@ -66,6 +63,11 @@ function hostOf(url: string): string {
 
 export function AppSidebar() {
   const { pathname } = useLocation();
+  const router = useRouter();
+  // Fetch only the page's code. Data read before the click could miss a change made in between.
+  const preloadCode = (href: string) => {
+    for (const route of router.getMatchedRoutes(href)[0]) void router.loadRouteChunk(route)?.catch(() => undefined);
+  };
   const { data: instance } = useInstance();
   const instanceName = instance?.application?.name?.trim() || "OrbitID";
   const organizations = useShowOrganizations();
@@ -98,11 +100,17 @@ export function AppSidebar() {
               <SidebarMenu>
                 {group.items.map((item) => (
                   <SidebarMenuItem key={`${group.label ?? "main"}-${item.href}`}>
-                    <SidebarMenuButton asChild isActive={isActivePath(pathname, item.href)} tooltip={item.title}>
-                      <NavLink to={item.href} end={item.href === "/"} onPointerEnter={() => preloadRoute(item.href)} onFocus={() => preloadRoute(item.href)}>
+                    <SidebarMenuButton asChild isActive={isActivePath(pathname.toLowerCase(), item.href)} tooltip={item.title}>
+                      <Link
+                        to={item.href}
+                        activeOptions={{ exact: item.href === "/", includeSearch: false }}
+                        aria-current={isActivePath(pathname.toLowerCase(), item.href) ? "page" : undefined}
+                        onPointerEnter={() => preloadCode(item.href)}
+                        onFocus={() => preloadCode(item.href)}
+                      >
                         <item.icon aria-hidden />
                         <span className="truncate">{item.title}</span>
-                      </NavLink>
+                      </Link>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}
@@ -125,7 +133,6 @@ export function AppShell() {
 
   return (
     <SidebarProvider open={open} onOpenChange={setOpen}>
-      <DocumentTitle />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:border focus:border-border focus:bg-card focus:px-3 focus:py-1.5 focus:text-sm focus:font-medium"
@@ -150,11 +157,9 @@ export function AppShell() {
           </header>
           <EmailSetupBanner />
           <div id="main-content" className="mx-auto flex w-full max-w-[1280px] flex-1 flex-col gap-6 px-6 py-6">
-            <PageFallback.Provider value={<PageLoader />}>
-              <Suspense fallback={<PageLoader />}>
-                <Outlet />
-              </Suspense>
-            </PageFallback.Provider>
+            <Suspense fallback={<PageLoader />}>
+              <Outlet />
+            </Suspense>
           </div>
         </BreadcrumbLabelProvider>
       </SidebarInset>

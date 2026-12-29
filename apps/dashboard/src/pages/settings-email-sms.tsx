@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useForm, useSelector } from "@tanstack/react-form";
 import { Page as PageLayout } from "../components/shared/page";
 import {
   Button,
@@ -39,15 +40,85 @@ import { useSettingsEditor } from "./_config/use-settings";
 
 type TestState =
   | { state: "idle" }
-  | { state: "sending" }
   | { state: "ok"; to: string; provider: string }
   | { state: "error"; to: string; message: string };
+
+function TestEmail({ provider }: { provider: string }) {
+  const [test, setTest] = useState<TestState>({ state: "idle" });
+  const form = useForm({
+    defaultValues: { to: "" },
+    onSubmit: async ({ value }) => {
+      if (provider === "console") return;
+      const to = value.to.trim();
+      if (!to) {
+        setTest({ state: "error", to, message: "Enter an email address to send the test to." });
+        return;
+      }
+      setTest({ state: "idle" });
+      try {
+        // `email_test` reports the transport it used; failures come back with a redacted, safe message.
+        const response = await api<{ provider?: string }>("POST", "/instance/email_test", { to });
+        setTest({ state: "ok", to, provider: response?.provider ?? provider });
+      } catch (error) {
+        setTest({ state: "error", to, message: errorMessage(error) });
+      }
+    },
+  });
+  const sending = useSelector(form.store, (state) => state.isSubmitting);
+
+  if (provider === "console") return null;
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <div>
+        <p className="text-sm font-medium">Send a test email</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Sends one real message through the saved settings, not the draft on this page. Save first if you just changed
+          the provider.
+        </p>
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <form.Field name="to">
+          {(field) => (
+            <Input
+              type="email"
+              value={field.state.value}
+              onChange={(event) => field.handleChange(event.target.value)}
+              placeholder="you@example.com"
+              aria-label="Test recipient"
+            />
+          )}
+        </form.Field>
+        <Button variant="outline" onClick={() => { if (!form.state.isSubmitting) void form.handleSubmit(); }} disabled={sending}>
+          {sending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" aria-hidden />}
+          {sending ? "Sending…" : "Send test email"}
+        </Button>
+      </div>
+      {test.state === "ok" ? (
+        <p role="status" className="flex items-start gap-2 text-[0.8125rem] leading-relaxed">
+          <CircleCheck className="mt-0.5 size-4 shrink-0 text-go" strokeWidth={1.5} aria-hidden />
+          <span>
+            Delivered to <span className="font-data text-xs">{test.to}</span> through{" "}
+            <span className="font-medium">{emailProviderLabel(test.provider)}</span>. Check the inbox and the spam
+            folder.
+          </span>
+        </p>
+      ) : null}
+      {test.state === "error" ? (
+        <p role="alert" className="flex items-start gap-2 text-[0.8125rem] leading-relaxed">
+          <CircleX className="mt-0.5 size-4 shrink-0 text-signal" strokeWidth={1.5} aria-hidden />
+          <span>
+            <span className="font-medium">The test email was not delivered.</span> {test.message} The server redacts
+            credentials from this message, so it is safe to share.
+          </span>
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 export default function Page() {
   const editor = useSettingsEditor();
   const settings = editor.settings;
-  const [testEmail, setTestEmail] = useState("");
-  const [test, setTest] = useState<TestState>({ state: "idle" });
 
   if (editor.isLoading) return <LoadingPage rows={4} />;
   if (!settings) {
@@ -94,23 +165,6 @@ export default function Page() {
   const number = (value: string) => {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : 0;
-  };
-
-  const sendTest = async () => {
-    if (resolved.provider === "console") return;
-    const to = testEmail.trim();
-    if (!to) {
-      setTest({ state: "error", to, message: "Enter an email address to send the test to." });
-      return;
-    }
-    setTest({ state: "sending" });
-    try {
-      // `email_test` reports the transport it used; failures come back with a redacted, safe message.
-      const response = await api<{ provider?: string }>("POST", "/instance/email_test", { to });
-      setTest({ state: "ok", to, provider: response?.provider ?? resolved.provider });
-    } catch (error) {
-      setTest({ state: "error", to, message: errorMessage(error) });
-    }
   };
 
   return (
@@ -276,47 +330,7 @@ export default function Page() {
           />
         ) : null}
 
-        {resolved.provider !== "console" ? <div className="space-y-2 border-t border-border pt-3">
-          <div>
-            <p className="text-sm font-medium">Send a test email</p>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Sends one real message through the saved settings, not the draft on this page. Save first if you just changed
-              the provider.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Input
-              type="email"
-              value={testEmail}
-              onChange={(event) => setTestEmail(event.target.value)}
-              placeholder="you@example.com"
-              aria-label="Test recipient"
-            />
-            <Button variant="outline" onClick={() => void sendTest()} disabled={test.state === "sending"}>
-              {test.state === "sending" ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" aria-hidden />}
-              {test.state === "sending" ? "Sending…" : "Send test email"}
-            </Button>
-          </div>
-          {test.state === "ok" ? (
-            <p role="status" className="flex items-start gap-2 text-[0.8125rem] leading-relaxed">
-              <CircleCheck className="mt-0.5 size-4 shrink-0 text-go" strokeWidth={1.5} aria-hidden />
-              <span>
-                Delivered to <span className="font-data text-xs">{test.to}</span> through{" "}
-                <span className="font-medium">{emailProviderLabel(test.provider)}</span>. Check the inbox and the spam
-                folder.
-              </span>
-            </p>
-          ) : null}
-          {test.state === "error" ? (
-            <p role="alert" className="flex items-start gap-2 text-[0.8125rem] leading-relaxed">
-              <CircleX className="mt-0.5 size-4 shrink-0 text-signal" strokeWidth={1.5} aria-hidden />
-              <span>
-                <span className="font-medium">The test email was not delivered.</span> {test.message} The server redacts
-                credentials from this message, so it is safe to share.
-              </span>
-            </p>
-          ) : null}
-        </div> : null}
+        <TestEmail provider={resolved.provider} />
 
         <div className="grid gap-4 border-t border-border pt-3 sm:grid-cols-3">
           <Field label="Code length" htmlFor="email-code-length">

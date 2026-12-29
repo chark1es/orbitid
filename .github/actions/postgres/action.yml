@@ -9,10 +9,12 @@ runs:
   steps:
     - name: Start Postgres
       shell: bash
+      env:
+        POSTGRES_PASSWORD: orbit
+        ORBITID_ENCRYPTION_KEY: unused # Required by Compose even when only starting Postgres.
       run: |
-        docker run -d --name pg -p 5432:5432 \
-          -e POSTGRES_USER=orbit -e POSTGRES_PASSWORD=orbit -e POSTGRES_DB=postgres \
-          postgres:17.12-alpine3.25 \
+        docker compose run --build -d --name pg -p 127.0.0.1:5432:5432 \
+          -e POSTGRES_USER=orbit -e POSTGRES_DB=postgres postgres postgres \
           -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
           -c max_connections=1000 -c shared_buffers=256MB
     - name: Wait for Postgres

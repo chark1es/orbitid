@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import type { InstanceSettings } from "@orbitid/shared";
 import { API_URL, getApiUrl } from "./api";
 import { SETTINGS_QUERY_KEY, fetchInstanceSettings } from "../pages/_config/data";
@@ -20,16 +20,22 @@ export async function fetchHealth(): Promise<HealthJSON> {
   };
 }
 
+export function healthQuery() {
+  return queryOptions({ queryKey: ["health", getApiUrl()], queryFn: fetchHealth, staleTime: 60_000, retry: 1 });
+}
+
 export function useHealth() {
-  return useQuery({ queryKey: ["health", getApiUrl()], queryFn: fetchHealth, staleTime: 60_000, retry: 1 });
+  return useQuery(healthQuery());
 }
 
 /**
  * Instance settings, normalized exactly as the settings editor does. Both read the same query key, so they must
  * store the same shape: a raw response here would leave the editor and the navigation disagreeing about it.
  */
+export const instanceQuery = queryOptions({ queryKey: SETTINGS_QUERY_KEY, queryFn: fetchInstanceSettings, staleTime: 15_000 });
+
 export function useInstance() {
-  return useQuery<InstanceSettings>({ queryKey: SETTINGS_QUERY_KEY, queryFn: fetchInstanceSettings, staleTime: 15_000 });
+  return useQuery(instanceQuery);
 }
 
 /** App origin that `sign_in_token` URLs redirect to. */

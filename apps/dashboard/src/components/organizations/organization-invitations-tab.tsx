@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRecordForm } from "../../lib/form";
+import { useMemo, useState } from "react";
 import {
   Button,
   Dialog,
@@ -27,7 +28,7 @@ import { useDebounced } from "../../lib/hooks";
 import { OrganizationRoleItems } from "./role-select";
 import { roleLabel, useOrganizationRoles } from "../../lib/organizations";
 import { buildListPath } from "../../lib/query";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
 import { TablePagination } from "../shared/table-pagination";
 import { EmptyState } from "../shared/empty-state";
 import { StatusBadge } from "../shared/status-badge";
@@ -50,15 +51,17 @@ function InviteDialog({
   onOpenChange: (open: boolean) => void;
   onCreated: (invitation: OrganizationInvitationJSON) => void;
 }) {
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState("org:member");
-  const [pending, setPending] = useState(false);
+  const defaults = { email: "", role: "org:member" };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: ({ email }) => !email.trim(),
+    onSubmit: submit,
+  });
+  const { values: { email, role }, pending } = editor;
   const [error, setError] = useState<string | null>(null);
   const { roles } = useOrganizationRoles(org.id);
 
-  async function submit() {
-    if (!email.trim()) return;
-    setPending(true);
+  async function submit({ email, role }: typeof defaults) {
     setError(null);
     try {
       const invitation = await api<OrganizationInvitationJSON>("POST", `/organizations/${org.id}/invitations`, {
@@ -68,11 +71,9 @@ function InviteDialog({
       });
       onCreated(invitation);
       onOpenChange(false);
-      setEmail("");
+      editor.setFieldValue("email", "");
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -91,14 +92,14 @@ function InviteDialog({
               id="invite-email"
               type="email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
+              onChange={(event) => editor.setFieldValue("email", event.target.value)}
               placeholder="new-member@example.com"
               autoFocus
             />
           </div>
           <div className="space-y-2">
             <Label>Role</Label>
-            <Select value={role} onValueChange={setRole}>
+            <Select value={role} onValueChange={(value) => editor.setFieldValue("role", value)}>
               <SelectTrigger aria-label="Role">
                 <SelectValue />
               </SelectTrigger>
@@ -117,7 +118,7 @@ function InviteDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={pending || !email.trim()}>
+          <Button onClick={() => void editor.submit()} disabled={pending || !email.trim()}>
             <MailPlus aria-hidden /> Send invitation
           </Button>
         </DialogFooter>
@@ -166,34 +167,34 @@ export function OrganizationInvitationsTab({ org, onChanged }: { org: Organizati
     }
   }
 
-  const columns: DataTableColumn<OrganizationInvitationJSON>[] = [
+  const columns = useMemo<DataTableColumn<OrganizationInvitationJSON>[]>(() => [
     {
       id: "email",
       header: "Email",
-      cell: (invitation) => <span className="text-[0.8125rem]">{invitation.email_address}</span>,
+      cell: ({ row: { original: invitation } }) => <span className="text-[0.8125rem]">{invitation.email_address}</span>,
     },
     {
       id: "role",
       header: "Role",
-      cell: (invitation) => <span className="text-sm">{invitation.role_name || roleLabel(invitation.role)}</span>,
+      cell: ({ row: { original: invitation } }) => <span className="text-sm">{invitation.role_name || roleLabel(invitation.role)}</span>,
     },
     {
       id: "status",
       header: "Status",
-      cell: (invitation) => <StatusBadge status={invitation.status} />,
+      cell: ({ row: { original: invitation } }) => <StatusBadge status={invitation.status} />,
     },
     {
       id: "created",
       header: "Sent",
-      cell: (invitation) => (
+      cell: ({ row: { original: invitation } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(invitation.created_at)}</span>
       ),
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-32 text-right",
-      cell: (invitation) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-32 text-right" },
+      cell: ({ row: { original: invitation } }) => (
         <div className="flex justify-end gap-1">
           {invitation.url ? <CopyButton value={invitation.url} label="Copy invitation URL" /> : null}
           <Button
@@ -207,7 +208,20 @@ export function OrganizationInvitationsTab({ org, onChanged }: { org: Organizati
         </div>
       ),
     },
-  ];
+  ], [pending]);
+  const grid = useDataTable({
+    columns, rows, rowKey: (invitation) => invitation.id,
+    total: invitations.data?.total_count ?? 0,
+    controls: {
+      page, limit, setPage,
+      query: debounced,
+      columnFilters: status === "all" ? [] : [{ id: "status", value: status }],
+      setLimit: (value) => {
+        setLimit(value);
+        setPage(1);
+      },
+    },
+  });
 
   return (
     <Section
@@ -251,9 +265,7 @@ export function OrganizationInvitationsTab({ org, onChanged }: { org: Organizati
     >
       <div className="space-y-3">
         <DataTable
-          columns={columns}
-          rows={rows}
-          rowKey={(invitation) => invitation.id}
+          table={grid}
           isLoading={invitations.isLoading}
           error={invitations.error}
           onRetry={() => void invitations.refetch()}
@@ -266,17 +278,7 @@ export function OrganizationInvitationsTab({ org, onChanged }: { org: Organizati
             />
           }
         />
-        <TablePagination
-          page={page}
-          limit={limit}
-          total={invitations.data?.total_count ?? 0}
-          onPageChange={setPage}
-          onLimitChange={(value) => {
-            setLimit(value);
-            setPage(1);
-          }}
-          disabled={invitations.isFetching}
-        />
+        <TablePagination table={grid} disabled={invitations.isFetching} />
       </div>
 
       <InviteDialog

@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { userFilters } from "../lib/table-search";
+import { refreshUsers } from "../lib/user-admin";
+import { useSearchParams } from "../lib/use-search-params";
+import { usersQuery } from "../lib/page-queries";
+import { useEffect, useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
-  Checkbox,
   Input,
   Label,
   SearchInput,
@@ -17,14 +20,14 @@ import {
 import { Ban, ChevronDown, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { UserJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { primaryEmail, userLabel } from "../lib/format";
-import { usersListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { isCompleteDateInput, useDateInputDraft } from "../lib/date-filter";
 import { useDebounced } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
-import { DataTable, type DataTableColumn } from "../components/shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../components/shared/data-table";
+import { selectionColumn, usePageSelection } from "../components/shared/table-model";
 import { TablePagination } from "../components/shared/table-pagination";
 import { EmptyState } from "../components/shared/empty-state";
 import { StatusBadge } from "../components/shared/status-badge";
@@ -33,8 +36,6 @@ import { TimeAgo } from "../components/shared/time-ago";
 import { ConfirmDialog } from "../components/shared/confirm-dialog";
 import { CreateUserDialog } from "../components/users/create-user-dialog";
 import { UserRowActions } from "../components/users/user-row-actions";
-
-const LIST_KEYS = ["banned", "locked", "mfa", "is_anonymous", "created_after", "created_before"];
 
 /** The label token from DESIGN.md: 0.75rem, weight 500, sentence case, muted. */
 const FILTER_LABEL = "text-[0.75rem] font-medium text-muted-foreground";
@@ -62,7 +63,7 @@ function dateInputToMs(value: string, endOfDay = false): number | null {
 }
 
 export default function UsersPage() {
-  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: LIST_KEYS });
+  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: userFilters });
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -71,7 +72,8 @@ export default function UsersPage() {
   const [createdAfterDraft, setCreatedAfterDraft] = useDateInputDraft(toDateInput(table.filter("created_after")));
   const [createdBeforeDraft, setCreatedBeforeDraft] = useDateInputDraft(toDateInput(table.filter("created_before")));
   const [createOpen, setCreateOpen] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selection = usePageSelection(table.searchParams);
+  const { selected } = selection;
   const [bulkPending, setBulkPending] = useState<"ban" | "delete" | null>(null);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
@@ -80,7 +82,6 @@ export default function UsersPage() {
   }, [debouncedSearch]);
 
   useEffect(() => setSearch(table.query), [table.query]);
-  useEffect(() => setSelected(new Set()), [table.searchParams]);
 
   /** Write a date to the URL only when the draft is a complete date, or when the input was cleared. */
   const commitDateFilter = (key: "created_after" | "created_before", value: string, endOfDay = false) => {
@@ -100,27 +101,10 @@ export default function UsersPage() {
         ? "registered"
         : "all";
 
-  const path = usersListPath({
-    page: table.page,
-    limit: table.limit,
-    query: table.query,
-    orderBy: table.orderBy,
-    banned: status === "banned",
-    locked: status === "locked",
-    mfa: mfa === "mfa",
-    isAnonymous: accountType === "all" ? undefined : accountType === "guests",
-    createdAfter: table.filter("created_after") ? Number(table.filter("created_after")) : undefined,
-    createdBefore: table.filter("created_before") ? Number(table.filter("created_before")) : undefined,
-  });
-
-  const users = useApi<{ data: UserJSON[]; total_count: number }>(["users", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const users = useQuery({ ...usersQuery(table), placeholderData: keepPreviousData });
 
   const rows = users.data?.data ?? [];
   const total = users.data?.total_count ?? 0;
-  const allSelected = rows.length > 0 && rows.every((user) => selected.has(user.id));
-  const someSelected = rows.some((user) => selected.has(user.id));
 
   function setStatus(value: string) {
     const next = new URLSearchParams(searchParams);
@@ -129,18 +113,7 @@ export default function UsersPage() {
     next.delete("page");
     if (value === "banned") next.set("banned", "true");
     if (value === "locked") next.set("locked", "true");
-    setSearchParams(next, { replace: true });
-  }
-
-  function toggleAll(checked: boolean) {
-    setSelected((current) => {
-      const next = new Set(current);
-      for (const user of rows) {
-        if (checked) next.add(user.id);
-        else next.delete(user.id);
-      }
-      return next;
-    });
+    setSearchParams(next);
   }
 
   async function bulk(action: "ban" | "delete") {
@@ -160,51 +133,23 @@ export default function UsersPage() {
     );
     setBulkPending(null);
     setConfirmBulkDelete(false);
-    setSelected(new Set());
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["users"] }),
-      queryClient.invalidateQueries({ queryKey: ["stats"] }),
-    ]);
+    selection.clear();
+    await refreshUsers(queryClient);
     if (failures) toast.error(`${ids.length - failures} of ${ids.length} users updated`);
     else toast.success(action === "ban" ? `${ids.length} users banned` : `${ids.length} users deleted`);
   }
 
-  const columns: DataTableColumn<UserJSON>[] = [
-    {
-      id: "select",
-      className: "w-9",
-      headerClassName: "w-9",
-      header: (
-        <Checkbox
-          checked={allSelected ? true : someSelected ? "indeterminate" : false}
-          onCheckedChange={(checked) => toggleAll(checked === true)}
-          aria-label="Select all users on this page"
-        />
-      ),
-      cell: (user) => (
-        <Checkbox
-          checked={selected.has(user.id)}
-          onCheckedChange={(checked) =>
-            setSelected((current) => {
-              const next = new Set(current);
-              if (checked === true) next.add(user.id);
-              else next.delete(user.id);
-              return next;
-            })
-          }
-          aria-label={`Select ${userLabel(user)}`}
-        />
-      ),
-    },
+  const columns = useMemo<DataTableColumn<UserJSON>[]>(() => [
+    selectionColumn<UserJSON>("Select all users on this page", userLabel),
     {
       id: "user",
       header: "User",
-      cell: (user) => (
+      cell: ({ row: { original: user } }) => (
         <div className="flex items-center gap-2.5">
           <UserAvatar name={userLabel(user)} imageUrl={user.image_url} size="sm" />
           <div className="min-w-0">
             <Link
-              to={`/users/${user.id}`}
+              to="/users/$id" params={{ id: user.id }}
               className="block max-w-[32ch] truncate text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {userLabel(user)}
@@ -217,12 +162,10 @@ export default function UsersPage() {
       ),
     },
     {
-      id: "username",
+      accessorKey: "username",
       header: "Username",
-      headerClassName: "hidden xl:table-cell",
-      className: "hidden xl:table-cell",
-      sortKey: "username",
-      cell: (user) => (
+      meta: { headerClassName: "hidden xl:table-cell", className: "hidden xl:table-cell" },
+      cell: ({ row: { original: user } }) => (
         <span className="block max-w-[24ch] truncate font-data text-xs text-muted-foreground" title={user.username ?? undefined}>
           {user.username ?? "—"}
         </span>
@@ -231,7 +174,7 @@ export default function UsersPage() {
     {
       id: "status",
       header: "Status",
-      cell: (user) => (
+      cell: ({ row: { original: user } }) => (
         <div className="flex flex-wrap gap-1">
           {user.banned ? <StatusBadge status="banned" /> : null}
           {user.locked ? <StatusBadge status="locked" /> : null}
@@ -244,29 +187,29 @@ export default function UsersPage() {
       ),
     },
     {
-      id: "created",
+      accessorKey: "created_at",
       header: "Created",
-      sortKey: "created_at",
-      cell: (user) => <TimeAgo value={user.created_at} className="font-data text-xs text-muted-foreground" />,
+      cell: ({ row: { original: user } }) => <TimeAgo value={user.created_at} className="font-data text-xs text-muted-foreground" />,
     },
     {
-      id: "last_sign_in",
+      accessorKey: "last_sign_in_at",
       header: "Last sign-in",
-      headerClassName: "hidden lg:table-cell",
-      className: "hidden lg:table-cell",
-      sortKey: "last_sign_in_at",
-      cell: (user) => (
+      meta: { headerClassName: "hidden lg:table-cell", className: "hidden lg:table-cell" },
+      cell: ({ row: { original: user } }) => (
         <TimeAgo value={user.last_sign_in_at} className="font-data text-xs text-muted-foreground" fallback="Never" />
       ),
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-9 text-right",
-      headerClassName: "w-9",
-      cell: (user) => <UserRowActions user={user} />,
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-9 text-right", headerClassName: "w-9" },
+      cell: ({ row: { original: user } }) => <UserRowActions user={user} />,
     },
-  ];
+  ], []);
+  const grid = useDataTable({
+    columns, rows, rowKey: (user) => user.id,
+    controls: table, total, selection,
+  });
 
   return (
     <PageLayout>
@@ -425,7 +368,7 @@ export default function UsersPage() {
             >
               <Trash2 aria-hidden /> Delete
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+            <Button size="sm" variant="ghost" onClick={selection.clear}>
               Clear selection
             </Button>
           </div>
@@ -433,16 +376,11 @@ export default function UsersPage() {
       ) : null}
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(user) => user.id}
+        table={grid}
         isLoading={users.isLoading}
         error={users.error}
         onRetry={() => void users.refetch()}
-        sortKey={table.sortKey}
-        sortDescending={table.sortDescending}
-        onSort={table.toggleSort}
-        onRowClick={(user) => navigate(`/users/${user.id}`)}
+        onRowClick={(user) => void navigate({ to: "/users/$id", params: { id: user.id } })}
         empty={
           <EmptyState
             icon={Search}
@@ -474,14 +412,7 @@ export default function UsersPage() {
         }
       />
 
-      <TablePagination
-        page={table.page}
-        limit={table.limit}
-        total={total}
-        onPageChange={table.setPage}
-        onLimitChange={table.setLimit}
-        disabled={users.isFetching}
-      />
+      <TablePagination table={grid} disabled={users.isFetching} />
 
       <CreateUserDialog open={createOpen} onOpenChange={setCreateOpen} />
       <ConfirmDialog

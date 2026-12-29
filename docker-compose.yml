@@ -7,17 +7,16 @@
 # which is what makes several replicas possible (see docker-compose.scale.yml).
 services:
   postgres:
-    # The official image with gosu removed. The entrypoint uses gosu only to drop from root, and running as
-    # `postgres` from the start makes that unnecessary. gosu is built on an old Go release that scanners flag
-    # for stdlib CVEs gosu never reaches. Pinned to an exact tag so a stale local `17-alpine` is never reused;
-    # bump it for OS security fixes.
+    # Pin the multi-platform digest so a cached tag cannot select older Alpine packages.
+    # Starting as postgres lets us remove gosu and its bundled Go standard library.
     build:
       dockerfile_inline: |
-        FROM postgres:17.12-alpine3.25
-        RUN rm /usr/local/bin/gosu
+        FROM postgres:17.12-alpine3.25@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        # Alpine 3.25 fixes CVE-2026-124747 in BusyBox 1.38.0-r12.
+        RUN rm /usr/local/bin/gosu \
+         && apk add --no-cache 'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12'
         USER postgres
-    # Built (from cache) on every `up`, so a new FROM tag above takes effect without `--build`.
-    # `docker compose pull` skips this service; the build pulls the base image.
+    # Rebuild on up when the digest changes.
     pull_policy: build
     restart: unless-stopped
     environment:

@@ -10,14 +10,13 @@ export function ConnectionDetail({ ctl }: { ctl: EnterpriseSsoController }) {
     setDetail,
     setSelected,
     updatingAdvanced,
-    replacementSecret,
-    setReplacementSecret,
+    secretForm,
     apiBase,
     toggleActive,
     updateAdvanced,
-    replaceOidcSecret,
     downloadMetadata,
   } = ctl;
+  const { replacementSecret } = secretForm.values;
 
   return (
     <DetailSheet
@@ -88,7 +87,7 @@ export function ConnectionDetail({ ctl }: { ctl: EnterpriseSsoController }) {
                   type="password"
                   autoComplete="new-password"
                   value={replacementSecret}
-                  onChange={(event) => setReplacementSecret(event.target.value)}
+                  onChange={(event) => secretForm.setFieldValue("replacementSecret", event.target.value)}
                   placeholder="Leave blank to keep the stored secret"
                 />
               </Field>
@@ -96,7 +95,7 @@ export function ConnectionDetail({ ctl }: { ctl: EnterpriseSsoController }) {
                 variant="outline"
                 size="sm"
                 disabled={!replacementSecret.trim() || updatingAdvanced}
-                onClick={() => void replaceOidcSecret()}
+                onClick={() => void secretForm.submit()}
               >
                 Replace secret
               </Button>

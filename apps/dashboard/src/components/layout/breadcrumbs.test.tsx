@@ -1,14 +1,14 @@
+import { TestRouter } from "../../test/router";
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
 import { Breadcrumbs } from "./breadcrumbs";
 import { BreadcrumbLabelProvider, shortId, useBreadcrumbLabel } from "./breadcrumb-label";
 
 function renderAt(path: string) {
   return render(
-    <MemoryRouter initialEntries={[path]}>
+    <TestRouter initialEntries={[path]}>
       <Breadcrumbs />
-    </MemoryRouter>,
+    </TestRouter>,
   );
 }
 
@@ -80,12 +80,12 @@ describe("breadcrumbs", () => {
 
   it("renders a registered record name in the same shrinkable last crumb", () => {
     render(
-      <MemoryRouter initialEntries={["/users/user_AbCdEfGhIjKlMnOpQrStUvWxYz"]}>
+      <TestRouter initialEntries={["/users/user_AbCdEfGhIjKlMnOpQrStUvWxYz"]}>
         <BreadcrumbLabelProvider>
           <Breadcrumbs />
           <DetailPage label="Ada Lovelace" />
         </BreadcrumbLabelProvider>
-      </MemoryRouter>,
+      </TestRouter>,
     );
     const crumb = screen.getByText("Ada Lovelace");
     expect(crumb.textContent).toBe("Ada Lovelace");
@@ -105,12 +105,12 @@ describe("breadcrumbs", () => {
 
   it("replaces the id with the name the detail page registers", () => {
     render(
-      <MemoryRouter initialEntries={["/users/user_AbCdEfGhIjKlMnOpQrStUvWxYz"]}>
+      <TestRouter initialEntries={["/users/user_AbCdEfGhIjKlMnOpQrStUvWxYz"]}>
         <BreadcrumbLabelProvider>
           <Breadcrumbs />
           <DetailPage label="Ada Lovelace" />
         </BreadcrumbLabelProvider>
-      </MemoryRouter>,
+      </TestRouter>,
     );
     expect(screen.getByText("Ada Lovelace")).toBeTruthy();
     expect(screen.queryByText(/user_AbCd/)).toBeNull();
@@ -119,12 +119,12 @@ describe("breadcrumbs", () => {
 
   it("registers the organization name on the organization detail crumb", () => {
     render(
-      <MemoryRouter initialEntries={["/organizations/org_AsiNef7hCMCifS8fjrVZCHAN0xY"]}>
+      <TestRouter initialEntries={["/organizations/org_AsiNef7hCMCifS8fjrVZCHAN0xY"]}>
         <BreadcrumbLabelProvider>
           <Breadcrumbs />
           <DetailPage label="Northwind Traders" />
         </BreadcrumbLabelProvider>
-      </MemoryRouter>,
+      </TestRouter>,
     );
     expect(screen.getByText("Northwind Traders")).toBeTruthy();
     expect(screen.queryByText(/org_AsiNef/)).toBeNull();

@@ -1,7 +1,10 @@
+import { useRecordForm } from "../../lib/form";
+import { useQuery } from "@tanstack/react-query";
+import { connectionsQuery } from "../../lib/page-queries";
 import { useState } from "react";
-import type { EnterpriseConnectionJSON, PaginatedList } from "@orbitid/shared";
+import type { EnterpriseConnectionJSON } from "@orbitid/shared";
 import { toast } from "sonner";
-import { api, apiAllPages, getApiUrl, useApi } from "../../lib/api";
+import { api, getApiUrl } from "../../lib/api";
 import { unwrapList } from "../_config/data";
 import {
   errorMessage,
@@ -14,53 +17,62 @@ import { type SsoForm, EMPTY_FORM, samlSpDetails } from "./model";
 
 export function useEnterpriseSso() {
   const apiBase = getApiUrl();
-  const query = useApi<PaginatedList<EnterpriseConnectionJSON>>(["enterprise_connections"], "/enterprise_connections", {
-    queryFn: ({ signal }) => apiAllPages<EnterpriseConnectionJSON>("/enterprise_connections", { signal }),
-  });
+  const query = useQuery(connectionsQuery);
   const connections = unwrapList<EnterpriseConnectionJSON>(query.data);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [step, setStep] = useState(0);
-  const [form, setForm] = useState<SsoForm>(EMPTY_FORM);
-  const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<EnterpriseConnectionJSON | null>(null);
   const [selected, setSelected] = useState<EnterpriseConnectionJSON | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [updatingAdvanced, setUpdatingAdvanced] = useState(false);
-  const [replacementSecret, setReplacementSecret] = useState("");
+  const secretForm = useRecordForm({
+    defaultValues: { replacementSecret: "" },
+    validate: ({ replacementSecret }) => !detail || !replacementSecret.trim(),
+    onSubmit: ({ replacementSecret }) => replaceOidcSecret(replacementSecret),
+  });
 
   const openWizard = () => {
-    setForm(EMPTY_FORM);
+    editor.reset(EMPTY_FORM);
     setStep(0);
     setWizardOpen(true);
   };
 
-  const domains = form.domains.map((domain) => normalizeDomain(domain)).filter(Boolean);
-  const mapping = parseJsonRecord(form.attributeMappingText);
-  const step0Errors: string[] = [];
-  if (!form.name.trim()) step0Errors.push("Connection name is required.");
-  if (domains.length === 0) step0Errors.push("Add at least one email domain.");
-  if (domains.some((domain) => !isValidDomain(domain))) step0Errors.push("Every domain must be a valid email domain.");
-  const step1Errors: string[] = [];
-  const hasMetadata = Boolean(form.idpMetadataUrl.trim() || form.idpMetadataXml.trim());
-  if (form.protocol === "saml") {
-    if (form.idpMetadataUrl.trim() && !isHttpUrl(form.idpMetadataUrl)) step1Errors.push("Metadata URL must be an http(s) URL.");
-    if (!hasMetadata) {
-      if (!form.idpEntityId.trim()) step1Errors.push("IdP entity ID is required.");
-      if (!isHttpUrl(form.idpSsoUrl)) step1Errors.push("IdP SSO URL must be an http(s) URL.");
-      if (!form.idpCertificate.trim()) step1Errors.push("IdP signing certificate is required.");
+  function validateSso(form: SsoForm) {
+    const domains = form.domains.map((domain) => normalizeDomain(domain)).filter(Boolean);
+    const mapping = parseJsonRecord(form.attributeMappingText);
+    const step0Errors: string[] = [];
+    if (!form.name.trim()) step0Errors.push("Connection name is required.");
+    if (domains.length === 0) step0Errors.push("Add at least one email domain.");
+    if (domains.some((domain) => !isValidDomain(domain))) step0Errors.push("Every domain must be a valid email domain.");
+    const step1Errors: string[] = [];
+    const hasMetadata = Boolean(form.idpMetadataUrl.trim() || form.idpMetadataXml.trim());
+    if (form.protocol === "saml") {
+      if (form.idpMetadataUrl.trim() && !isHttpUrl(form.idpMetadataUrl)) step1Errors.push("Metadata URL must be an http(s) URL.");
+      if (!hasMetadata) {
+        if (!form.idpEntityId.trim()) step1Errors.push("IdP entity ID is required.");
+        if (!isHttpUrl(form.idpSsoUrl)) step1Errors.push("IdP SSO URL must be an http(s) URL.");
+        if (!form.idpCertificate.trim()) step1Errors.push("IdP signing certificate is required.");
+      }
+      if (form.idpSsoUrl.trim() && !isHttpUrl(form.idpSsoUrl)) step1Errors.push("IdP SSO URL must be an http(s) URL.");
+      if (mapping.error) step1Errors.push(`Attribute mapping: ${mapping.error}`);
+    } else {
+      if (!isHttpUrl(form.discoveryUrl)) step1Errors.push("Discovery URL must be an http(s) URL.");
+      if (!form.clientId.trim()) step1Errors.push("OIDC client ID is required.");
+      if (!form.clientSecret.trim()) step1Errors.push("OIDC client secret is required.");
     }
-    if (form.idpSsoUrl.trim() && !isHttpUrl(form.idpSsoUrl)) step1Errors.push("IdP SSO URL must be an http(s) URL.");
-    if (mapping.error) step1Errors.push(`Attribute mapping: ${mapping.error}`);
-  } else {
-    if (!isHttpUrl(form.discoveryUrl)) step1Errors.push("Discovery URL must be an http(s) URL.");
-    if (!form.clientId.trim()) step1Errors.push("OIDC client ID is required.");
-    if (!form.clientSecret.trim()) step1Errors.push("OIDC client secret is required.");
+    const allErrors = [...step0Errors, ...step1Errors];
+    return { step0Errors, step1Errors, allErrors, domains, mapping };
   }
-  const allErrors = [...step0Errors, ...step1Errors];
 
-  const createConnection = async () => {
-    if (allErrors.length > 0) return;
-    setSaving(true);
+  const editor = useRecordForm({
+    defaultValues: EMPTY_FORM,
+    validate: (form) => validateSso(form).allErrors,
+    onSubmit: createConnection,
+  });
+  const { step0Errors, step1Errors, allErrors, domains, mapping } = validateSso(editor.values);
+
+  async function createConnection(form: SsoForm) {
+    const { domains, mapping } = validateSso(form);
     try {
       const body: Record<string, unknown> = {
         name: form.name.trim(),
@@ -90,10 +102,8 @@ export function useEnterpriseSso() {
       setWizardOpen(false);
     } catch (error) {
       toast.error("Could not create connection", { description: errorMessage(error) });
-    } finally {
-      setSaving(false);
     }
-  };
+  }
 
   const toggleActive = async (connection: EnterpriseConnectionJSON) => {
     const active = !connection.active;
@@ -123,19 +133,19 @@ export function useEnterpriseSso() {
   };
 
   /** The OIDC client secret is write-only: it is sent alone, never echoed back with the rest of the connection. */
-  const replaceOidcSecret = async () => {
+  async function replaceOidcSecret(replacementSecret: string) {
     if (!detail || !replacementSecret.trim()) return;
     setUpdatingAdvanced(true);
     try {
       await api("PATCH", `/enterprise_connections/${detail.id}`, { client_secret: replacementSecret });
-      setReplacementSecret("");
+      secretForm.reset();
       toast.success("Client secret replaced", { description: "The previous secret stops working immediately." });
     } catch (error) {
       toast.error("Could not replace client secret", { description: errorMessage(error) });
     } finally {
       setUpdatingAdvanced(false);
     }
-  };
+  }
 
   const deleteConnection = async () => {
     if (!selected) return;
@@ -179,17 +189,17 @@ export function useEnterpriseSso() {
     setWizardOpen,
     step,
     setStep,
-    form,
-    setForm,
-    saving,
+    editor,
     detail,
-    setDetail,
+    setDetail: (connection: EnterpriseConnectionJSON | null) => {
+      secretForm.reset();
+      setDetail(connection);
+    },
     selected,
     setSelected,
     deleting,
     updatingAdvanced,
-    replacementSecret,
-    setReplacementSecret,
+    secretForm,
     apiBase,
     query,
     connections,
@@ -199,10 +209,8 @@ export function useEnterpriseSso() {
     step0Errors,
     step1Errors,
     allErrors,
-    createConnection,
     toggleActive,
     updateAdvanced,
-    replaceOidcSecret,
     deleteConnection,
     downloadMetadata,
   };

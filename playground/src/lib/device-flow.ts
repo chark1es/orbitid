@@ -1,3 +1,4 @@
+import "@tanstack/react-start/server-only";
 /**
  * Device authorization grant helpers for the test site: the shape of the code response, how a poll
  * answer is read, and the dev-server memory that keeps the device code off the page.

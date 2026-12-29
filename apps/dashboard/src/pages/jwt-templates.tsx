@@ -1,6 +1,10 @@
-import { useRef, useState } from "react";
+import { useRecordForm } from "../lib/form";
+import { useDataTable, useRowAction, type DataTableColumn } from "../components/shared/table-model";
+import { useQuery } from "@tanstack/react-query";
+import { jwtTemplatesQuery } from "../lib/page-queries";
+import { useMemo, useRef, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import type { JwtTemplateJSON, PaginatedList } from "@orbitid/shared";
+import type { JwtTemplateJSON } from "@orbitid/shared";
 import {
   Accordion,
   AccordionContent,
@@ -13,15 +17,11 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  TableBody,
   TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "@orbitid/ui";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, apiAllPages, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { unwrapList } from "./_config/data";
 import {
   SESSION_SHORTCODES,
@@ -71,29 +71,45 @@ const EMPTY_FORM: TemplateForm = {
 const ALGORITHMS = ["RS256", "ES256", "HS256"];
 
 export default function Page() {
-  const query = useApi<PaginatedList<JwtTemplateJSON>>(["jwt_templates"], "/jwt_templates", {
-    queryFn: ({ signal }) => apiAllPages<JwtTemplateJSON>("/jwt_templates", { signal }),
-  });
+  const query = useQuery(jwtTemplatesQuery);
   const templates = unwrapList<JwtTemplateJSON>(query.data);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [form, setForm] = useState<TemplateForm>(EMPTY_FORM);
-  const [claimsError, setClaimsError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [attempted, setAttempted] = useState(false);
   const [selected, setSelected] = useState<JwtTemplateJSON | null>(null);
   const [deleting, setDeleting] = useState(false);
   const claimsRef = useRef<HTMLTextAreaElement>(null);
 
-  const parsedClaims = parseJsonRecord(form.claimsText);
+  function validateTemplate(form: TemplateForm) {
+    const parsedClaims = parseJsonRecord(form.claimsText);
+    const errors: string[] = [];
+    if (!form.name.trim()) errors.push("Template name is required.");
+    else if (!/^[a-zA-Z0-9_-]{1,64}$/.test(form.name.trim())) errors.push("Use letters, numbers, dashes or underscores in the template name.");
+    if (!parsedClaims.value) errors.push(parsedClaims.error ?? "Claims must be a JSON object.");
+    const lifetime = Number(form.lifetime);
+    const skew = Number(form.allowedClockSkew);
+    if (!Number.isFinite(lifetime) || lifetime < 30) errors.push("Token lifetime must be at least 30 seconds.");
+    if (lifetime > 315_360_000) errors.push("Token lifetime cannot exceed 10 years.");
+    if (!Number.isFinite(skew) || skew < 0) errors.push("Clock skew cannot be negative.");
+    if (skew > 300) errors.push("Clock skew cannot exceed 300 seconds.");
+    if (parsedClaims.value) errors.push(...reservedJwtClaimErrors(parsedClaims.value));
+    if (templates.some((template) => template.name === form.name.trim() && template.id !== form.id)) errors.push("A template with this name already exists.");
+    return { errors, parsedClaims, lifetime, skew };
+  }
+
+  const editor = useRecordForm({
+    defaultValues: EMPTY_FORM,
+    validate: (form) => validateTemplate(form).errors,
+    onSubmit: saveTemplate,
+  });
+  const { values: form, attempted, pending: saving } = editor;
+  const { parsedClaims, errors } = validateTemplate(form);
 
   const openCreate = () => {
-    setForm({ ...EMPTY_FORM, claimsText: formatJson({}) });
-    setClaimsError(null);
+    editor.reset({ ...EMPTY_FORM, claimsText: formatJson({}) });
     setSheetOpen(true);
   };
 
   const openEdit = (template: JwtTemplateJSON) => {
-    setForm({
+    editor.reset({
       id: template.id,
       name: template.name,
       claimsText: formatJson(template.claims),
@@ -102,14 +118,11 @@ export default function Page() {
       signingAlgorithm: template.signing_algorithm || "RS256",
       customSigningKey: template.custom_signing_key,
     });
-    setClaimsError(null);
     setSheetOpen(true);
   };
 
   const updateClaims = (text: string) => {
-    setForm((current) => ({ ...current, claimsText: text }));
-    const parsed = parseJsonRecord(text);
-    setClaimsError(parsed.error);
+    editor.setFieldValue("claimsText", text);
   };
 
   const insertShortcode = (shortcode: string) => {
@@ -126,24 +139,11 @@ export default function Page() {
     });
   };
 
-  const errors: string[] = [];
-  if (!form.name.trim()) errors.push("Template name is required.");
-  else if (!/^[a-zA-Z0-9_-]{1,64}$/.test(form.name.trim())) errors.push("Use letters, numbers, dashes or underscores in the template name.");
-  if (!parsedClaims.value) errors.push(claimsError ?? "Claims must be a JSON object.");
-  const lifetime = Number(form.lifetime);
-  const skew = Number(form.allowedClockSkew);
-  if (!Number.isFinite(lifetime) || lifetime < 30) errors.push("Token lifetime must be at least 30 seconds.");
-  if (lifetime > 315_360_000) errors.push("Token lifetime cannot exceed 10 years.");
-  if (!Number.isFinite(skew) || skew < 0) errors.push("Clock skew cannot be negative.");
-  if (skew > 300) errors.push("Clock skew cannot exceed 300 seconds.");
-  if (parsedClaims.value) errors.push(...reservedJwtClaimErrors(parsedClaims.value));
-  if (templates.some((template) => template.name === form.name.trim() && template.id !== form.id)) errors.push("A template with this name already exists.");
-
   const preview = parsedClaims.value ? previewTemplateClaims(parsedClaims.value, SAMPLE_TEMPLATE_CONTEXT) : null;
 
-  const saveTemplate = async () => {
-    if (errors.length > 0 || !parsedClaims.value) return;
-    setSaving(true);
+  async function saveTemplate(form: TemplateForm) {
+    const { parsedClaims, lifetime, skew } = validateTemplate(form);
+    if (!parsedClaims.value) return;
     try {
       const body = {
         name: form.name.trim(),
@@ -160,10 +160,8 @@ export default function Page() {
       setSheetOpen(false);
     } catch (error) {
       toast.error("Could not save JWT template", { description: errorMessage(error) });
-    } finally {
-      setSaving(false);
     }
-  };
+  }
 
   const deleteTemplate = async () => {
     if (!selected) return;
@@ -179,6 +177,64 @@ export default function Page() {
       setDeleting(false);
     }
   };
+
+  const editTemplate = useRowAction(openEdit);
+  const columns = useMemo<DataTableColumn<(typeof templates)[number]>[]>(() => [
+    {
+      id: "name",
+      header: "Name",
+      cell: ({ row: { original: template } }) => (
+        <TableCell>
+          <div className="flex min-w-0 items-center gap-2">
+            <code className="max-w-[28ch] truncate font-data text-xs font-medium" title={template.name}>{template.name}</code>
+            {template.custom_signing_key ? <MetaChip>Custom key</MetaChip> : null}
+          </div>
+        </TableCell>
+      ),
+    },
+    {
+      id: "lifetime",
+      header: "Lifetime",
+      cell: ({ row: { original: template } }) => <TableCell className="font-data text-xs">{template.lifetime}s</TableCell>,
+    },
+    {
+      id: "clock_skew",
+      header: "Clock skew",
+      cell: ({ row: { original: template } }) => <TableCell className="font-data text-xs">{template.allowed_clock_skew}s</TableCell>,
+    },
+    {
+      id: "algorithm",
+      header: "Algorithm",
+      cell: ({ row: { original: template } }) => <TableCell className="font-data text-xs">{template.signing_algorithm}</TableCell>,
+    },
+    {
+      id: "updated",
+      header: "Updated",
+      cell: ({ row: { original: template } }) => (
+        <TableCell className="font-data text-xs text-muted-foreground">{formatDate(template.updated_at)}</TableCell>
+      ),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      meta: { headerClassName: "w-24 text-right" },
+      cell: ({ row: { original: template } }) => (
+        <TableCell>
+          <div className="flex items-center justify-end gap-1">
+            <Button variant="ghost" size="icon-sm" onClick={() => editTemplate(template)} title="Edit">
+              <Pencil className="size-4" aria-hidden />
+              <span className="sr-only">Edit {template.name}</span>
+            </Button>
+            <Button variant="ghost" size="icon-sm" className="text-destructive" onClick={() => setSelected(template)} title="Delete">
+              <Trash2 className="size-4" aria-hidden />
+              <span className="sr-only">Delete {template.name}</span>
+            </Button>
+          </div>
+        </TableCell>
+      ),
+    },
+  ], [editTemplate, setSelected]);
+  const grid = useDataTable({ columns, rows: templates, rowKey: (template) => template.id });
 
   return (
     <PageLayout>
@@ -214,55 +270,13 @@ export default function Page() {
             }
           />
         ) : (
-          <RuledTable>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Lifetime</TableHead>
-                <TableHead>Clock skew</TableHead>
-                <TableHead>Algorithm</TableHead>
-                <TableHead>Updated</TableHead>
-                <TableHead className="w-24 text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {templates.map((template) => (
-                <TableRow key={template.id}>
-                  <TableCell>
-                    <div className="flex min-w-0 items-center gap-2">
-                      <code className="max-w-[28ch] truncate font-data text-xs font-medium" title={template.name}>{template.name}</code>
-                      {template.custom_signing_key ? <MetaChip>Custom key</MetaChip> : null}
-                    </div>
-                  </TableCell>
-                  <TableCell className="font-data text-xs">{template.lifetime}s</TableCell>
-                  <TableCell className="font-data text-xs">{template.allowed_clock_skew}s</TableCell>
-                  <TableCell className="font-data text-xs">{template.signing_algorithm}</TableCell>
-                  <TableCell className="font-data text-xs text-muted-foreground">{formatDate(template.updated_at)}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center justify-end gap-1">
-                      <Button variant="ghost" size="icon-sm" onClick={() => openEdit(template)} title="Edit">
-                        <Pencil className="size-4" aria-hidden />
-                        <span className="sr-only">Edit {template.name}</span>
-                      </Button>
-                      <Button variant="ghost" size="icon-sm" className="text-destructive" onClick={() => setSelected(template)} title="Delete">
-                        <Trash2 className="size-4" aria-hidden />
-                        <span className="sr-only">Delete {template.name}</span>
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </RuledTable>
+          <RuledTable table={grid} />
         )}
       </section>
 
       <DetailSheet
         open={sheetOpen}
-        onOpenChange={(open) => {
-          setSheetOpen(open);
-          if (!open) setAttempted(false);
-        }}
+        onOpenChange={setSheetOpen}
         title={form.id ? "Edit JWT template" : "New JWT template"}
         description="Claims render per user, session, and active organization. A whole-value shortcode keeps its JSON type."
         footer={
@@ -271,10 +285,7 @@ export default function Page() {
               Cancel
             </Button>
             <Button
-              onClick={() => {
-                setAttempted(true);
-                if (errors.length === 0) void saveTemplate();
-              }}
+              onClick={() => void editor.submit()}
               disabled={saving}
             >
               {saving ? "Saving…" : form.id ? "Save changes" : "Create template"}
@@ -288,7 +299,7 @@ export default function Page() {
               <Input
                 id="template-name"
                 value={form.name}
-                onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
+                onChange={(event) => editor.setFieldValue("name", event.target.value)}
                 placeholder="hasura"
                 className="font-data text-xs"
               />
@@ -296,7 +307,7 @@ export default function Page() {
             <Field label="Signing algorithm" htmlFor="template-algorithm">
               <Select
                 value={form.signingAlgorithm}
-                onValueChange={(signingAlgorithm) => setForm((current) => ({ ...current, signingAlgorithm }))}
+                onValueChange={(signingAlgorithm) => editor.setFieldValue("signingAlgorithm", signingAlgorithm)}
               >
                 <SelectTrigger id="template-algorithm" className="w-full">
                   <SelectValue />
@@ -316,7 +327,7 @@ export default function Page() {
                 type="number"
                 min={30}
                 value={form.lifetime}
-                onChange={(event) => setForm((current) => ({ ...current, lifetime: event.target.value }))}
+                onChange={(event) => editor.setFieldValue("lifetime", event.target.value)}
               />
             </Field>
             <Field label="Allowed clock skew (seconds)" htmlFor="template-skew">
@@ -326,7 +337,7 @@ export default function Page() {
                 min={0}
                 max={300}
                 value={form.allowedClockSkew}
-                onChange={(event) => setForm((current) => ({ ...current, allowedClockSkew: event.target.value }))}
+                onChange={(event) => editor.setFieldValue("allowedClockSkew", event.target.value)}
               />
             </Field>
           </div>
@@ -334,10 +345,10 @@ export default function Page() {
             label="Use a custom signing key"
             description="Sign tokens for this template with a dedicated key instead of the instance key."
             checked={form.customSigningKey}
-            onCheckedChange={(customSigningKey) => setForm((current) => ({ ...current, customSigningKey }))}
+            onCheckedChange={(customSigningKey) => editor.setFieldValue("customSigningKey", customSigningKey)}
           />
           <Field label="Claims (JSON)" required>
-            <JsonEditor ref={claimsRef} value={form.claimsText} onChange={updateClaims} error={claimsError} rows={12} aria-label="Template claims" />
+            <JsonEditor ref={claimsRef} value={form.claimsText} onChange={updateClaims} error={parsedClaims.error} rows={12} aria-label="Template claims" />
           </Field>
           <Accordion type="single" collapsible>
             <AccordionItem value="shortcodes">

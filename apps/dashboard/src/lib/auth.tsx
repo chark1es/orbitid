@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Navigate, useLocation } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Navigate, useLocation } from "@tanstack/react-router";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ApiError, api, getApiUrl, isSameOrigin } from "./api";
 import { errorMessage } from "./errors";
@@ -45,7 +45,7 @@ export interface OwnerSetupInput {
 
 declare global {
   interface Window {
-    /** Started by an inline script in `index.html`, so the status request runs while the bundle downloads. */
+    /** Started by an inline script in the shell (`session-boot.js`), so the status request runs while the bundle downloads. */
     __ORBITID_BOOT__?: { status?: Promise<unknown>; value?: unknown };
   }
 }
@@ -104,55 +104,48 @@ export function clearLegacyCredentials(storage: Storage | undefined = typeof ses
 
 const SIGNED_OUT: OperatorStatus = { operator_session: null, user: null, setup_required: false };
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const queryClient = useQueryClient();
-  // Usually the boot script has answered by the time React renders, so the first paint is already the right screen.
-  const boot = useRef(takeBootStatus());
-  const [status, setStatus] = useState<OperatorStatus | null>(boot.current.value);
-  const [statusError, setStatusError] = useState<string | null>(null);
+/** The guard and React must see the same status, even between opening a session and the next render. */
+export function createSession(queryClient: QueryClient) {
+  const boot = takeBootStatus();
+  let snapshot: { status: OperatorStatus | null; statusError: string | null } = { status: boot.value, statusError: null };
+  const subscribers = new Set<() => void>();
+  function update(status: OperatorStatus | null, statusError: string | null = null) {
+    snapshot = { status, statusError };
+    subscribers.forEach((notify) => notify());
+  }
 
-  const refresh = useCallback(async () => {
+  async function refresh() {
     try {
       const next = await readOperatorStatus();
-      setStatus(next);
-      setStatusError(null);
+      update(next);
       return next;
     } catch (cause) {
-      setStatusError(errorMessage(cause, "The instance did not answer."));
+      update(snapshot.status ?? SIGNED_OUT, errorMessage(cause, "The instance did not answer."));
       throw cause;
     }
-  }, []);
+  }
 
-  // One initial answer per provider, shared across StrictMode's effect replay so it is never asked twice.
-  const initial = useRef<Promise<OperatorStatus> | null>(null);
+  let initial: Promise<void> | undefined;
+  async function check() {
+    if (snapshot.status) return;
+    if (boot.pending) {
+      const value = await boot.pending.catch(() => null);
+      if (isOperatorStatus(value)) {
+        update(value);
+        return;
+      }
+    }
+    // An unusable boot response gets one ordinary request, including normal API error reporting.
+    await refresh().catch(() => undefined);
+  }
 
-  useEffect(() => {
-    clearLegacyCredentials();
-    if (boot.current.value) return;
-    let active = true;
-    const pending = boot.current.pending;
-    // The boot answer when it is usable; otherwise exactly one request of our own.
-    initial.current ??= pending
-      ? pending
-          .then((value) => (isOperatorStatus(value) ? value : Promise.reject(new Error("unexpected boot answer"))))
-          .catch(() => readOperatorStatus())
-      : readOperatorStatus();
-    initial.current
-      .then((next) => {
-        if (active) setStatus(next);
-      })
-      .catch((cause: unknown) => {
-        // An unreachable or rate-limited server is not a signed-in session. The sign-in screen says why.
-        if (!active) return;
-        setStatus((current) => current ?? SIGNED_OUT);
-        setStatusError(errorMessage(cause, "The instance did not answer."));
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  function ready() {
+    // Prefetches can produce a 401 before React mounts the provider.
+    window.addEventListener("orbitid:unauthorized", onUnauthorized);
+    return initial ??= check();
+  }
 
-  const openConsole = useCallback(async () => {
+  async function openConsole() {
     // The answer carries the console session and the account it belongs to, set together: the browser may have
     // switched accounts since this page loaded, and the menu must never name a different one.
     const next = await api<OperatorStatus>("POST", "/operator_sessions/from_user");
@@ -160,57 +153,69 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new ApiError(502, "unexpected_response", "The instance answered with an unexpected status.");
     }
     queryClient.clear();
-    setStatus(next);
-    setStatusError(null);
+    update(next);
     return next.operator_session;
-  }, [queryClient]);
+  }
 
-  const setupOwner = useCallback(
-    async (input: OwnerSetupInput) => {
-      const next = await api<OperatorStatus>("POST", "/operator_sessions/setup", input);
-      queryClient.clear();
-      setStatus(next);
-      return next;
-    },
-    [queryClient],
-  );
+  async function setupOwner(input: OwnerSetupInput) {
+    const next = await api<OperatorStatus>("POST", "/operator_sessions/setup", input);
+    queryClient.clear();
+    update(next);
+    return next;
+  }
 
-  const signOut = useCallback(
-    async (options: { account?: boolean } = {}) => {
-      try {
-        await api("DELETE", options.account ? "/operator_sessions/current?account=true" : "/operator_sessions/current");
-      } catch (cause) {
-        // A 401 means the session was already gone server-side: that is a completed sign-out. Any other failure
-        // (network, 5xx) leaves the cookie live, so the shell must keep showing the session and report the error
-        // rather than claim the operator is signed out while the browser can still reach the Backend API.
-        if (!(cause instanceof ApiError && cause.status === 401)) throw cause;
-      }
-      queryClient.clear();
-      // Ending a console session ends the account session behind it, so the account is signed out too.
-      setStatus((current) => {
-        const hadConsole = !!current?.operator_session;
-        return { ...(current ?? SIGNED_OUT), operator_session: null, user: options.account || hadConsole ? null : current?.user ?? null };
-      });
-      // The server is the source of truth for what is still signed in; settle on its answer quietly.
-      void refresh().catch(() => undefined);
+  async function signOut(options: { account?: boolean } = {}) {
+    try {
+      await api("DELETE", options.account ? "/operator_sessions/current?account=true" : "/operator_sessions/current");
+    } catch (cause) {
+      // A 401 means the session was already gone server-side: that is a completed sign-out. Any other failure
+      // (network, 5xx) leaves the cookie live, so the shell must keep showing the session and report the error
+      // rather than claim the operator is signed out while the browser can still reach the Backend API.
+      if (!(cause instanceof ApiError && cause.status === 401)) throw cause;
+    }
+    queryClient.clear();
+    // Ending a console session ends the account session behind it, so the account is signed out too.
+    const current = snapshot.status ?? SIGNED_OUT;
+    update({ ...current, operator_session: null, user: options.account || current.operator_session ? null : current.user });
+    void refresh().catch(() => undefined);
+  }
+
+  function onUnauthorized(event: Event) {
+    update({ ...(snapshot.status ?? SIGNED_OUT), operator_session: null });
+    queryClient.clear();
+    void refresh().catch(() => undefined);
+    const reason =
+      event instanceof CustomEvent && typeof event.detail === "string"
+        ? event.detail
+        : "Your session is no longer valid. Sign in again.";
+    if (!window.location.pathname.startsWith("/login")) toast.error(reason);
+  }
+
+  return {
+    ready,
+    snapshot: () => snapshot,
+    subscribe(notify: () => void) {
+      subscribers.add(notify);
+      return () => { subscribers.delete(notify); };
     },
-    [queryClient, refresh],
-  );
+    dispose: () => window.removeEventListener("orbitid:unauthorized", onUnauthorized),
+    refresh, openConsole, setupOwner, signOut,
+  };
+}
+
+export type Session = ReturnType<typeof createSession>;
+
+export function AuthProvider({ children, session }: { children: ReactNode; session?: Session }) {
+  const queryClient = useQueryClient();
+  const [store] = useState(() => session ?? createSession(queryClient));
+  const { status, statusError } = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const { refresh, openConsole, setupOwner, signOut } = store;
 
   useEffect(() => {
-    const onUnauthorized = (event: Event) => {
-      setStatus((current) => ({ ...(current ?? SIGNED_OUT), operator_session: null }));
-      queryClient.clear();
-      void refresh().catch(() => undefined);
-      const reason =
-        event instanceof CustomEvent && typeof event.detail === "string"
-          ? event.detail
-          : "Your session is no longer valid. Sign in again.";
-      if (!window.location.pathname.startsWith("/login")) toast.error(reason);
-    };
-    window.addEventListener("orbitid:unauthorized", onUnauthorized);
-    return () => window.removeEventListener("orbitid:unauthorized", onUnauthorized);
-  }, [queryClient, refresh]);
+    clearLegacyCredentials();
+    void store.ready();
+    return store.dispose;
+  }, [store]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -241,19 +246,22 @@ export function accountLabel(account: Pick<ConsoleAccount, "first_name" | "last_
   return name || account.username || account.email_address || "Your account";
 }
 
-/** Route guard for every authenticated page. */
+export function CheckingSession() {
+  return (
+    <div role="status" aria-label="Checking your session" className="min-h-svh bg-background">
+      <span className="sr-only">Checking your session…</span>
+    </div>
+  );
+}
+
+/** Also unmount the shell immediately if sign-out or a 401 ends a session on an already loaded route. */
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { authenticated, checking } = useAuth();
   const location = useLocation();
-  if (checking) {
-    return (
-      <div role="status" aria-label="Checking your session" className="min-h-svh bg-background">
-        <span className="sr-only">Checking your session…</span>
-      </div>
-    );
-  }
+  if (checking) return <CheckingSession />;
   if (!authenticated) {
-    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
+    if (location.pathname === "/login") return null;
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.searchStr }} />;
   }
   return <>{children}</>;
 }

@@ -165,3 +165,38 @@ describe("M2M page", () => {
     });
   });
 });
+
+it("validates token inputs immediately, mints with claims and clears the token on reopen", async () => {
+  const calls = mockApi({ handle: (call) => {
+    if (call.url.includes("/v1/m2m/machines")) return list([MACHINE]);
+    if (call.method === "POST" && call.url.endsWith("/m2m/tokens")) return json({ secret: "test_token" });
+  } });
+  renderPage(<M2MPage />);
+  await screen.findByText(MACHINE.name);
+  const open = screen.getByRole("button", { name: "Mint test token" });
+  fireEvent.click(open);
+  const sheet = within(await screen.findByRole("dialog"));
+  expect(sheet.getByText("Choose a machine.")).toBeTruthy();
+  const mint = sheet.getByRole("button", { name: "Mint token" }) as HTMLButtonElement;
+  expect(mint.disabled).toBe(true);
+  fireEvent.keyDown(sheet.getByLabelText("Machine"), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("option", { name: MACHINE.name }));
+  const ttl = sheet.getByLabelText("TTL (seconds)");
+  fireEvent.change(ttl, { target: { value: "0" } });
+  expect(sheet.getByText("TTL must be a positive number of seconds.")).toBeTruthy();
+  fireEvent.change(ttl, { target: { value: "120" } });
+  fireEvent.change(sheet.getByLabelText("Token claims"), { target: { value: '{"scope":"reports"}' } });
+  fireEvent.click(mint);
+  fireEvent.click(await sheet.findByRole("button", { name: "Reveal secret" }));
+  expect(await sheet.findByText("test_token")).toBeTruthy();
+  expect(calls.find((call) => call.method === "POST")?.body).toEqual({
+    machine_id: MACHINE.id, seconds_until_expiration: 120, claims: { scope: "reports" },
+  });
+  fireEvent.click(sheet.getAllByRole("button", { name: "Close" })[0]!);
+  fireEvent.click(open);
+  const fresh = within(await screen.findByRole("dialog"));
+  expect(fresh.queryByRole("button", { name: "Reveal secret" })).toBeNull();
+  expect(fresh.queryByText("test_token")).toBeNull();
+  expect(fresh.getByText("Choose a machine.")).toBeTruthy();
+  expect((fresh.getByLabelText("TTL (seconds)") as HTMLInputElement).value).toBe("3600");
+});

@@ -80,6 +80,33 @@ describe("invitations page", () => {
     });
   });
 
+  it("keeps the options, but not the address, for the next invitation", async () => {
+    const calls = mockApi({ handle: (call) => (call.url.includes("/v1/invitations") ? list([]) : undefined) });
+    renderPage(<InvitationsPage />);
+    await screen.findByText("No invitations yet");
+    const open = async () => {
+      fireEvent.click(screen.getAllByRole("button", { name: /Create invitation/ })[0]!);
+      return within(await screen.findByRole("dialog"));
+    };
+    const send = async (dialog: Awaited<ReturnType<typeof open>>, email: string) => {
+      fireEvent.change(dialog.getByLabelText("Email address"), { target: { value: email } });
+      fireEvent.click(dialog.getByRole("button", { name: /Create invitation/ }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+
+    const first = await open();
+    fireEvent.change(first.getByLabelText("Expires in days"), { target: { value: "2" } });
+    fireEvent.click(first.getByRole("switch"));
+    await send(first, "one@example.com");
+    const second = await open();
+    expect((second.getByLabelText("Email address") as HTMLInputElement).value).toBe("");
+    await send(second, "two@example.com");
+    expect(calls.filter((call) => call.method === "POST").map((call) => call.body)).toEqual([
+      { email_address: "one@example.com", notify: false, expires_in_days: 2 },
+      { email_address: "two@example.com", notify: false, expires_in_days: 2 },
+    ]);
+  });
+
   it("revokes an invitation after confirmation", async () => {
     const calls = mockApi({
       handle: (call) => (call.url.includes("/v1/invitations") ? list([INVITATION]) : undefined),

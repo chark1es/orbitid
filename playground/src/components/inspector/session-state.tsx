@@ -1,5 +1,3 @@
-"use client";
-
 import { useAuth, useSession, useUser } from "@orbitid/react";
 import { StatusChip } from "../status-chip";
 import { formatDateTime } from "@/lib/format";

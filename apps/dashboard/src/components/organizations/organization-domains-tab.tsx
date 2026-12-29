@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRecordForm } from "../../lib/form";
+import { useMemo, useState } from "react";
 import {
   Button,
   Dialog,
@@ -23,7 +24,7 @@ import { api, useApi } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
 import { formatDate } from "../../lib/format";
 import { asList } from "../../lib/types";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
 import { EmptyState } from "../shared/empty-state";
 import { StatusBadge } from "../shared/status-badge";
 import { ConfirmDialog } from "../shared/confirm-dialog";
@@ -42,24 +43,25 @@ export function AddDomainDialog({
   onOpenChange: (open: boolean) => void;
   onAdded: () => void;
 }) {
-  const [name, setName] = useState("");
-  const [mode, setMode] = useState<string>("manual_invitation");
-  const [pending, setPending] = useState(false);
+  const defaults = { name: "", mode: "manual_invitation" };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: ({ name }) => !name.trim(),
+    onSubmit: submit,
+  });
+  const { values: { name, mode }, pending } = editor;
   const [error, setError] = useState<string | null>(null);
 
-  async function submit() {
-    setPending(true);
+  async function submit({ name, mode }: typeof defaults) {
     setError(null);
     try {
       await api("POST", `/organizations/${org.id}/domains`, { name: name.trim(), enrollment_mode: mode });
       toast.success("Domain added");
       onAdded();
       onOpenChange(false);
-      setName("");
+      editor.setFieldValue("name", "");
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -79,14 +81,14 @@ export function AddDomainDialog({
             <Input
               id="domain-name"
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => editor.setFieldValue("name", event.target.value)}
               placeholder="example.com"
               autoFocus
             />
           </div>
           <div className="space-y-2">
             <Label>Enrollment mode</Label>
-            <Select value={mode} onValueChange={setMode}>
+            <Select value={mode} onValueChange={(value) => editor.setFieldValue("mode", value)}>
               <SelectTrigger aria-label="Enrollment mode" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -109,7 +111,7 @@ export function AddDomainDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={pending || !name.trim()}>
+          <Button onClick={() => void editor.submit()} disabled={pending || !name.trim()}>
             Add domain
           </Button>
         </DialogFooter>
@@ -142,11 +144,11 @@ export function OrganizationDomainsTab({ org, onChanged }: { org: OrganizationJS
     }
   }
 
-  const columns: DataTableColumn<OrganizationDomainJSON>[] = [
+  const columns = useMemo<DataTableColumn<OrganizationDomainJSON>[]>(() => [
     {
       id: "domain",
       header: "Domain",
-      cell: (domain) => (
+      cell: ({ row: { original: domain } }) => (
         <div className="flex items-center gap-2">
           <Globe className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <span className="truncate font-data text-sm">{domain.name}</span>
@@ -156,7 +158,7 @@ export function OrganizationDomainsTab({ org, onChanged }: { org: OrganizationJS
     {
       id: "enrollment",
       header: "Enrollment",
-      cell: (domain) => (
+      cell: ({ row: { original: domain } }) => (
         <EnrollmentModeSelect
           orgId={org.id}
           domain={domain}
@@ -170,20 +172,20 @@ export function OrganizationDomainsTab({ org, onChanged }: { org: OrganizationJS
     {
       id: "status",
       header: "Status",
-      cell: (domain) => <StatusBadge status={domain.verification?.status ?? "unverified"} />,
+      cell: ({ row: { original: domain } }) => <StatusBadge status={domain.verification?.status ?? "unverified"} />,
     },
     {
       id: "added",
       header: "Added",
-      cell: (domain) => (
+      cell: ({ row: { original: domain } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(domain.created_at)}</span>
       ),
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-44 text-right",
-      cell: (domain) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-44 text-right" },
+      cell: ({ row: { original: domain } }) => (
         <div className="flex justify-end gap-1">
           {domain.verification?.status !== "verified" ? (
             <Button
@@ -207,7 +209,10 @@ export function OrganizationDomainsTab({ org, onChanged }: { org: OrganizationJS
         </div>
       ),
     },
-  ];
+  ], [org.id, domainsQuery.refetch, onChanged]);
+  const grid = useDataTable({
+    columns, rows: domains, rowKey: (domain) => domain.id,
+  });
 
   return (
     <Section
@@ -220,9 +225,7 @@ export function OrganizationDomainsTab({ org, onChanged }: { org: OrganizationJS
       }
     >
       <DataTable
-        columns={columns}
-        rows={domains}
-        rowKey={(domain) => domain.id}
+        table={grid}
         isLoading={domainsQuery.isLoading}
         error={domainsQuery.error}
         onRetry={() => void domainsQuery.refetch()}
@@ -233,6 +236,7 @@ export function OrganizationDomainsTab({ org, onChanged }: { org: OrganizationJS
       />
 
       <AddDomainDialog
+        key={org.id}
         org={org}
         open={addOpen}
         onOpenChange={setAddOpen}

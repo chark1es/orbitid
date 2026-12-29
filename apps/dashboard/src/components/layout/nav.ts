@@ -1,3 +1,4 @@
+import type { FileRouteTypes } from "../../routeTree.gen";
 import {
   AppWindow,
   Building2,
@@ -24,7 +25,7 @@ import {
 
 export interface NavItem {
   title: string;
-  href: string;
+  href: Exclude<FileRouteTypes["to"], `${string}$${string}`>;
   icon: LucideIcon;
   /** Hidden from the rail and the command palette while that feature is turned off for the instance. */
   requires?: "organizations";
