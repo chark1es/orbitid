@@ -45,7 +45,7 @@ export interface OwnerSetupInput {
 
 declare global {
   interface Window {
-    /** Started by an inline script in `index.html`, so the status request runs while the bundle downloads. */
+    /** Started by an inline script in the shell (`session-boot.js`), so the status request runs while the bundle downloads. */
     __ORBITID_BOOT__?: { status?: Promise<unknown>; value?: unknown };
   }
 }
