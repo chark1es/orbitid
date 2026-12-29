@@ -1,7 +1,7 @@
 import { QueryObserver } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
-import { createQueryClient } from "./query-client";
+import { DashboardQueryClient } from "./query-client";
 
 const refused = () => Promise.reject(new ApiError(429, "too_many_requests", "Slow down"));
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -13,7 +13,7 @@ afterEach(() => {
 it.each([["without data", undefined], ["with stale data", 30_000]])(
   "shows a loader's refused request once instead of repeating it when the page mounts (%s)",
   async (_name, age) => {
-    const client = createQueryClient();
+    const client = new DashboardQueryClient();
     if (age) client.setQueryData(["users"], "old", { updatedAt: Date.now() - age });
     const queryFn = vi.fn(refused);
     const mount = () => {
@@ -40,7 +40,7 @@ it.each([["without data", undefined], ["with stale data", 30_000]])(
 it.each(["before", "after"])(
   "drops an answer requested before a write when the page mounts %s the write finishes",
   async (order) => {
-    const client = createQueryClient();
+    const client = new DashboardQueryClient();
     const answers: Array<(value: string) => void> = [];
     const queryFn = vi.fn(() => new Promise<string>((resolve) => { answers.push(resolve); }));
     const observer = new QueryObserver(client, { queryKey: ["sessions", "all"], queryFn });
@@ -62,8 +62,33 @@ it.each(["before", "after"])(
   },
 );
 
+it("keeps the error through a Strict Mode resubscription", async () => {
+  const client = new DashboardQueryClient();
+  const queryFn = vi.fn(refused);
+  await client.prefetchQuery({ queryKey: ["users"], queryFn });
+  const observer = new QueryObserver(client, { queryKey: ["users"], queryFn });
+  observer.subscribe(() => {})();
+  const stop = observer.subscribe(() => {});
+  await settle();
+  expect(queryFn).toHaveBeenCalledTimes(1);
+  stop();
+});
+
+it.each(["before", "after"])("asks again on another page when the first was abandoned %s its request failed", async (order) => {
+  const client = new DashboardQueryClient();
+  const queryFn = vi.fn(refused);
+  const prefetch = client.prefetchQuery({ queryKey: ["oauth_applications"], queryFn });
+  if (order === "after") await prefetch;
+  client.startNavigation();
+  await prefetch;
+  const stop = new QueryObserver(client, { queryKey: ["oauth_applications"], queryFn }).subscribe(() => {});
+  expect(queryFn).toHaveBeenCalledTimes(2);
+  stop();
+  await settle();
+});
+
 it("refetches what is on screen after a write", async () => {
-  const client = createQueryClient();
+  const client = new DashboardQueryClient();
   const queryFn = vi.fn(async () => queryFn.mock.calls.length);
   const observer = new QueryObserver(client, { queryKey: ["users"], queryFn });
   const stop = observer.subscribe(() => {});

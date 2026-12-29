@@ -10,7 +10,9 @@ export const Route = createFileRoute("/_console/organizations/")({
   head: consoleHead,
   validateSearch: tableSearch,
   loaderDeps: listDeps,
-  loader: ({ context, deps }) => {
+  loader: ({ context, deps, cause }) => {
+    // On a new filter or page the table on screen asks itself, and two askers would repeat a refused request.
+    if (cause === "stay") return;
     // On a cold cache the feature gate mounts the query once settings confirm access.
     if (!context.queryClient.getQueryData(instanceQuery.queryKey)?.organizations?.enabled) return;
     void context.queryClient.prefetchQuery(organizationsQuery(deps));

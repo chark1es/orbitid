@@ -220,7 +220,8 @@ export function createAuthObject(params: CreateAuthObjectParams): AuthObject {
       if (protectParams.unauthorized === "throw") {
         throw new Error("Not authorized");
       }
-      throw notFound();
+      // The status is for server routes, which have no not-found page to render.
+      throw Object.assign(notFound(), { statusCode: 404 });
     },
   };
 

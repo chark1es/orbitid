@@ -89,6 +89,9 @@ try {
   const me = await send("/me", { cookie });
   assert.equal(me.headers.get("cache-control"), "no-store");
   assert.deepEqual(await me.json(), { userId: "user_demo" });
+  const denied = await send("/me?admin=1", { cookie });
+  assert.equal(denied.status, 404);
+  assert.equal(denied.headers.get("cache-control"), "no-store");
 
   const home = await document("/");
   const guest = await home.text();

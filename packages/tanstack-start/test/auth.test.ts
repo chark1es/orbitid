@@ -111,6 +111,7 @@ describe("auth().protect()", () => {
     const result = await session(await signTestToken({ org_role: "org:member" }));
     const error = await captureError(() => result.protect({ role: "org:admin" }));
     expect(isNotFound(error)).toBe(true);
+    expect(error).toMatchObject({ statusCode: 404 });
   });
 
   it("supports a custom has callback", async () => {

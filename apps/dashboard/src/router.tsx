@@ -2,7 +2,7 @@ import { createRouter, type RouterHistory } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
 import { AuthProvider, CheckingSession, createSession, useAuth } from "./lib/auth";
 import { PageSkeleton } from "./components/shared/page-skeleton";
-import { createQueryClient } from "./lib/query-client";
+import { DashboardQueryClient } from "./lib/query-client";
 import { parseSearch, stringifySearch } from "./lib/search";
 import { routeTree } from "./routeTree.gen";
 
@@ -39,7 +39,7 @@ function RouteError() {
 }
 
 export function getRouter(history?: RouterHistory) {
-  const queryClient = createQueryClient();
+  const queryClient = new DashboardQueryClient();
   const session = createSession(queryClient);
   const router = createRouter({
     routeTree,
@@ -56,6 +56,7 @@ export function getRouter(history?: RouterHistory) {
     Wrap: ({ children }) => <AuthProvider session={session}>{children}</AuthProvider>,
   });
   setupRouterSsrQueryIntegration({ router, queryClient });
+  router.subscribe("onBeforeLoad", () => queryClient.startNavigation());
 
   // Warm only the matched code while status is pending. Loaders run behind the console guard.
   if (!router.isServer) {

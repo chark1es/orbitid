@@ -4,9 +4,9 @@ import { ApiError } from "./api";
 type AnyQuery = Query<any, any, any, any>;
 
 /** Route loaders start a page's requests before the page mounts. These rules keep that invisible to the page. */
-class DashboardQueryClient extends QueryClient {
-  /** Requests a loader started that failed before any component could show the error. */
-  readonly #unshown = new WeakSet<AnyQuery>();
+export class DashboardQueryClient extends QueryClient {
+  /** Requests this navigation's loaders started that failed before any component could show the error. */
+  #unshown = new WeakSet<AnyQuery>();
 
   constructor() {
     super();
@@ -22,14 +22,25 @@ class DashboardQueryClient extends QueryClient {
       },
     });
     this.getQueryCache().subscribe((event) => {
-      if (event.type === "observerRemoved") this.#unshown.delete(event.query);
+      if (event.type !== "observerRemoved") return;
+      const { query } = event;
+      // Strict Mode unsubscribes and subscribes again at once. Only a component that is gone has shown the error.
+      queueMicrotask(() => {
+        if (query.getObserversCount() === 0) this.#unshown.delete(query);
+      });
     });
   }
 
+  /** Forget failures of the page that was being opened, so they cannot silence the next one. */
+  startNavigation() {
+    this.#unshown = new WeakSet();
+  }
+
   override prefetchQuery: QueryClient["prefetchQuery"] = async (options) => {
+    const unshown = this.#unshown;
     await super.prefetchQuery(options);
     const query = this.getQueryCache().find({ queryKey: options.queryKey });
-    if (query?.state.status === "error" && query.getObserversCount() === 0) this.#unshown.add(query);
+    if (query?.state.status === "error" && query.getObserversCount() === 0) unshown.add(query);
   };
 
   /**
@@ -40,8 +51,4 @@ class DashboardQueryClient extends QueryClient {
     await this.cancelQueries(filters);
     return super.invalidateQueries(filters, options);
   };
-}
-
-export function createQueryClient(): QueryClient {
-  return new DashboardQueryClient();
 }

@@ -200,7 +200,10 @@ export default function UserDetailPage() {
             <UserOrganizationsTab user={user} onUpdated={refresh} />
           </TabsContent>
         ) : null}
-        <TabsContent value="roles"><UserRolesTab user={user} /></TabsContent>
+        <TabsContent value="roles">
+          {/* A save that finishes after another user was opened must not fill in that user's form. */}
+          <UserRolesTab key={user.id} user={user} />
+        </TabsContent>
         {showOrganizations ? (
           <TabsContent value="app-access">
             <UserAppAccessTab user={user} />

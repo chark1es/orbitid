@@ -8,7 +8,9 @@ export const Route = createFileRoute("/_console/waitlist")({
   head: consoleHead,
   validateSearch: statusSearch,
   loaderDeps: statusDeps,
-  loader: ({ context, deps }) => {
+  loader: ({ context, deps, cause }) => {
+    // On a new filter or page the table on screen asks itself, and two askers would repeat a refused request.
+    if (cause === "stay") return;
     void context.queryClient.prefetchQuery(waitlistQuery(deps));
   },
   component: WaitlistPage,
