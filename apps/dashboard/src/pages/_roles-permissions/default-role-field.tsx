@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useRecordForm } from "../../lib/form";
 import { useQueryClient } from "@tanstack/react-query";
 import type { InstanceSettings, RoleJSON } from "@orbitid/shared";
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
@@ -23,15 +23,18 @@ export function defaultRoleOptions(roles: RoleJSON[]): RoleJSON[] {
  */
 export function DefaultRoleField({ roles, current, loading }: { roles: RoleJSON[]; current: string | null; loading: boolean }) {
   const queryClient = useQueryClient();
-  const [value, setValue] = useState(current ?? NONE);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => { setValue(current ?? NONE); }, [current]);
+  const editor = useRecordForm({
+    defaultValues: { value: current ?? NONE },
+    validate: ({ value }) => value === (current ?? NONE),
+    onSubmit: ({ value }) => save(value === NONE ? null : value),
+  });
+  const { value } = editor.values;
+  const saving = editor.pending;
   const options = defaultRoleOptions(roles);
   const missing = current !== null && !loading && !options.some((role) => role.key === current);
   const next = value === NONE ? null : value;
 
-  const save = async () => {
-    setSaving(true);
+  async function save(next: string | null) {
     try {
       const response = await api<unknown>("PATCH", "/instance", { roles: { defaultRole: next } });
       queryClient.setQueryData<InstanceSettings>(SETTINGS_QUERY_KEY, normalizeInstanceSettings(response));
@@ -41,17 +44,15 @@ export function DefaultRoleField({ roles, current, loading }: { roles: RoleJSON[
       toast.success(next ? `Default role set to ${next}` : "Default role removed");
     } catch (error) {
       toast.error("Could not save the default role", { description: errorMessage(error) });
-    } finally {
-      setSaving(false);
     }
-  };
+  }
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-[16rem] flex-1 sm:max-w-sm">
           <Field label="Default role" htmlFor="default-instance-role">
-            <Select value={value} onValueChange={setValue} disabled={saving || loading}>
+            <Select value={value} onValueChange={(next) => editor.setFieldValue("value", next)} disabled={saving || loading}>
               <SelectTrigger id="default-instance-role" className="w-full">
                 <SelectValue placeholder="No default role" />
               </SelectTrigger>
@@ -67,7 +68,7 @@ export function DefaultRoleField({ roles, current, loading }: { roles: RoleJSON[
             </Select>
           </Field>
         </div>
-        <Button size="sm" variant="outline" disabled={saving || next === current} onClick={() => void save()}>
+        <Button size="sm" variant="outline" disabled={saving || next === current} onClick={() => void editor.submit()}>
           {saving ? "Saving…" : "Save default"}
         </Button>
       </div>

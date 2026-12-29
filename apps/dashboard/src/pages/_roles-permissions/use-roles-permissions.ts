@@ -1,3 +1,4 @@
+import { useRecordForm } from "../../lib/form";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { PaginatedList, PermissionJSON, RoleJSON } from "@orbitid/shared";
@@ -44,11 +45,7 @@ export function useRolesPermissions() {
   const defaultRoleKey = scope === "app" ? instance.data?.roles?.defaultRole ?? null : instance.data?.organizations?.defaultRole ?? null;
   const permissions = unwrapList<PermissionJSON>(permissionsQuery.data).filter((permission) => permission.key.startsWith(prefix));
   const [roleOpen, setRoleOpen] = useState(false);
-  const [roleForm, setRoleForm] = useState<RoleForm>(EMPTY_ROLE);
-  const [roleSaving, setRoleSaving] = useState(false);
   const [permissionOpen, setPermissionOpen] = useState(false);
-  const [permissionForm, setPermissionForm] = useState<PermissionForm>(EMPTY_PERMISSION);
-  const [permissionSaving, setPermissionSaving] = useState(false);
   const [deleteRole, setDeleteRole] = useState<RoleJSON | null>(null);
   const [deletePermission, setDeletePermission] = useState<PermissionJSON | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -60,11 +57,11 @@ export function useRolesPermissions() {
   }, {});
 
   const openCreateRole = () => {
-    setRoleForm({ ...EMPTY_ROLE, key: prefix, organizationId: organizationFilter || undefined });
+    roleEditor.reset({ ...EMPTY_ROLE, key: prefix, organizationId: organizationFilter || undefined });
     setRoleOpen(true);
   };
   const openEditRole = (role: RoleJSON) => {
-    setRoleForm({
+    roleEditor.reset({
       id: role.id,
       organizationId: role.organization_id ?? null,
       initialOrganizationId: role.organization_id ?? null,
@@ -77,34 +74,52 @@ export function useRolesPermissions() {
     setRoleOpen(true);
   };
   const openCreatePermission = () => {
-    setPermissionForm({ ...EMPTY_PERMISSION, key: prefix });
+    permissionEditor.reset({ ...EMPTY_PERMISSION, key: prefix });
     setPermissionOpen(true);
   };
   const openEditPermission = (permission: PermissionJSON) => {
-    setPermissionForm({ id: permission.id, key: permission.key, name: permission.name, description: permission.description ?? "" });
+    permissionEditor.reset({ id: permission.id, key: permission.key, name: permission.name, description: permission.description ?? "" });
     setPermissionOpen(true);
   };
 
-  const roleErrors: string[] = [];
-  // Existing keys are immutable and may use additional segments accepted by the API.
-  const keyError = roleForm.id ? null : roleKeyError(roleForm.key);
-  if (keyError) roleErrors.push(keyError);
-  if (!roleForm.key.startsWith(prefix)) roleErrors.push(`Use a ${prefix} key for this scope.`);
-  if (!roleForm.name.trim()) roleErrors.push("Role name is required.");
-  if (scope === "org" && roleForm.organizationId === undefined) roleErrors.push("Choose where this role is available.");
-  if (catalog.some((role) => role.key === roleForm.key.trim() && role.id !== roleForm.id)) roleErrors.push("A role with this key already exists.");
+  function validateRole(roleForm: RoleForm) {
+    const roleErrors: string[] = [];
+    // Existing keys are immutable and may use additional segments accepted by the API.
+    const keyError = roleForm.id ? null : roleKeyError(roleForm.key);
+    if (keyError) roleErrors.push(keyError);
+    if (!roleForm.key.startsWith(prefix)) roleErrors.push(`Use a ${prefix} key for this scope.`);
+    if (!roleForm.name.trim()) roleErrors.push("Role name is required.");
+    if (scope === "org" && roleForm.organizationId === undefined) roleErrors.push("Choose where this role is available.");
+    if (catalog.some((role) => role.key === roleForm.key.trim() && role.id !== roleForm.id)) roleErrors.push("A role with this key already exists.");
+    return { roleErrors, keyError };
+  }
 
-  const permissionErrors: string[] = [];
-  const permissionError = permissionKeyError(permissionForm.key);
-  if (permissionError) permissionErrors.push(permissionError);
-  if (!permissionForm.key.startsWith(prefix)) permissionErrors.push(`Use a ${prefix} key for this scope.`);
-  if (!permissionForm.name.trim()) permissionErrors.push("Permission name is required.");
-  if (permissions.some((permission) => permission.key === permissionForm.key.trim() && permission.id !== permissionForm.id))
-    permissionErrors.push("A permission with this key already exists.");
+  const roleEditor = useRecordForm({
+    defaultValues: EMPTY_ROLE,
+    validate: (roleForm) => validateRole(roleForm).roleErrors,
+    onSubmit: saveRole,
+  });
+  const { roleErrors, keyError } = validateRole(roleEditor.values);
 
-  const saveRole = async () => {
-    if (roleErrors.length > 0) return;
-    setRoleSaving(true);
+  function validatePermission(permissionForm: PermissionForm) {
+    const permissionErrors: string[] = [];
+    const permissionError = permissionKeyError(permissionForm.key);
+    if (permissionError) permissionErrors.push(permissionError);
+    if (!permissionForm.key.startsWith(prefix)) permissionErrors.push(`Use a ${prefix} key for this scope.`);
+    if (!permissionForm.name.trim()) permissionErrors.push("Permission name is required.");
+    if (permissions.some((permission) => permission.key === permissionForm.key.trim() && permission.id !== permissionForm.id))
+      permissionErrors.push("A permission with this key already exists.");
+    return { permissionErrors, permissionError };
+  }
+
+  const permissionEditor = useRecordForm({
+    defaultValues: EMPTY_PERMISSION,
+    validate: (permissionForm) => validatePermission(permissionForm).permissionErrors,
+    onSubmit: savePermission,
+  });
+  const { permissionErrors, permissionError } = validatePermission(permissionEditor.values);
+
+  async function saveRole(roleForm: RoleForm) {
     try {
       const body = {
         key: roleForm.key.trim(),
@@ -123,14 +138,10 @@ export function useRolesPermissions() {
       setRoleOpen(false);
     } catch (error) {
       toast.error("Could not save role", { description: errorMessage(error) });
-    } finally {
-      setRoleSaving(false);
     }
-  };
+  }
 
-  const savePermission = async () => {
-    if (permissionErrors.length > 0) return;
-    setPermissionSaving(true);
+  async function savePermission(permissionForm: PermissionForm) {
     try {
       const body = { key: permissionForm.key.trim(), name: permissionForm.name.trim(), description: permissionForm.description.trim() };
       await api(permissionForm.id ? "PATCH" : "POST", permissionForm.id ? `/permissions/${permissionForm.id}` : "/permissions", body);
@@ -139,10 +150,8 @@ export function useRolesPermissions() {
       setPermissionOpen(false);
     } catch (error) {
       toast.error("Could not save permission", { description: errorMessage(error) });
-    } finally {
-      setPermissionSaving(false);
     }
-  };
+  }
 
   const confirmDelete = async () => {
     if (!deleteRole && !deletePermission) return;
@@ -168,24 +177,17 @@ export function useRolesPermissions() {
   };
 
   const togglePermission = (key: string, checked: boolean) => {
-    setRoleForm((current) => ({
-      ...current,
-      permissionKeys: checked ? [...current.permissionKeys, key] : current.permissionKeys.filter((value) => value !== key),
-    }));
+    roleEditor.setFieldValue("permissionKeys", (current) => checked ? [...current, key] : current.filter((value) => value !== key));
   };
 
   return {
     setScope,
     roleOpen,
     setRoleOpen,
-    roleForm,
-    setRoleForm,
-    roleSaving,
+    roleEditor,
     permissionOpen,
     setPermissionOpen,
-    permissionForm,
-    setPermissionForm,
-    permissionSaving,
+    permissionEditor,
     deleteRole,
     setDeleteRole,
     deletePermission,
@@ -213,8 +215,6 @@ export function useRolesPermissions() {
     keyError,
     permissionErrors,
     permissionError,
-    saveRole,
-    savePermission,
     confirmDelete,
     togglePermission,
   };

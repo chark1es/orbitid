@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, Input } from "@orbitid/ui";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button } from "@orbitid/ui";
 import { WEBHOOK_EVENT_TYPES } from "@orbitid/shared";
 import { RotateCw } from "lucide-react";
 import { describeWebhookEvent, isHttpUrl } from "../_config/settings";
@@ -18,19 +17,13 @@ export function EndpointFormSheet({ ctl }: { ctl: WebhooksController }) {
   const {
     sheetOpen,
     setSheetOpen,
-    form,
-    setForm,
-    saving,
+    editor,
     eventGroups,
     formErrors,
     toggleEvent,
     toggleGroup,
-    saveEndpoint,
   } = ctl;
-  const [attempted, setAttempted] = useState(false);
-  useEffect(() => {
-    if (!sheetOpen) setAttempted(false);
-  }, [sheetOpen]);
+  const { values: form, setFieldValue, pending: saving, submit: saveEndpoint, attempted } = editor;
 
   return (
     <DetailSheet
@@ -44,10 +37,7 @@ export function EndpointFormSheet({ ctl }: { ctl: WebhooksController }) {
             Cancel
           </Button>
           <Button
-            onClick={() => {
-              setAttempted(true);
-              if (formErrors.length === 0) void saveEndpoint();
-            }}
+            onClick={() => void saveEndpoint()}
             disabled={saving}
           >
             {saving ? "Saving…" : form.id ? "Save changes" : "Add endpoint"}
@@ -56,28 +46,17 @@ export function EndpointFormSheet({ ctl }: { ctl: WebhooksController }) {
       }
     >
       <div className="space-y-4">
-        <Field label="Endpoint URL" htmlFor="webhook-url" required error={form.url && !isHttpUrl(form.url) ? "Enter an http(s) URL." : null}>
-          <Input
-            id="webhook-url"
-            value={form.url}
-            onChange={(event) => setForm((current) => ({ ...current, url: event.target.value }))}
-            placeholder="https://example.com/webhooks/orbitid"
-            className="font-data text-xs"
-          />
-        </Field>
-        <Field label="Description" htmlFor="webhook-description">
-          <Input
-            id="webhook-description"
-            value={form.description}
-            onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))}
-            placeholder="Production event receiver"
-          />
-        </Field>
+        <editor.AppField name="url">{(field) => (
+          <field.TextField label="Endpoint URL" id="webhook-url" required error={form.url && !isHttpUrl(form.url) ? "Enter an http(s) URL." : null} placeholder="https://example.com/webhooks/orbitid" className="font-data text-xs" />
+        )}</editor.AppField>
+        <editor.AppField name="description">{(field) => (
+          <field.TextField label="Description" id="webhook-description" placeholder="Production event receiver" />
+        )}</editor.AppField>
         <SwitchRow
           label="All events"
           description="Receive every event type. Individual subscriptions are ignored while this is on."
           checked={form.allEvents}
-          onCheckedChange={(allEvents) => setForm((current) => ({ ...current, allEvents }))}
+          onCheckedChange={(allEvents) => setFieldValue("allEvents", allEvents)}
         />
         {!form.allEvents ? (
           <div className="space-y-2 border-t border-border pt-3">
@@ -88,11 +67,11 @@ export function EndpointFormSheet({ ctl }: { ctl: WebhooksController }) {
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setForm((current) => ({ ...current, eventTypes: [...WEBHOOK_EVENT_TYPES] }))}
+                  onClick={() => setFieldValue("eventTypes", [...WEBHOOK_EVENT_TYPES])}
                 >
                   Select all
                 </Button>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setForm((current) => ({ ...current, eventTypes: [] }))}>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setFieldValue("eventTypes", [])}>
                   Clear
                 </Button>
               </div>

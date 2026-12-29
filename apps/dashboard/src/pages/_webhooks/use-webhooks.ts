@@ -1,3 +1,4 @@
+import { useRecordForm } from "../../lib/form";
 import { useQuery } from "@tanstack/react-query";
 import { endpointsQuery } from "../../lib/page-queries";
 import { useState } from "react";
@@ -12,8 +13,6 @@ export function useWebhooks() {
   const query = useQuery(endpointsQuery);
   const endpoints = unwrapList<WebhookEndpointJSON>(query.data);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [form, setForm] = useState<EndpointForm>(EMPTY_FORM);
-  const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState<WebhookEndpointJSON | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [secretEndpoint, setSecretEndpoint] = useState<WebhookEndpointJSON | null>(null);
@@ -35,12 +34,12 @@ export function useWebhooks() {
   const eventGroups = groupWebhookEvents();
 
   const openCreate = () => {
-    setForm(EMPTY_FORM);
+    editor.reset(EMPTY_FORM);
     setSheetOpen(true);
   };
 
   const openEdit = (endpoint: WebhookEndpointJSON) => {
-    setForm({
+    editor.reset({
       id: endpoint.id,
       url: endpoint.url,
       description: endpoint.description ?? "",
@@ -50,30 +49,35 @@ export function useWebhooks() {
     setSheetOpen(true);
   };
 
-  const formErrors: string[] = [];
-  if (!form.url.trim()) formErrors.push("Endpoint URL is required.");
-  else if (!isHttpUrl(form.url)) formErrors.push("Endpoint URL must be an http(s) URL.");
-  if (!form.allEvents && form.eventTypes.length === 0) formErrors.push("Select at least one event or choose all events.");
+  function validateEndpoint(form: EndpointForm) {
+    const formErrors: string[] = [];
+    if (!form.url.trim()) formErrors.push("Endpoint URL is required.");
+    else if (!isHttpUrl(form.url)) formErrors.push("Endpoint URL must be an http(s) URL.");
+    if (!form.allEvents && form.eventTypes.length === 0) formErrors.push("Select at least one event or choose all events.");
+    return formErrors;
+  }
+
+  const editor = useRecordForm({
+    defaultValues: EMPTY_FORM,
+    validate: validateEndpoint,
+    onSubmit: saveEndpoint,
+  });
+  const formErrors = validateEndpoint(editor.values);
 
   const toggleEvent = (event: string) => {
-    setForm((current) => ({
-      ...current,
-      eventTypes: current.eventTypes.includes(event)
-        ? current.eventTypes.filter((value) => value !== event)
-        : [...current.eventTypes, event],
-    }));
+    editor.setFieldValue("eventTypes", (events) => events.includes(event)
+      ? events.filter((value) => value !== event)
+      : [...events, event]);
   };
 
   const toggleGroup = (events: string[], checked: boolean) => {
-    setForm((current) => {
-      const rest = current.eventTypes.filter((event) => !events.includes(event));
-      return { ...current, eventTypes: checked ? [...rest, ...events] : rest };
+    editor.setFieldValue("eventTypes", (current) => {
+      const rest = current.filter((event) => !events.includes(event));
+      return checked ? [...rest, ...events] : rest;
     });
   };
 
-  const saveEndpoint = async () => {
-    if (formErrors.length > 0) return;
-    setSaving(true);
+  async function saveEndpoint(form: EndpointForm) {
     try {
       const body = {
         url: form.url.trim(),
@@ -91,10 +95,8 @@ export function useWebhooks() {
       }
     } catch (error) {
       toast.error("Could not save webhook endpoint", { description: errorMessage(error) });
-    } finally {
-      setSaving(false);
     }
-  };
+  }
 
   const toggleEndpoint = async (endpoint: WebhookEndpointJSON) => {
     try {
@@ -179,9 +181,7 @@ export function useWebhooks() {
   return {
     sheetOpen,
     setSheetOpen,
-    form,
-    setForm,
-    saving,
+    editor,
     selected,
     setSelected,
     deleting,
@@ -205,7 +205,6 @@ export function useWebhooks() {
     formErrors,
     toggleEvent,
     toggleGroup,
-    saveEndpoint,
     toggleEndpoint,
     deleteEndpoint,
     openSecret,

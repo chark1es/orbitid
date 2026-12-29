@@ -1,3 +1,4 @@
+import { useRecordForm } from "../../lib/form";
 import { useQuery } from "@tanstack/react-query";
 import { machinesQuery as machineOptions, tokensQuery as tokenOptions } from "../../lib/page-queries";
 import { useState } from "react";
@@ -15,14 +16,10 @@ export function useM2M() {
   const tokens = unwrapList<M2MTokenJSON>(tokensQuery.data);
 
   const [machineOpen, setMachineOpen] = useState(false);
-  const [machineForm, setMachineForm] = useState<MachineForm>(EMPTY_MACHINE);
-  const [machineSaving, setMachineSaving] = useState(false);
   const [secret, setSecret] = useState<{ title: string; value: string | null } | null>(null);
   const [rotating, setRotating] = useState<M2MMachineJSON | null>(null);
   const [rotatingBusy, setRotatingBusy] = useState(false);
   const [mintOpen, setMintOpen] = useState(false);
-  const [mint, setMint] = useState<MintForm>(EMPTY_MINT);
-  const [minting, setMinting] = useState(false);
   const [mintedToken, setMintedToken] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<M2MTokenJSON | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
@@ -30,11 +27,11 @@ export function useM2M() {
   const machineName = (id: string) => machines.find((machine) => machine.id === id)?.name ?? id;
 
   const openCreate = () => {
-    setMachineForm(EMPTY_MACHINE);
+    machineEditor.reset(EMPTY_MACHINE);
     setMachineOpen(true);
   };
   const openEdit = (machine: M2MMachineJSON) => {
-    setMachineForm({
+    machineEditor.reset({
       id: machine.id,
       name: machine.name,
       ttl: String(machine.default_token_ttl),
@@ -43,14 +40,23 @@ export function useM2M() {
     setMachineOpen(true);
   };
 
-  const machineErrors: string[] = [];
-  if (!machineForm.name.trim()) machineErrors.push("Machine name is required.");
-  const ttl = Number(machineForm.ttl);
-  if (!Number.isFinite(ttl) || ttl <= 0) machineErrors.push("Default token TTL must be a positive number of seconds.");
+  function validateMachine(machineForm: MachineForm) {
+    const machineErrors: string[] = [];
+    if (!machineForm.name.trim()) machineErrors.push("Machine name is required.");
+    const ttl = Number(machineForm.ttl);
+    if (!Number.isFinite(ttl) || ttl <= 0) machineErrors.push("Default token TTL must be a positive number of seconds.");
+    return machineErrors;
+  }
 
-  const saveMachine = async () => {
-    if (machineErrors.length > 0) return;
-    setMachineSaving(true);
+  const machineEditor = useRecordForm({
+    defaultValues: EMPTY_MACHINE,
+    validate: validateMachine,
+    onSubmit: saveMachine,
+  });
+  const machineErrors = validateMachine(machineEditor.values);
+
+  async function saveMachine(machineForm: MachineForm) {
+    const ttl = Number(machineForm.ttl);
     try {
       const body = { name: machineForm.name.trim(), default_token_ttl: ttl, scoped_machines: machineForm.scopedMachines };
       const response = await api<unknown>(machineForm.id ? "PATCH" : "POST", machineForm.id ? `/m2m/machines/${machineForm.id}` : "/m2m/machines", body);
@@ -64,10 +70,8 @@ export function useM2M() {
       }
     } catch (error) {
       toast.error("Could not save machine", { description: errorMessage(error) });
-    } finally {
-      setMachineSaving(false);
     }
-  };
+  }
 
   const rotateSecret = async () => {
     if (!rotating) return;
@@ -85,16 +89,26 @@ export function useM2M() {
     }
   };
 
-  const mintErrors: string[] = [];
-  if (!mint.machineId) mintErrors.push("Choose a machine.");
-  const mintTtl = Number(mint.ttl);
-  if (!Number.isFinite(mintTtl) || mintTtl <= 0) mintErrors.push("TTL must be a positive number of seconds.");
-  const claimsParsed = parseJsonRecord(mint.claimsText);
-  if (claimsParsed.error) mintErrors.push(`Claims: ${claimsParsed.error}`);
+  function validateMint(mint: MintForm) {
+    const mintErrors: string[] = [];
+    if (!mint.machineId) mintErrors.push("Choose a machine.");
+    const mintTtl = Number(mint.ttl);
+    if (!Number.isFinite(mintTtl) || mintTtl <= 0) mintErrors.push("TTL must be a positive number of seconds.");
+    const claimsParsed = parseJsonRecord(mint.claimsText);
+    if (claimsParsed.error) mintErrors.push(`Claims: ${claimsParsed.error}`);
+    return { mintErrors, claimsParsed, mintTtl };
+  }
 
-  const mintToken = async () => {
-    if (!claimsParsed.value || mintErrors.length > 0) return;
-    setMinting(true);
+  const mintEditor = useRecordForm({
+    defaultValues: EMPTY_MINT,
+    validate: (mint) => validateMint(mint).mintErrors,
+    onSubmit: mintToken,
+  });
+  const { mintErrors, claimsParsed } = validateMint(mintEditor.values);
+
+  async function mintToken(mint: MintForm) {
+    const { claimsParsed, mintTtl } = validateMint(mint);
+    if (!claimsParsed.value) return;
     setMintedToken(null);
     try {
       const response = await api<unknown>("POST", "/m2m/tokens", {
@@ -107,10 +121,8 @@ export function useM2M() {
       toast.success("Token minted");
     } catch (error) {
       toast.error("Could not mint token", { description: errorMessage(error) });
-    } finally {
-      setMinting(false);
     }
-  };
+  }
 
   const revokeToken = async () => {
     if (!revoking) return;
@@ -128,18 +140,13 @@ export function useM2M() {
   };
 
   const toggleScopedMachine = (id: string, checked: boolean) => {
-    setMachineForm((current) => ({
-      ...current,
-      scopedMachines: checked ? [...current.scopedMachines, id] : current.scopedMachines.filter((value) => value !== id),
-    }));
+    machineEditor.setFieldValue("scopedMachines", (current) => checked ? [...current, id] : current.filter((value) => value !== id));
   };
 
   return {
     machineOpen,
     setMachineOpen,
-    machineForm,
-    setMachineForm,
-    machineSaving,
+    machineEditor,
     secret,
     setSecret,
     rotating,
@@ -147,9 +154,8 @@ export function useM2M() {
     rotatingBusy,
     mintOpen,
     setMintOpen,
-    mint,
-    setMint,
-    minting,
+    mintEditor,
+    setMint: mintEditor.reset,
     mintedToken,
     setMintedToken,
     revoking,
@@ -163,12 +169,9 @@ export function useM2M() {
     openCreate,
     openEdit,
     machineErrors,
-    ttl,
-    saveMachine,
     rotateSecret,
     mintErrors,
     claimsParsed,
-    mintToken,
     revokeToken,
     toggleScopedMachine,
   };

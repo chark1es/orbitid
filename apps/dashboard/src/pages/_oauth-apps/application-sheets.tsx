@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
 import { Pencil, RotateCw } from "lucide-react";
@@ -21,12 +20,9 @@ import { GROUPS_CLAIM_OPTIONS, INSTANCE_WIDE, numberFrom, uniqueScopes, type App
 import { ownerLabel } from "../../lib/app-ownership";
 
 export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
-  const { sheetOpen, setSheetOpen, form, setForm, saving, formErrors, saveApplication, organizations } = ctl;
+  const { sheetOpen, setSheetOpen, editor, formErrors, organizations } = ctl;
+  const { values: form, setFieldValue, pending: saving, submit: saveApplication, attempted } = editor;
   const ownerChanged = Boolean(form.id) && form.organizationId !== form.originalOrganizationId;
-  const [attempted, setAttempted] = useState(false);
-  useEffect(() => {
-    if (!sheetOpen) setAttempted(false);
-  }, [sheetOpen]);
 
   return (
     <DetailSheet
@@ -40,10 +36,7 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
             Cancel
           </Button>
           <Button
-            onClick={() => {
-              setAttempted(true);
-              if (formErrors.length === 0) void saveApplication();
-            }}
+            onClick={() => void saveApplication()}
             disabled={saving}
           >
             {saving ? "Saving…" : form.id ? "Save changes" : "Create application"}
@@ -54,22 +47,12 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
       <div className="space-y-4">
         {/* Short values sit two to a row: a 576px sheet should not carry a full-width input for a name. */}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Application name" htmlFor="oauth-app-name" required>
-            <Input
-              id="oauth-app-name"
-              value={form.name}
-              onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
-              placeholder="Acme Dashboard"
-            />
-          </Field>
-          <Field label="Scopes" htmlFor="oauth-app-scopes" required description="Space-separated, usually starting with openid.">
-            <Input
-              id="oauth-app-scopes"
-              value={form.scopes}
-              onChange={(event) => setForm((current) => ({ ...current, scopes: event.target.value }))}
-              className="font-data text-xs"
-            />
-          </Field>
+          <editor.AppField name="name">{(field) => (
+            <field.TextField label="Application name" id="oauth-app-name" required placeholder="Acme Dashboard" />
+          )}</editor.AppField>
+          <editor.AppField name="scopes">{(field) => (
+            <field.TextField label="Scopes" id="oauth-app-scopes" required description="Space-separated, usually starting with openid." className="font-data text-xs" />
+          )}</editor.AppField>
         </div>
         <Field
           label="Owner"
@@ -79,7 +62,7 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
           <Select
             value={form.organizationId || INSTANCE_WIDE}
             onValueChange={(value) =>
-              setForm((current) => ({ ...current, organizationId: value === INSTANCE_WIDE ? "" : value }))
+              setFieldValue("organizationId", value === INSTANCE_WIDE ? "" : value)
             }
           >
             <SelectTrigger id="oauth-app-owner" className="w-full">
@@ -124,7 +107,7 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
             type="url"
             inputMode="url"
             value={form.billingPortalUrl}
-            onChange={(event) => setForm((current) => ({ ...current, billingPortalUrl: event.target.value }))}
+            onChange={(event) => setFieldValue("billingPortalUrl", event.target.value)}
             placeholder="https://billing.example.com/portal"
             className="font-data text-xs"
           />
@@ -132,7 +115,7 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
         <Field label="Redirect URIs" required description="Exact match. Native apps may use a custom scheme.">
           <StringListEditor
             values={form.redirectUris}
-            onChange={(redirectUris) => setForm((current) => ({ ...current, redirectUris }))}
+            onChange={(redirectUris) => setFieldValue("redirectUris", redirectUris)}
             placeholder="https://app.example.com/oauth/callback"
             addLabel="Add redirect URI"
             inputType="text"
@@ -141,7 +124,7 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
         <Field label="Post-logout redirect URIs" description="Optional. Only these URIs may receive the browser after RP-initiated logout.">
           <StringListEditor
             values={form.postLogoutRedirectUris}
-            onChange={(postLogoutRedirectUris) => setForm((current) => ({ ...current, postLogoutRedirectUris }))}
+            onChange={(postLogoutRedirectUris) => setFieldValue("postLogoutRedirectUris", postLogoutRedirectUris)}
             placeholder="https://app.example.com/signed-out"
             addLabel="Add post-logout URI"
             inputType="text"
@@ -154,7 +137,7 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
         >
           <Select
             value={form.groupsClaim}
-            onValueChange={(groupsClaim) => setForm((current) => ({ ...current, groupsClaim: groupsClaim as AppForm["groupsClaim"] }))}
+            onValueChange={(groupsClaim) => setFieldValue("groupsClaim", groupsClaim as AppForm["groupsClaim"])}
           >
             <SelectTrigger id="oauth-app-groups" className="w-full">
               <SelectValue />
@@ -176,7 +159,7 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
               min={60}
               max={86_400}
               value={form.accessTokenLifetimeSeconds}
-              onChange={(event) => setForm((current) => ({ ...current, accessTokenLifetimeSeconds: numberFrom(event.target.value) }))}
+              onChange={(event) => setFieldValue("accessTokenLifetimeSeconds", numberFrom(event.target.value))}
             />
           </Field>
           <Field label="Refresh token (s)" htmlFor="oauth-app-refresh-ttl" description="60 – 31536000">
@@ -186,7 +169,7 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
               min={60}
               max={31_536_000}
               value={form.refreshTokenLifetimeSeconds}
-              onChange={(event) => setForm((current) => ({ ...current, refreshTokenLifetimeSeconds: numberFrom(event.target.value) }))}
+              onChange={(event) => setFieldValue("refreshTokenLifetimeSeconds", numberFrom(event.target.value))}
             />
           </Field>
           <Field label="ID token (s)" htmlFor="oauth-app-id-ttl" description="60 – 86400">
@@ -196,7 +179,7 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
               min={60}
               max={86_400}
               value={form.idTokenLifetimeSeconds}
-              onChange={(event) => setForm((current) => ({ ...current, idTokenLifetimeSeconds: numberFrom(event.target.value) }))}
+              onChange={(event) => setFieldValue("idTokenLifetimeSeconds", numberFrom(event.target.value))}
             />
           </Field>
         </div>
@@ -206,19 +189,22 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
           description={form.id ? "Client type cannot change after creation." : "Public clients cannot keep a secret, so PKCE is mandatory."}
           checked={form.publicClient}
           disabled={Boolean(form.id)}
-          onCheckedChange={(publicClient) => setForm((current) => ({ ...current, publicClient, pkceRequired: publicClient ? true : current.pkceRequired }))}
+          onCheckedChange={(publicClient) => {
+            setFieldValue("publicClient", publicClient);
+            if (publicClient) setFieldValue("pkceRequired", true);
+          }}
         />
         <CheckboxRow
           label="Require PKCE (S256)"
           checked={form.pkceRequired}
           disabled={form.publicClient}
-          onCheckedChange={(pkceRequired) => setForm((current) => ({ ...current, pkceRequired }))}
+          onCheckedChange={(pkceRequired) => setFieldValue("pkceRequired", pkceRequired)}
         />
         <CheckboxRow
           label="Skip consent screen (trusted app)"
           description="First-party apps get a code immediately. Otherwise the user approves the scopes once and the decision is remembered."
           checked={!form.consentScreenEnabled}
-          onCheckedChange={(skipConsent) => setForm((current) => ({ ...current, consentScreenEnabled: !skipConsent }))}
+          onCheckedChange={(skipConsent) => setFieldValue("consentScreenEnabled", !skipConsent)}
         />
         <ValidationSummary errors={attempted ? formErrors : []} title="Fix these before saving" />
       </div>
