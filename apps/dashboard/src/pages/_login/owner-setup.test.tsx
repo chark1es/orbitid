@@ -56,3 +56,19 @@ it("keeps credentials on failure, blocks another click while pending and clears 
   expect(password.value).toBe("");
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("uses a password filled without a change event and accepts a single native submission", async () => {
+  const done = vi.fn();
+  render(<OwnerSetup onDone={done} />);
+  const password = screen.getByLabelText<HTMLInputElement>("Password");
+  fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "ada@example.com" } });
+  password.value = "from a password manager";
+  fireEvent.submit(password.form!);
+  fireEvent.submit(password.form!);
+  await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+  expect(setupOwner).toHaveBeenCalledExactlyOnceWith({
+    email_address: "ada@example.com", password: "from a password manager",
+    first_name: undefined, last_name: undefined,
+  });
+  expect(password.value).toBe("");
+});
