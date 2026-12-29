@@ -23,3 +23,19 @@ it("keeps edits on equivalent server data, blocks invalid JSON and submits only 
   expect(JSON.parse(input.value)).toEqual({ name: "Ada" });
   expect(button.disabled).toBe(true);
 });
+
+it("keeps a draft on refresh, resets to the latest server data and switches records cleanly", () => {
+  const editor = (id: string, version: number) => (
+    <MetadataEditors key={id} fields={[{ key: "public_metadata", label: "Public", value: { version } }]} onSubmit={() => {}} />
+  );
+  const { rerender } = render(editor("one", 1));
+  const value = () => JSON.parse((screen.getByLabelText("Public") as HTMLTextAreaElement).value);
+  fireEvent.change(screen.getByLabelText("Public"), { target: { value: '{"draft":true}' } });
+  rerender(editor("one", 2));
+  expect(value()).toEqual({ draft: true });
+  fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+  expect(value()).toEqual({ version: 2 });
+  fireEvent.change(screen.getByLabelText("Public"), { target: { value: '{"draft":true}' } });
+  rerender(editor("two", 3));
+  expect(value()).toEqual({ version: 3 });
+});
