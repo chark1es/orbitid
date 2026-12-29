@@ -16,12 +16,15 @@ which carries no instance data and which `ORBITID_UPDATE_CHECK=false` turns off
 
 ## Deploy the prebuilt image
 
-These run the published image (`ghcr.io/chark1es/orbitid`). The only thing they build is the Postgres
-service: the official `postgres` image, pinned to an exact tag, with `gosu` removed and running as the
-`postgres` user from the start. gosu only drops root, but it is built on an old Go release that image
-scanners flag for many stdlib CVEs. To pick up a newer Postgres image, update the `FROM` tag and run
-`docker compose up -d`. The repository's own
-`docker-compose.yml`, described in the next section, builds the checkout instead and is meant for development.
+These deployments pull `ghcr.io/chark1es/orbitid` and build only the Postgres service. The build pins the
+official Postgres image by digest, removes `gosu` and its bundled Go standard library, and starts directly
+as the `postgres` user. The repository's root `docker-compose.yml` also builds OrbitID for development.
+
+To apply Postgres security updates, back up the database and update the Compose file in your existing
+installation. Run `docker compose up -d --build postgres` or redeploy the updated resource in Coolify.
+This briefly restarts Postgres and reuses its data volume. Pulling OrbitID alone leaves the database
+image unchanged. To check the running build with a scanner, use the image ID from
+`docker compose images -q postgres`. The upstream image still includes `gosu`.
 
 ### One-line install
 

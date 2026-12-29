@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +51,19 @@ test("paywall guard flags gating vocabulary in shipped copy and ignores tests an
     assert.match(findings.join("\n"), /src\/gate\.ts:1/);
     assert.doesNotMatch(findings.join("\n"), /free\.ts|__tests__|gate\.test\.ts/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("standalone deployments use the same pinned Postgres build as the container smoke test", () => {
+  function postgresBuild(file) {
+    const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+    const build = source.match(/^      dockerfile_inline: \|\r?\n((?:        .+\r?\n)+)/m)?.[1];
+    assert.match(build, /FROM postgres:\S+@sha256:[a-f0-9]{64}\s/, file);
+    return build;
+  }
+  const tested = postgresBuild("docker-compose.yml");
+  for (const file of ["deploy/docker-compose.yml", "deploy/coolify.yml"]) {
+    assert.equal(postgresBuild(file), tested, file);
+  }
 });
 
 test("the repository ships no gating vocabulary", () => {
