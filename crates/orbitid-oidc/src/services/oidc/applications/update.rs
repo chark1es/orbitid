@@ -16,6 +16,8 @@ pub struct UpdateApplicationInput {
     pub scopes: Option<String>,
     pub consent_screen_enabled: Option<bool>,
     pub pkce_required: Option<bool>,
+    pub application_type: Option<String>,
+    pub userinfo_requires_openid: Option<bool>,
     pub access_token_lifetime_seconds: Option<i64>,
     pub refresh_token_lifetime_seconds: Option<i64>,
     pub id_token_lifetime_seconds: Option<i64>,
@@ -60,62 +62,68 @@ pub async fn update_application_with_effects(
     row: &ApplicationRow,
     patch: UpdateApplicationInput,
 ) -> Result<(ApplicationRow, ApplicationUpdateEffects)> {
-    let now = orbitid_core::http::now();
-    let name = patch.name.unwrap_or_else(|| row.name.clone());
-    let redirect_uris = patch
-        .redirect_uris
-        .map(sqlx::types::Json)
-        .unwrap_or_else(|| row.redirect_uris.clone());
-    let post_logout = patch
-        .post_logout_redirect_uris
-        .map(sqlx::types::Json)
-        .unwrap_or_else(|| row.post_logout_redirect_uris.clone());
-    let scopes = patch.scopes.unwrap_or_else(|| row.scopes.clone());
-    let consent = patch
-        .consent_screen_enabled
-        .unwrap_or(row.consent_screen_enabled);
-    let pkce = match patch.pkce_required {
-        Some(value) => {
-            if row.is_public {
-                true
-            } else {
-                value
-            }
-        }
-        None => row.pkce_required,
-    };
-    let access = patch
-        .access_token_lifetime_seconds
-        .map(|value| clamp_lifetime(value, LIFETIME_BOUNDS_ACCESS))
-        .unwrap_or(row.access_token_lifetime_seconds);
-    let refresh = patch
-        .refresh_token_lifetime_seconds
-        .map(|value| clamp_lifetime(value, LIFETIME_BOUNDS_REFRESH))
-        .unwrap_or(row.refresh_token_lifetime_seconds);
-    let id = patch
-        .id_token_lifetime_seconds
-        .map(|value| clamp_lifetime(value, LIFETIME_BOUNDS_ID))
-        .unwrap_or(row.id_token_lifetime_seconds);
-    let groups = match patch.groups_claim {
-        Some(mode) if valid_groups_claim(&mode) => mode,
-        _ => row.groups_claim.clone(),
-    };
     let mut tx = state.pool.begin().await?;
     let outcome = async {
         if let Some(Some(organization_id)) = patch.organization_id.as_ref() {
             key_share_owner_on(&mut tx, organization_id).await?;
         }
-        let previous: Option<Option<String>> = sqlx::query_scalar(
-            "SELECT organization_id FROM oauth_applications WHERE id = $1 FOR UPDATE",
+        let locked = sqlx::query_as::<_, ApplicationRow>(
+            "SELECT * FROM oauth_applications WHERE id = $1 FOR UPDATE",
         )
         .bind(&row.id)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(previous) = previous else {
+        let Some(row) = locked else {
             return Err(OrbitError::not_found(
                 error_codes::RESOURCE_NOT_FOUND,
                 "OAuth application not found",
             ));
+        };
+        policy::validate_policy_update(&row, &patch)?;
+        let previous = row.organization_id.clone();
+        let now = orbitid_core::http::now();
+        let name = patch.name.unwrap_or_else(|| row.name.clone());
+        let redirect_uris = patch
+            .redirect_uris
+            .map(sqlx::types::Json)
+            .unwrap_or_else(|| row.redirect_uris.clone());
+        let post_logout = patch
+            .post_logout_redirect_uris
+            .map(sqlx::types::Json)
+            .unwrap_or_else(|| row.post_logout_redirect_uris.clone());
+        let scopes = patch.scopes.unwrap_or_else(|| row.scopes.clone());
+        let consent = patch
+            .consent_screen_enabled
+            .unwrap_or(row.consent_screen_enabled);
+        let application_type = patch
+            .application_type
+            .or_else(|| row.application_type.clone());
+        let pkce = application_type.as_deref() == Some("native")
+            || match patch.pkce_required {
+                Some(value) => {
+                    if row.is_public {
+                        true
+                    } else {
+                        value
+                    }
+                }
+                None => row.pkce_required,
+            };
+        let access = patch
+            .access_token_lifetime_seconds
+            .map(|value| clamp_lifetime(value, LIFETIME_BOUNDS_ACCESS))
+            .unwrap_or(row.access_token_lifetime_seconds);
+        let refresh = patch
+            .refresh_token_lifetime_seconds
+            .map(|value| clamp_lifetime(value, LIFETIME_BOUNDS_REFRESH))
+            .unwrap_or(row.refresh_token_lifetime_seconds);
+        let id = patch
+            .id_token_lifetime_seconds
+            .map(|value| clamp_lifetime(value, LIFETIME_BOUNDS_ID))
+            .unwrap_or(row.id_token_lifetime_seconds);
+        let groups = match patch.groups_claim {
+            Some(mode) if valid_groups_claim(&mode) => mode,
+            _ => row.groups_claim.clone(),
         };
         let owner = patch
             .organization_id
@@ -127,7 +135,8 @@ pub async fn update_application_with_effects(
              access_token_lifetime_seconds = $8, refresh_token_lifetime_seconds = $9, \
              id_token_lifetime_seconds = $10, groups_claim = $11, organization_id = $12, \
              updated_at = $13, \
-             billing_portal_url = CASE WHEN $14 THEN $15 ELSE billing_portal_url END \
+             billing_portal_url = CASE WHEN $14 THEN $15 ELSE billing_portal_url END, \
+             application_type = $16, userinfo_requires_openid = userinfo_requires_openid OR $17 \
              WHERE id = $1 RETURNING *",
         )
         .bind(&row.id)
@@ -145,6 +154,8 @@ pub async fn update_application_with_effects(
         .bind(now)
         .bind(patch.billing_portal_url.is_some())
         .bind(patch.billing_portal_url.clone().flatten())
+        .bind(&application_type)
+        .bind(patch.userinfo_requires_openid.unwrap_or(false))
         .fetch_one(&mut *tx)
         .await?;
         let mut effects = ApplicationUpdateEffects::default();

@@ -9,7 +9,7 @@ use orbitid_core::models::{OauthGrantRow, UserRow};
 use orbitid_core::state::AppState;
 
 use orbitid_credentials::jwt::{verify_jws, Jwk, JwkSet, JwsAlgorithm, VerifyOptions};
-use orbitid_credentials::keys::get_jwks;
+use orbitid_credentials::keys::verification_keys;
 
 use super::applications::{pkce_challenge_for, ApplicationRow};
 use super::claims::{preferred_username, primary_email};
@@ -405,6 +405,13 @@ pub async fn access_grant_from_token(
             return Err(invalid());
         }
     }
+    if found.userinfo_requires_openid && !parse_scopes(&row.scopes).iter().any(|s| s == "openid") {
+        return Err(OAuthError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "insufficient_scope",
+            "UserInfo requires the openid scope",
+        ));
+    }
     let user = load_user(state, &row.user_id)
         .await
         .map_err(internal_oauth_error)?
@@ -446,7 +453,7 @@ async fn verify_jwt_access_token(
     token: &str,
     issuer: Option<&str>,
 ) -> bool {
-    let Ok(keys) = get_jwks(state).await else {
+    let Ok(keys) = verification_keys(state).await else {
         return false;
     };
     let keyset = JwkSet::new(
@@ -512,6 +519,13 @@ pub async fn introspect_token(
         return Ok(inactive());
     };
     if row.application_id != application.id || !is_grant_live(&row, now()) || row.kind == "code" {
+        return Ok(inactive());
+    }
+    // A stored JWT grant can outlive emergency withdrawal of its signing key.
+    if row.kind == "access"
+        && !token.starts_with("oat_")
+        && !verify_jwt_access_token(state, &row, &application.client_id, token, issuer).await
+    {
         return Ok(inactive());
     }
     let Some(user) = load_user(state, &row.user_id)

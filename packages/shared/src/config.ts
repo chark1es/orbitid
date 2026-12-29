@@ -175,7 +175,7 @@ export const instanceSettingsSchema = z.object({
      * A rotated-out refresh token stays usable for this many seconds, so a client that lost the response (or
      * two concurrent refreshes) can retry without the whole grant being treated as stolen. 0 disables the grace.
      */
-    refreshTokenReuseGraceSeconds: z.number().int().min(0).max(600).default(30),
+    refreshTokenReuseGraceSeconds: z.number().int().min(0).max(600).default(0),
   }).prefault({}),
   organizations: z.object({
     enabled: z.boolean().default(false),

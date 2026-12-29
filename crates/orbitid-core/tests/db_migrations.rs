@@ -129,7 +129,7 @@ async fn fresh_database_has_the_full_drizzle_schema() {
     .unwrap();
     assert_eq!(
         row.get::<Option<String>, _>("column_default").as_deref(),
-        Some("false")
+        Some("true")
     );
 
     for table in ["organizations", "oauth_applications"] {
@@ -291,7 +291,34 @@ async fn existing_drizzle_database_is_baselined() {
     .execute(&pool)
     .await
     .unwrap();
+    let create =
+        "INSERT INTO oauth_applications(id, name, client_id, redirect_uris, created_at, updated_at)
+        VALUES ($1, 'OAuth app', $1, '[]', 1, 1)";
+    sqlx::query(create)
+        .bind("legacy")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO signing_keys (kid, alg, public_jwk, private_jwk_enc, active, created_at, rotated_at)
+         VALUES ('reactivated','RS256','{}','enc',true,1,2), ('historical','RS256','{}','enc',false,1,2)",
+    ).execute(&pool).await.unwrap();
     db::run_migrations(&pool).await.unwrap();
+    let signers: Vec<(bool, Option<i64>)> =
+        sqlx::query_as("SELECT active, rotated_at FROM signing_keys ORDER BY active")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(signers, vec![(false, Some(2)), (true, None)]);
+    sqlx::query(create)
+        .bind("new")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let policies: Vec<(bool, Option<String>, bool)> = sqlx::query_as(
+        "SELECT pkce_required, application_type, userinfo_requires_openid FROM oauth_applications ORDER BY id"
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(policies, vec![(false, None, false), (true, None, true)]);
     let owner: Option<String> =
         sqlx::query_scalar("SELECT organization_id FROM roles WHERE id = 'role_legacy'")
             .fetch_one(&pool)
@@ -305,7 +332,7 @@ async fn existing_drizzle_database_is_baselined() {
             .unwrap();
     assert_eq!(
         versions,
-        vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+        (1..=db::MIGRATOR.iter().count() as i64).collect::<Vec<_>>()
     );
     assert!(tables(&pool)
         .await
@@ -431,7 +458,7 @@ async fn concurrent_starts_on_a_fresh_database_all_succeed() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(versions, 24);
+    assert_eq!(versions, db::MIGRATOR.iter().count() as i64);
     pool.close().await;
 }
 

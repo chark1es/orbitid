@@ -9,7 +9,8 @@ use axum::Router;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use orbitid_core::http::OrbitJson;
+use super::token::OAuthBody;
+use crate::services::oidc::shared::HandlerResult;
 use orbitid_core::state::AppState;
 
 use crate::services::m2m::{
@@ -42,16 +43,18 @@ struct OAuthMachineBody {
 }
 
 async fn oauth_machine_token(
+    budget: super::budget::Budget,
     State(state): State<AppState>,
     headers: HeaderMap,
-    OrbitJson(body): OrbitJson<OAuthMachineBody>,
-) -> Result<Response, OAuthError> {
+    OAuthBody(body): OAuthBody<OAuthMachineBody>,
+) -> HandlerResult<Response> {
     if let Some(grant_type) = body.grant_type.as_deref().filter(|value| !value.is_empty()) {
         if grant_type != "client_credentials" {
             return Err(OAuthError::bad_request(
                 "unsupported_grant_type",
                 "Only client_credentials is supported",
-            ));
+            )
+            .into());
         }
     }
     let basic = parse_basic_authorization(
@@ -59,6 +62,14 @@ async fn oauth_machine_token(
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()),
     );
+    if headers.contains_key(header::AUTHORIZATION) {
+        if basic.is_none() {
+            return Err(OAuthError::invalid_client("Invalid machine authentication").into());
+        }
+        if body.machine_id.is_some() || body.machine_secret.is_some() {
+            return Err(OAuthError::invalid_request("Conflicting machine credentials").into());
+        }
+    }
     let machine_id = basic
         .as_ref()
         .map(|basic| basic.client_id.clone())
@@ -68,17 +79,27 @@ async fn oauth_machine_token(
         .map(|basic| basic.client_secret.clone())
         .or_else(|| body.machine_secret.clone());
     let (Some(machine_id), Some(machine_secret)) = (machine_id, machine_secret) else {
-        return Err(OAuthError::invalid_client(
-            "machine_id and machine_secret are required",
-        ));
+        return Err(
+            OAuthError::invalid_client("machine_id and machine_secret are required").into(),
+        );
     };
     let machine = authenticate_machine_secret(&state, &machine_secret)
         .await
         .map_err(|error| OAuthError::new(error.status, error.code, error.message))?
         .filter(|machine| machine.id == machine_id)
         .ok_or_else(|| OAuthError::invalid_client("Machine authentication failed"))?;
-    let claims = parse_claims(body.claims.clone())
-        .map_err(|error| OAuthError::bad_request("invalid_request", error.message))?;
+    budget.client(&state, &machine.id).await?;
+    if let Some(claims) = &body.claims {
+        orbitid_core::http::json::assert_json_depth(
+            claims,
+            orbitid_core::http::MAX_JSON_DEPTH - 1,
+        )?;
+    }
+    let claims = parse_claims(
+        body.claims
+            .map(orbitid_core::http::json::strip_prototype_keys),
+    )
+    .map_err(|error| OAuthError::bad_request("invalid_request", error.message))?;
     let format = token_format(body.token_format.as_deref())
         .map_err(|error| OAuthError::bad_request("invalid_request", error.message))?;
     let (row, token) = issue_machine_token(

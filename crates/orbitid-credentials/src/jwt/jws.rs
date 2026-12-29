@@ -138,12 +138,12 @@ fn validate_claims(map: &Map<String, Value>, options: &VerifyOptions) -> Result<
     let now = now_seconds();
     let tolerance = options.clock_tolerance_seconds;
     if let Some(exp) = numeric_claim(map, "exp")? {
-        if exp + tolerance < now {
+        if exp.saturating_add(tolerance) <= now {
             return Err(JwkError::Expired);
         }
     }
     if let Some(nbf) = numeric_claim(map, "nbf")? {
-        if nbf > now + tolerance {
+        if nbf > now.saturating_add(tolerance) {
             return Err(JwkError::NotYetValid);
         }
     }

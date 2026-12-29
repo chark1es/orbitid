@@ -70,7 +70,7 @@ impl Default for OidcProviderSettings {
             device_authorization_enabled: false,
             device_code_lifetime_seconds: 600,
             device_code_interval_seconds: 5,
-            refresh_token_reuse_grace_seconds: 30,
+            refresh_token_reuse_grace_seconds: 0,
         }
     }
 }

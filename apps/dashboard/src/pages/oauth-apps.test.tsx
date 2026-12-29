@@ -181,7 +181,42 @@ describe("OAuth application create form validation", () => {
         redirect_uris: ["myapp://callback", "http://127.0.0.1:47812/auth/callback"],
       });
     });
+    const patch = calls.find((call) => call.method === "PATCH")?.body;
+    expect(patch).not.toHaveProperty("application_type");
+    expect(patch).not.toHaveProperty("userinfo_requires_openid");
     expect(within(sheet).queryByText("Fix these before saving")).toBeNull();
+  });
+
+  it("requires native classification for a new custom redirect and submits PKCE and the UserInfo upgrade", async () => {
+    const legacy = { ...APPLICATION, application_type: null, pkce_required: false, userinfo_requires_openid: false };
+    const calls = mockApi({
+      instance: instanceBody(),
+      handle: (call) => call.url.includes("/v1/oauth_applications")
+        ? Response.json({ data: [legacy], total_count: 1 })
+        : undefined,
+    });
+    renderPage(<Page />);
+    fireEvent.click((await screen.findAllByTitle("Edit"))[0]!);
+    const sheet = within(await screen.findByRole("dialog"));
+    fireEvent.change(sheet.getByDisplayValue(APPLICATION.redirect_uris[0]!), {
+      target: { value: "com.example.app:/callback" },
+    });
+    fireEvent.click(sheet.getByRole("button", { name: /Save changes/ }));
+    expect(await sheet.findByText(/Every redirect URI must be an absolute URL/)).toBeTruthy();
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+
+    fireEvent.click(sheet.getByRole("checkbox", { name: /Native application/ }));
+    fireEvent.click(sheet.getByRole("checkbox", { name: /Require openid for UserInfo/ }));
+    expect(sheet.getByRole("checkbox", { name: /Require PKCE/ }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(sheet.getByRole("button", { name: /Save changes/ }));
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({
+        application_type: "native",
+        redirect_uris: ["com.example.app:/callback"],
+        pkce_required: true,
+        userinfo_requires_openid: true,
+      });
+    });
   });
 
   it("refuses script URLs and fragments as redirect URIs", async () => {

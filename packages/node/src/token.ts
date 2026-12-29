@@ -3,8 +3,8 @@ import type { SessionClaims } from "@orbitid/shared";
 import { OrbitIdError, isOrbitIdError, type OrbitIdErrorReason } from "./errors";
 import { JwksCache } from "./jwks";
 
-/** Algorithms the OrbitID server signs session tokens with (RS256 keys, plus template keys). */
-export const ALLOWED_ALGORITHMS = ["RS256", "ES256", "ES384", "ES512", "EdDSA"] as const;
+/** Instance session signing policy. Template keys have a separate opt-in. */
+export const ALLOWED_ALGORITHMS = ["RS256"] as const;
 
 export interface VerifyTokenOptions {
   /** The token to verify. Required. */
@@ -30,6 +30,8 @@ export interface VerifyTokenOptions {
    * the instance key. Pass `"jwt_template"` to verify a template token deliberately.
    */
   tokenType?: "session" | "jwt_template";
+  /** Expected asymmetric algorithm when verifying a JWT template. Defaults to RS256. */
+  templateAlgorithm?: "RS256" | "ES256";
 }
 
 export interface TokenVerifierOptions {
@@ -94,7 +96,8 @@ export async function verifySessionToken(options: VerifyTokenOptions, verifier: 
     throw verificationError("invalid-claims", "token_invalid", "The session token is malformed", error);
   }
   const alg = header.alg;
-  if (!alg || !(ALLOWED_ALGORITHMS as readonly string[]).includes(alg)) {
+  const expected = options.tokenType === "jwt_template" && options.templateAlgorithm === "ES256" ? "ES256" : ALLOWED_ALGORITHMS[0];
+  if (alg !== expected) {
     throw verificationError("invalid-algorithm", "token_invalid_algorithm", `The session token uses an unsupported algorithm (${alg ?? "none"})`);
   }
 
@@ -108,7 +111,8 @@ export async function verifySessionToken(options: VerifyTokenOptions, verifier: 
   try {
     result = await jwtVerify(token, key, {
       issuer: options.issuer ?? verifier.issuer,
-      algorithms: [alg],
+      algorithms: [expected],
+      requiredClaims: ["iss", "exp", "iat"],
       ...(audience === undefined ? {} : { audience }),
       // `jose` applies one tolerance to every time claim. Give it the larger (early) value so `nbf` skew is
       // accepted, then enforce `exp` below with its own, much smaller tolerance.
@@ -141,8 +145,8 @@ export async function verifySessionToken(options: VerifyTokenOptions, verifier: 
     if (payload.token_type !== "jwt_template") {
       throw verificationError("not-session-token", "token_not_template", "That token is not a JWT template token");
     }
-  } else if (payload.token_type === "jwt_template") {
-    throw verificationError("not-session-token", "token_not_session", "JWT template tokens cannot be used as session tokens");
+  } else if (payload.token_type !== undefined && payload.token_type !== "session") {
+    throw verificationError("not-session-token", "token_not_session", "Token cannot be used as a session token");
   }
   if (typeof payload.sub !== "string" || typeof payload.sid !== "string") {
     throw verificationError("invalid-claims", "token_invalid", "The session token is missing the sub/sid claims");

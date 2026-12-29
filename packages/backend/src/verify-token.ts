@@ -63,6 +63,8 @@ export interface VerifyTokenOptions {
    * the instance key. Pass `"jwt_template"` to verify a template token deliberately.
    */
   tokenType?: "session" | "jwt_template";
+  /** Expected asymmetric algorithm when verifying a JWT template. Defaults to RS256. */
+  templateAlgorithm?: "RS256" | "ES256";
 }
 
 const jwksCache = new Map<string, JWTVerifyGetKey>();
@@ -119,38 +121,35 @@ export async function verifyToken(token: string, options: VerifyTokenOptions = {
 
   let remoteKeySet: JWTVerifyGetKey | null = null;
   let publicKey: KeyLike | Uint8Array | null = null;
-  let algorithm: string | undefined;
-  if (options.jwtKey) {
-    try {
-      algorithm = decodeProtectedHeader(token).alg;
-    } catch (error) {
-      throw new TokenVerificationError("token-invalid", "Session token is malformed", error);
+  const algorithm = options.tokenType === "jwt_template" && options.templateAlgorithm === "ES256" ? "ES256" : "RS256";
+  try {
+    if (decodeProtectedHeader(token).alg !== algorithm) {
+      throw new TokenVerificationError("token-invalid", "Unexpected signing algorithm");
     }
-    if (!algorithm) throw new TokenVerificationError("token-invalid", "Session token has no signing algorithm");
-    publicKey = await importPublicKey(options.jwtKey, algorithm);
-  } else {
-    remoteKeySet = getRemoteKeySet(resolveJwksUrl(options));
+  } catch (error) {
+    if (isTokenVerificationError(error)) throw error;
+    throw new TokenVerificationError("token-invalid", "Session token is malformed", error);
   }
-
+  if (!options.jwtKey) remoteKeySet = getRemoteKeySet(resolveJwksUrl(options));
   const issuer = options.issuer ?? options.apiUrl;
-  // A key alone proves who signed, not which instance a token belongs to: always know the issuer to expect.
-  if (publicKey && !issuer) {
-    throw new TokenVerificationError("invalid-issuer", "Verifying with `jwtKey` needs `issuer` (or `apiUrl`): the server's public URL.");
-  }
+  if (!issuer) throw new TokenVerificationError("invalid-issuer", "Verification requires issuer or apiUrl");
+  if (options.jwtKey) publicKey = await importPublicKey(options.jwtKey, algorithm);
   const earlyTolerance = (options.notBeforeToleranceMs ?? options.clockSkewInMs ?? 0) / 1000;
   const expiredTolerance = (options.expiredToleranceMs ?? 0) / 1000;
   let payload: Record<string, unknown>;
   try {
     const verifyOptions = {
       issuer,
+      requiredClaims: ["iss", "exp", "iat"],
+      algorithms: [algorithm],
       audience: options.audience,
       // `jose` applies one tolerance to every time claim. Give it the larger of the two so a legitimately early
       // `nbf` is not rejected before our own checks, then enforce each side with its own bound below.
       clockTolerance: Math.max(earlyTolerance, expiredTolerance),
     };
     const result = publicKey
-      ? await jwtVerify(token, publicKey, { ...verifyOptions, algorithms: algorithm ? [algorithm] : undefined })
-      : await jwtVerify(token, remoteKeySet!, { ...verifyOptions, algorithms: ["RS256", "ES256", "EdDSA"] });
+      ? await jwtVerify(token, publicKey, verifyOptions)
+      : await jwtVerify(token, remoteKeySet!, verifyOptions);
     payload = result.payload;
   } catch (error) {
     throw mapJoseError(error);
@@ -183,8 +182,8 @@ export async function verifyToken(token: string, options: VerifyTokenOptions = {
     if (payload.token_type !== "jwt_template") {
       throw new TokenVerificationError("token-invalid", "Token is not a JWT template token");
     }
-  } else if (payload.token_type === "jwt_template") {
-    throw new TokenVerificationError("token-invalid", "JWT template tokens cannot be used as session tokens");
+  } else if (payload.token_type !== undefined && payload.token_type !== "session") {
+    throw new TokenVerificationError("token-invalid", "Token cannot be used as a session token");
   }
 
   if (options.authorizedParties) {

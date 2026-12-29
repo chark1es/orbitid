@@ -20,7 +20,7 @@ use orbitid_core::resources::UserJson;
 use orbitid_core::AppState;
 
 use crate::jwt::{JwkSet, JwsAlgorithm, VerifyOptions};
-use crate::keys::{get_jwks, sign_with_instance_key};
+use crate::keys::{sign_with_instance_key, verification_keys};
 use crate::templates::{render_template_claims, TemplateRenderInput};
 
 mod shortcode;
@@ -293,7 +293,7 @@ pub async fn verify_session_token(
 ) -> Result<SessionClaims> {
     let generic =
         || OrbitError::unauthorized(error_codes::AUTHENTICATION_INVALID, "Invalid session token");
-    let keys = get_jwks(state).await?;
+    let keys = verification_keys(state).await?;
     let keyset = JwkSet::new(
         keys.iter()
             .filter_map(|value| crate::jwt::Jwk::from_value(value).ok())
@@ -314,10 +314,11 @@ pub async fn verify_session_token(
         return Err(generic());
     };
     let now_seconds = now() / 1000;
-    if let Some(exp) = map.get("exp").and_then(Value::as_i64) {
-        if exp + SERVER_EXP_CLOCK_TOLERANCE_SECONDS < now_seconds {
-            return Err(generic());
-        }
+    let exp = map.get("exp").and_then(Value::as_i64).ok_or_else(generic)?;
+    if exp.saturating_add(SERVER_EXP_CLOCK_TOLERANCE_SECONDS) <= now_seconds
+        || map.get("iat").and_then(Value::as_i64).is_none()
+    {
+        return Err(generic());
     }
     for claim in ["nbf", "iat"] {
         if let Some(value) = map.get(claim).and_then(Value::as_i64) {
@@ -339,7 +340,7 @@ pub async fn verify_session_token(
             }
         }
         _ => {
-            if map.get("token_type").and_then(Value::as_str) == Some("jwt_template") {
+            if map.get("token_type").is_some_and(|kind| kind != "session") {
                 return Err(generic());
             }
         }

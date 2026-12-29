@@ -58,6 +58,8 @@ pub struct OauthApplicationRow {
     pub scopes: String,
     pub consent_screen_enabled: bool,
     pub pkce_required: bool,
+    pub application_type: Option<String>,
+    pub userinfo_requires_openid: bool,
     pub access_token_lifetime_seconds: i64,
     pub refresh_token_lifetime_seconds: i64,
     pub id_token_lifetime_seconds: i64,

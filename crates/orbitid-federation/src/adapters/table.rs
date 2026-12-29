@@ -58,7 +58,7 @@ impl BuiltInProvider {
             "discord" => Self {
                 auth_url: "https://discord.com/oauth2/authorize",
                 token_url: "https://discord.com/api/oauth2/token",
-                pkce: false,
+                pkce: true,
                 client_auth: ClientAuth::Basic,
                 include_scope: true,
                 include_redirect_uri: true,
@@ -103,7 +103,7 @@ impl BuiltInProvider {
             "twitch" => Self {
                 auth_url: "https://id.twitch.tv/oauth2/authorize",
                 token_url: "https://id.twitch.tv/oauth2/token",
-                pkce: false,
+                pkce: true,
                 client_auth: ClientAuth::Body,
                 include_scope: true,
                 include_redirect_uri: true,
@@ -175,7 +175,7 @@ impl BuiltInProvider {
             "linear" => Self {
                 auth_url: "https://linear.app/oauth/authorize",
                 token_url: "https://api.linear.app/oauth/token",
-                pkce: false,
+                pkce: true,
                 client_auth: ClientAuth::Body,
                 include_scope: true,
                 include_redirect_uri: true,

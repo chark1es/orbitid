@@ -51,7 +51,7 @@ export function ProviderOptions({ ctl }: { ctl: OAuthAppsController }) {
             <Field
               label="Refresh retry grace (seconds)"
               htmlFor="oidc-refresh-grace"
-              description="A just-rotated refresh token may be retried for this long. 0 disables the grace."
+              description="Confidential clients only. Set to 0 to revoke the token family immediately on reuse. Public clients always use 0."
             >
               <Input
                 id="oidc-refresh-grace"

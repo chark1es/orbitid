@@ -93,6 +93,7 @@ async fn fixture(app: &orbitid_identity::testing::TestApp, tag: &str) -> Fixture
     let application = create_application(
         &state,
         CreateApplicationInput {
+            pkce_required: Some(false),
             name: format!("Authority {tag}"),
             redirect_uris: Some(vec![REDIRECT_URI.into()]),
             scopes: Some("openid offline_access groups organizations".into()),

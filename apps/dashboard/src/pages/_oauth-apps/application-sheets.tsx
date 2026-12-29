@@ -195,14 +195,31 @@ export function ApplicationFormSheet({ ctl }: { ctl: OAuthAppsController }) {
           }}
         />
         <CheckboxRow
+          label="Native application"
+          description="Use a domain-based callback such as com.example.app:/callback or a loopback IP with a dynamic port. PKCE is required."
+          checked={form.applicationType === "native"}
+          onCheckedChange={(native) => {
+            setFieldValue("applicationType", native ? "native" : "web");
+            if (native) setFieldValue("pkceRequired", true);
+          }}
+        />
+        {form.legacyUserInfo ? (
+          <CheckboxRow
+            label="Require openid for UserInfo"
+            description="Upgrade this legacy app after its clients request openid. This cannot be undone after saving."
+            checked={form.requireOpenid}
+            onCheckedChange={(requireOpenid) => setFieldValue("requireOpenid", requireOpenid)}
+          />
+        ) : null}
+        <CheckboxRow
           label="Require PKCE (S256)"
           checked={form.pkceRequired}
-          disabled={form.publicClient}
+          disabled={form.publicClient || form.applicationType === "native"}
           onCheckedChange={(pkceRequired) => setFieldValue("pkceRequired", pkceRequired)}
         />
         <CheckboxRow
           label="Skip consent screen (trusted app)"
-          description="First-party apps get a code immediately. Otherwise the user approves the scopes once and the decision is remembered."
+          description="Preapprove all allowed scopes for this trusted app, including offline_access. Other apps require fresh consent for offline access."
           checked={!form.consentScreenEnabled}
           onCheckedChange={(skipConsent) => setFieldValue("consentScreenEnabled", !skipConsent)}
         />

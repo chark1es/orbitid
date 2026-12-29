@@ -185,6 +185,18 @@ async fn import_into(
     .await?;
     drop(reader);
 
+    let keys =
+        sqlx::query_as::<_, orbitid_core::models::SigningKeyRow>("SELECT * FROM signing_keys")
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db)?;
+    orbitid_credentials::keys::validate_active_signer(&keys)
+        .map_err(|error| format!("Cannot import signing keys: {}", error.message))?;
+    for row in &keys {
+        orbitid_credentials::keys::validate_imported_key(encryption_key, row)
+            .map_err(|error| format!("Cannot import signing key {}: {}", row.kid, error.message))?;
+    }
+
     // A replica may have published the settings revision it read before the
     // import. Bumping the revision guarantees the imported settings are newer
     // than any revision this process (or another replica) could still hold, so

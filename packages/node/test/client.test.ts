@@ -135,7 +135,9 @@ describe("Backend API routes against a real server", () => {
       const rotated = await orbit.client.instance.rotateSigningKey();
       expect(rotated.object).toBe("signing_key");
       expect(rotated.kid).toBeTruthy();
-      expect(rotated.active).toBe(true);
+      expect(rotated.active).toBe(false);
+      expect(rotated.activateAt).toBeGreaterThan(Date.now());
+      await expect(orbit.client.instance.revokeSigningKey(rotated.kid)).resolves.toMatchObject({ revoked: true });
 
       const template = await orbit.client.jwtTemplates.createJwtTemplate({
         name: `custom-${Date.now()}`,
@@ -236,7 +238,7 @@ describe("transport", () => {
       retryDelayMs: 1,
       fetch: async (input, init) => {
         calls.push(`${init?.method ?? "GET"} ${new URL(input).pathname}`);
-        return new Response(JSON.stringify({ object: "signing_key", kid: "key_2", algorithm: "RS256", active: true }), {
+        return new Response(JSON.stringify({ object: "signing_key", kid: "key_2", algorithm: "RS256", active: false, activate_at: 1800000000000 }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });

@@ -1,4 +1,4 @@
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::response::Response;
 use orbitid_core::crypto::{random_token, sha256};
 use orbitid_core::error::{error_codes, OrbitError, Result};
@@ -6,7 +6,7 @@ use orbitid_core::http::now;
 use orbitid_core::ids::{id_prefix, new_id};
 use orbitid_core::models::SigningKeyRow;
 use orbitid_core::state::AppState;
-use orbitid_credentials::keys::rotate_signing_key;
+use orbitid_credentials::keys::{revoke_signing_key, rotate_signing_key};
 use orbitid_platform::audit::{audit, list_audit_logs, AuditInput, AuditLogFilters};
 use orbitid_platform::stats::instance_stats;
 use serde_json::json;
@@ -17,13 +17,13 @@ use super::settings::TESTING_TOKEN_TTL_MS;
 
 pub(super) async fn rotate_key(State(state): State<AppState>) -> Result<Response> {
     let kid = rotate_signing_key(&state).await?;
-    let key: Option<SigningKeyRow> = sqlx::query_as("SELECT * FROM signing_keys WHERE kid = $1")
+    let key: SigningKeyRow = sqlx::query_as("SELECT * FROM signing_keys WHERE kid = $1")
         .bind(&kid)
-        .fetch_optional(&state.pool)
+        .fetch_one(&state.pool)
         .await?;
     audit(
         &state,
-        AuditInput::new("instance.signing_key.rotated")
+        AuditInput::new("instance.signing_key.staged")
             .actor(orbitid_identity::admin::AUDIT_ACTOR)
             .target_type("instance")
             .target_id("default")
@@ -33,9 +33,29 @@ pub(super) async fn rotate_key(State(state): State<AppState>) -> Result<Response
     Ok(json_response(json!({
         "object": "signing_key",
         "kid": kid,
-        "algorithm": key.as_ref().map(|row| row.alg.clone()).unwrap_or_else(|| "RS256".into()),
-        "active": key.map(|row| row.active).unwrap_or(true),
+        "algorithm": key.alg,
+        "active": key.active,
+        "activate_at": key.activate_at,
     })))
+}
+
+pub(super) async fn revoke_key(
+    State(state): State<AppState>,
+    Path(kid): Path<String>,
+) -> Result<Response> {
+    revoke_signing_key(&state, &kid).await?;
+    audit(
+        &state,
+        AuditInput::new("instance.signing_key.revoked")
+            .actor(orbitid_identity::admin::AUDIT_ACTOR)
+            .target_type("instance")
+            .target_id("default")
+            .metadata(json!({ "kid": kid })),
+    )
+    .await;
+    Ok(json_response(
+        json!({"object":"signing_key","kid":kid,"revoked":true}),
+    ))
 }
 
 pub(super) async fn create_testing_token(State(state): State<AppState>) -> Result<Response> {

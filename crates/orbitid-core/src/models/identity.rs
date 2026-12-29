@@ -24,6 +24,10 @@ pub struct SigningKeyRow {
     pub active: bool,
     pub created_at: i64,
     pub rotated_at: Option<i64>,
+    pub activate_at: Option<i64>,
+    pub retire_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub retain_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]

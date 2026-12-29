@@ -315,9 +315,8 @@ describe("createOrbitIdClient", () => {
   it("rotates the signing key and configures custom JWT template signing", async () => {
     const { orbit, backend } = client((call) => {
       const key = `${call.method} ${call.path}`;
-      if (key === "POST /v1/instance/signing_keys/rotate") {
-        return { body: { object: "signing_key", kid: "key_2", algorithm: "RS256", active: true } };
-      }
+      if (key === "POST /v1/instance/signing_keys/rotate") return { body: { object: "signing_key", kid: "key_2", algorithm: "RS256", active: false, activate_at: 1800000000000 } };
+      if (key === "POST /v1/instance/signing_keys/key_2/revoke") return { body: { object: "signing_key", kid: "key_2", revoked: true } };
       if (key === "POST /v1/jwt_templates") {
         return { body: { object: "jwt_template", id: "jwt_1", name: "custom", custom_signing_key: true, signing_algorithm: "HS256", signing_key: "secret" } };
       }
@@ -328,7 +327,8 @@ describe("createOrbitIdClient", () => {
     });
 
     const rotated = await orbit.instance.rotateSigningKey();
-    expect(rotated).toEqual({ object: "signing_key", kid: "key_2", algorithm: "RS256", active: true });
+    expect(rotated).toEqual({ object: "signing_key", kid: "key_2", algorithm: "RS256", active: false, activateAt: 1800000000000 });
+    await expect(orbit.instance.revokeSigningKey(rotated.kid)).resolves.toMatchObject({ kid: "key_2", revoked: true });
 
     const created = await orbit.jwtTemplates.createJwtTemplate({ name: "custom", claims: { plan: "pro" }, customSigningKey: true, signingAlgorithm: "HS256" });
     expect(created.customSigningKey).toBe(true);

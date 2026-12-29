@@ -20,10 +20,10 @@ use orbitid_core::state::AppState;
 use orbitid_platform::audit::{audit, AuditInput};
 
 use crate::services::oidc::applications::{
-    count_applications_owned, create_application, delete_application, list_applications_owned,
-    require_application, rotate_client_secret, serialize_application,
-    update_application_with_effects, valid_groups_claim, CreateApplicationInput, OwnerFilter,
-    UpdateApplicationInput,
+    check_application_type, count_applications_owned, create_application, delete_application,
+    list_applications_owned, require_application, rotate_client_secret, serialize_application,
+    unprocessable, update_application_with_effects, valid_groups_claim, CreateApplicationInput,
+    OwnerFilter, UpdateApplicationInput,
 };
 use crate::services::oidc::shared::{
     LIFETIME_BOUNDS_ACCESS, LIFETIME_BOUNDS_ID, LIFETIME_BOUNDS_REFRESH,
@@ -65,11 +65,6 @@ pub fn router() -> Router<AppState> {
             "/v1/oauth_applications/{id}/rotate_secret",
             post(rotate_secret),
         )
-}
-
-fn unprocessable(param: &str, message: &str) -> OrbitError {
-    OrbitError::unprocessable(error_codes::FORM_PARAM_VALUE_INVALID, message)
-        .with_meta(json!({ "param_name": param }))
 }
 
 fn check_name(name: &str) -> Result<(), OrbitError> {
@@ -186,6 +181,7 @@ struct CreateApplicationBody {
     consent_screen_enabled: Option<bool>,
     #[serde(default)]
     pkce_required: Option<bool>,
+    application_type: Option<String>,
     #[serde(default)]
     access_token_lifetime_seconds: Option<i64>,
     #[serde(default)]
@@ -207,6 +203,13 @@ async fn create(
     OrbitJson(body): OrbitJson<CreateApplicationBody>,
 ) -> Result<Response, OrbitError> {
     check_name(&body.name)?;
+    check_application_type(
+        body.application_type.as_deref().unwrap_or("web"),
+        body.redirect_uris.as_deref().unwrap_or_default(),
+        body.post_logout_redirect_uris
+            .as_deref()
+            .unwrap_or_default(),
+    )?;
     check_urls(body.redirect_uris.as_ref(), "redirect_uris")?;
     check_urls(
         body.post_logout_redirect_uris.as_ref(),
@@ -247,6 +250,7 @@ async fn create(
             is_public: body.public,
             consent_screen_enabled: body.consent_screen_enabled,
             pkce_required: body.pkce_required,
+            application_type: body.application_type,
             access_token_lifetime_seconds: body.access_token_lifetime_seconds,
             refresh_token_lifetime_seconds: body.refresh_token_lifetime_seconds,
             id_token_lifetime_seconds: body.id_token_lifetime_seconds,
@@ -306,6 +310,7 @@ async fn detail(
 
 #[derive(Debug, Default, Deserialize)]
 struct UpdateApplicationBody {
+    userinfo_requires_openid: Option<bool>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -318,6 +323,7 @@ struct UpdateApplicationBody {
     consent_screen_enabled: Option<bool>,
     #[serde(default)]
     pkce_required: Option<bool>,
+    application_type: Option<String>,
     #[serde(default)]
     access_token_lifetime_seconds: Option<i64>,
     #[serde(default)]
@@ -341,6 +347,8 @@ async fn update(
 ) -> Result<Response, OrbitError> {
     let row = require_application(&state, &id).await?;
     let empty = body.name.is_none()
+        && body.application_type.is_none()
+        && body.userinfo_requires_openid.is_none()
         && body.redirect_uris.is_none()
         && body.post_logout_redirect_uris.is_none()
         && body.scopes.is_none()
@@ -399,12 +407,14 @@ async fn update(
         &state,
         &row,
         UpdateApplicationInput {
+            userinfo_requires_openid: body.userinfo_requires_openid,
             name: body.name,
             redirect_uris: body.redirect_uris,
             post_logout_redirect_uris: body.post_logout_redirect_uris,
             scopes: body.scopes,
             consent_screen_enabled: body.consent_screen_enabled,
             pkce_required: body.pkce_required,
+            application_type: body.application_type,
             access_token_lifetime_seconds: body.access_token_lifetime_seconds,
             refresh_token_lifetime_seconds: body.refresh_token_lifetime_seconds,
             id_token_lifetime_seconds: body.id_token_lifetime_seconds,

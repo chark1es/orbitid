@@ -9,7 +9,7 @@ use serde_json::json;
 
 use common::{
     authorize, basic, challenge_for, code_flow, decode_claims, harness, insert_user, location,
-    pkce_verifier, send, settings, REDIRECT_URI,
+    pkce_verifier, query_of, send, settings, REDIRECT_URI,
 };
 
 #[tokio::test]
@@ -363,6 +363,7 @@ async fn loopback_ports_are_tolerated_but_host_and_path_are_not() {
     let app = h
         .create_app(json!({
             "name": "Native",
+            "application_type": "native",
             "redirect_uris": ["http://127.0.0.1/callback"],
             "pkce_required": true,
         }))
@@ -591,6 +592,11 @@ async fn jwt_access_token_refresh_preserves_the_session_binding() {
 #[tokio::test]
 async fn concurrent_refreshes_do_not_destroy_the_grant() {
     let h = harness().await;
+    common::settings(
+        &h,
+        serde_json::json!({"oidcProvider":{"refreshTokenReuseGraceSeconds":30}}),
+    )
+    .await;
     let browser = insert_user(&h, "user@example.com").await;
     let app = h.create_app(json!({})).await;
     let flow = code_flow(&h, &browser, &app, "openid email offline_access").await;
@@ -837,12 +843,14 @@ async fn unsupported_response_modes_are_rejected_before_issuing_codes() {
     let h = harness().await;
     let browser = insert_user(&h, "mode@example.com").await;
     let app = h
-        .create_app(json!({"redirect_uris":["myapp://callback"]}))
+        .create_app(
+            json!({"application_type":"native","redirect_uris":["com.example.app:/callback"]}),
+        )
         .await;
     let id = app["client_id"].as_str().unwrap();
     for mode in ["fragment", "form_post"] {
         let request = format!(
-            "/oauth/authorize?response_type=code&client_id={id}&redirect_uri=myapp://callback&response_mode={mode}"
+            "/oauth/authorize?response_type=code&client_id={id}&redirect_uri=com.example.app:/callback&response_mode={mode}"
         );
         let result = browser.client.get(&request, &[]).await;
         assert_eq!(result.value()["error"], "unsupported_response_mode");
@@ -850,11 +858,295 @@ async fn unsupported_response_modes_are_rejected_before_issuing_codes() {
             .client
             .post(
                 "/oauth/consent",
-                Some(json!({"client_id":id, "redirect_uri":"myapp://callback",
-                "response_mode":mode, "approve":true})),
+                Some(
+                    json!({"client_id":id, "redirect_uri":"com.example.app:/callback",
+                "response_mode":mode, "approve":true}),
+                ),
                 &[],
             )
             .await;
         assert_eq!(result.value()["error"], "unsupported_response_mode");
     }
+}
+
+#[tokio::test]
+async fn userinfo_requires_one_token_transport() {
+    let h = harness().await;
+    let mixed = h
+        .form_with_auth(
+            "/oauth/userinfo",
+            &[("access_token", "body")],
+            "Bearer header",
+        )
+        .await;
+    assert_eq!(mixed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(mixed.value()["error"], "invalid_request");
+    let duplicate = h
+        .form(
+            "/oauth/userinfo",
+            &[("access_token", "a"), ("access_token", "b")],
+        )
+        .await;
+    assert_eq!(duplicate.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn oauth_budgets_are_scoped_to_endpoint_and_registered_client() {
+    let h = harness().await;
+    settings(&h, json!({"security":{"rateLimitEnabled":true}})).await;
+    let app = h.create_app(json!({})).await;
+    let other = h.create_app(json!({})).await;
+    let path = |client: &serde_json::Value| {
+        format!(
+            "/oauth/authorize?client_id={}",
+            client["client_id"].as_str().unwrap()
+        )
+    };
+    assert_eq!(
+        h.client.get(&path(&app), &[]).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let key = format!("oauth:authorize:client:{}", app["id"].as_str().unwrap());
+    sqlx::query("UPDATE rate_limit_windows SET count=1200 WHERE key=$1")
+        .bind(&key)
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    let blocked = h.client.get(&path(&app), &[]).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked.headers.contains_key("retry-after"));
+    assert_eq!(
+        h.client.get(&path(&other), &[]).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let params = [("grant_type", "unknown")];
+    assert_eq!(
+        h.form("/oauth/token", &params).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    // Many confidential-client refreshes can share a single egress address.
+    let browser = insert_user(&h, "shared-egress@example.com").await;
+    let flow = code_flow(&h, &browser, &other, "openid offline_access").await;
+    let auth = basic(
+        other["client_id"].as_str().unwrap(),
+        other["client_secret"].as_str().unwrap(),
+    );
+    let refresh = flow.tokens["refresh_token"].as_str().unwrap();
+    sqlx::query("UPDATE rate_limit_windows SET count=599 WHERE key LIKE 'oauth:token:ip:%'")
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    let rotate = |token| [("grant_type", "refresh_token"), ("refresh_token", token)];
+    let accepted = h
+        .form_with_auth("/oauth/token", &rotate(refresh), &auth)
+        .await;
+    assert_eq!(accepted.status, StatusCode::OK);
+    let successor = accepted.value();
+    let next = successor["refresh_token"].as_str().unwrap();
+    let limited = h.form_with_auth("/oauth/token", &rotate(next), &auth).await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(limited.headers.contains_key("retry-after"));
+    assert_ne!(
+        h.form("/oauth/revoke", &[("token", "a")]).await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+#[tokio::test]
+async fn new_registrations_require_s256_and_native_redirects_are_explicit() {
+    let h = harness().await;
+    let create = |kind: &str, redirect: &str| json!({"name":"Registered","application_type":kind,"redirect_uris":[redirect]});
+    for body in [
+        create("web", "com.example.app:/callback"),
+        create("native", "myapp://callback"),
+        create("native", "myapp:/callback"),
+        create("other", "https://example.test"),
+    ] {
+        assert_eq!(
+            h.post("/v1/oauth_applications", body).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    let native = h
+        .post(
+            "/v1/oauth_applications",
+            create("native", "com.example.app:/callback"),
+        )
+        .await
+        .value();
+    assert_eq!(native["pkce_required"], true);
+    assert_eq!(native["application_type"], "native");
+    let web = h
+        .post(
+            "/v1/oauth_applications",
+            json!({"name":"Web","redirect_uris":["http://127.0.0.1/callback"]}),
+        )
+        .await
+        .value();
+    assert_eq!(web["pkce_required"], true);
+    assert_eq!(web["application_type"], "web");
+    let base = format!(
+        "/oauth/authorize?client_id={}&response_type=code&redirect_uri=",
+        web["client_id"].as_str().unwrap()
+    );
+    let bad = h
+        .client
+        .get(&format!("{base}http://127.0.0.1:49152/callback"), &[])
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert!(!bad.headers.contains_key("location"));
+    let missing = h
+        .client
+        .get(&format!("{base}http://127.0.0.1/callback"), &[])
+        .await;
+    assert_eq!(query_of(&location(&missing))["error"], "invalid_request");
+}
+
+#[tokio::test]
+async fn userinfo_requires_openid_except_during_legacy_migration() {
+    let h = harness().await;
+    let browser = insert_user(&h, "scope@example.com").await;
+    let app = h.create_app(json!({})).await;
+    let flow = code_flow(&h, &browser, &app, "profile").await;
+    let auth = format!("Bearer {}", flow.tokens["access_token"].as_str().unwrap());
+    let denied = h
+        .client
+        .get("/oauth/userinfo", &[("authorization", &auth)])
+        .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    assert_eq!(denied.value()["error"], "insufficient_scope");
+    assert!(denied.headers["www-authenticate"]
+        .to_str()
+        .unwrap()
+        .contains("openid"));
+    let id = app["id"].as_str().unwrap();
+    sqlx::query("UPDATE oauth_applications SET userinfo_requires_openid=false WHERE id=$1")
+        .bind(id)
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.client
+            .get("/oauth/userinfo", &[("authorization", &auth)])
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let path = format!("/v1/oauth_applications/{id}");
+    assert!(h
+        .patch(&path, json!({"userinfo_requires_openid":true}))
+        .await
+        .status
+        .is_success());
+    assert_eq!(
+        h.client
+            .get("/oauth/userinfo", &[("authorization", &auth)])
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn stored_consent_does_not_silently_grant_offline_access() {
+    let h = harness().await;
+    let browser = insert_user(&h, "offline@example.com").await;
+    let app = h.create_app(json!({"consent_screen_enabled":true})).await;
+    sqlx::query("INSERT INTO oauth_consents(application_id,user_id,scopes,created_at) VALUES($1,$2,'openid offline_access',0)")
+        .bind(app["id"].as_str().unwrap()).bind(&browser.user.id).execute(&h.state().pool).await.unwrap();
+    for scope in ["openid", "openid offline_access"] {
+        let result = authorize(
+            &h,
+            &browser,
+            &[
+                ("client_id", app["client_id"].as_str().unwrap()),
+                ("redirect_uri", REDIRECT_URI),
+                ("response_type", "code"),
+                ("scope", scope),
+                ("prompt", "none"),
+            ],
+        )
+        .await;
+        if scope == "openid" {
+            assert!(result.contains_key("code"));
+        } else {
+            assert_eq!(result["error"], "consent_required");
+            assert!(!result.contains_key("code"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn all_jwks_routes_expose_only_the_same_public_fields() {
+    let h = harness().await;
+    let kid = orbitid_credentials::rotate_signing_key(h.state())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE signing_keys SET public_jwk=public_jwk || '{\"d\":\"private\",\"extra\":true}'::jsonb")
+        .execute(&h.state().pool).await.unwrap();
+    let keys = orbitid_credentials::get_jwks(h.state()).await.unwrap();
+    assert_eq!(keys.len(), 2);
+    assert!(keys.iter().any(|key| key["kid"] == kid));
+    for key in &keys {
+        assert_eq!(key["alg"], "RS256");
+        assert!(key
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|field| matches!(field.as_str(), "e" | "n" | "kty" | "kid" | "alg" | "use")));
+    }
+    for path in ["/.well-known/jwks.json", "/v1/jwks", "/oauth/jwks"] {
+        let response = h.client.get(path, &[]).await;
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        assert_eq!(response.value()["keys"], json!(keys));
+    }
+}
+
+#[tokio::test]
+async fn key_withdrawal_invalidates_only_signed_access_tokens_at_introspection() {
+    let h = harness().await;
+    let browser = insert_user(&h, "user@example.com").await;
+    let app = h.create_app(json!({})).await;
+    let auth = basic(
+        app["client_id"].as_str().unwrap(),
+        app["client_secret"].as_str().unwrap(),
+    );
+    let opaque = code_flow(&h, &browser, &app, "openid").await;
+    let access = opaque.tokens["access_token"].as_str().unwrap();
+    assert!(access.starts_with("oat_"));
+    settings(
+        &h,
+        json!({ "oidcProvider": { "accessTokenFormat": "jwt" } }),
+    )
+    .await;
+    let signed = code_flow(&h, &browser, &app, "openid offline_access").await;
+    let jwt = signed.tokens["access_token"].as_str().unwrap();
+    let refresh = signed.tokens["refresh_token"].as_str().unwrap();
+    let kid = orbitid_credentials::get_active_signing_key(h.state())
+        .await
+        .unwrap()
+        .row
+        .kid
+        .clone();
+    for withdrawn in [false, true] {
+        if withdrawn {
+            orbitid_credentials::keys::revoke_signing_key(h.state(), &kid)
+                .await
+                .unwrap();
+        }
+        for (token, active) in [(jwt, !withdrawn), (access, true), (refresh, true)] {
+            let response = h
+                .form_with_auth("/oauth/introspect", &[("token", token)], &auth)
+                .await;
+            assert_eq!(response.value()["active"], active);
+        }
+    }
+    let info = h
+        .client
+        .get(
+            "/oauth/userinfo",
+            &[("authorization", &format!("Bearer {jwt}"))],
+        )
+        .await;
+    assert_eq!(info.status, StatusCode::UNAUTHORIZED);
 }

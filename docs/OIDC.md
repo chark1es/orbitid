@@ -19,9 +19,9 @@ The provider exposes the following client contract.
 | Signing | RS256 with a `kid`; every published key has `use: "sig"` and `alg: "RS256"` |
 | `sub` | The stable, opaque OrbitID user id (`user_…`); it never changes for an account |
 | Token endpoint auth | `client_secret_basic`, `client_secret_post`, and `none` for public clients with PKCE |
-| PKCE | `S256`; optional for confidential clients, mandatory for public clients and apps with "Require PKCE" |
+| PKCE | `S256` by default on new apps and mandatory for public clients |
 | Access tokens | Opaque by default; RS256 JWT when `oidcProvider.accessTokenFormat` is `jwt` |
-| Refresh tokens | Rotating, single-family, with a short retry grace window (see below) |
+| Refresh tokens | Rotating, single-family, with optional retries for confidential clients |
 | Errors | OAuth `{ "error", "error_description" }` bodies with standard HTTP status codes |
 
 **The issuer must match exactly.** Configure clients with the same base URL printed on the dashboard's
@@ -62,7 +62,7 @@ curl -X POST http://localhost:4000/v1/oauth_applications \
     "post_logout_redirect_uris": ["https://grafana.example.com/login"],
     "scopes": "openid profile email groups offline_access",
     "public": false,
-    "pkce_required": false,
+    "pkce_required": true,
     "groups_claim": "all",
     "access_token_lifetime_seconds": 3600,
     "refresh_token_lifetime_seconds": 2592000,
@@ -76,18 +76,28 @@ secret immediately. The dashboard shows the same response and keeps the secret w
 
 | Field | Meaning |
 |---|---|
-| `redirect_uris` | Exact match only. A request for any other URI is rejected before the user sees anything. Register HTTPS URLs or a custom scheme such as `myapp://callback` for native apps (RFC 8252 §7.1). New registrations and changes reject embedded credentials and restrict HTTP to loopback. Migrate existing non-loopback HTTP entries to HTTPS. `javascript:`, `data:`, `vbscript:`, `file:`, `blob:` and `about:` URLs and URIs with a `#fragment` are refused. Loopback (`http://localhost`, `http://127.0.0.1`, `http://[::1]`) supports dynamic ports for native clients. Register a portless URI and require PKCE to opt in. A registered port stays fixed, and all other URI components must match exactly. |
+| `application_type` | Defaults to `web`. Choose `native` for installed apps. Older unclassified apps keep their loopback behavior until classified. |
+| `redirect_uris` | Exact match. Use HTTPS, or HTTP on loopback. Only native apps can register a private scheme such as `com.example.app:/callback`. Check that the publisher controls the corresponding domain. Port variation is limited to PKCE-protected native or unclassified loopback callbacks. |
 | `post_logout_redirect_uris` | Exact match for RP-initiated logout. An unregistered value is refused, not redirected. |
 | `scopes` | The **allowlist** this application may request (space separated). `openid` is always allowed; every other scope — including the standard `profile`, `email`, `phone`, `groups`, `organizations` and `offline_access` — must be listed here or it is refused with `invalid_scope`. New applications default to `openid profile email`; add `groups`/`organizations`/`offline_access` only when the integration needs them. |
 | `public` | A browser/mobile client without a secret. PKCE is then mandatory. |
-| `pkce_required` | Requires PKCE (S256) for a confidential client. **Off by default** so Tinyauth, Authentik sources, oauth2-proxy and similar clients that send no challenge work unchanged. |
-| `consent_screen_enabled` | Shows the consent screen the first time a user authorizes the app: the signed-in account, with **Not you?** to sign out and continue as someone else, and what the app will be able to read. **On by default.** Turn it off only for first-party/trusted apps to skip consent entirely. |
+| `pkce_required` | Defaults to true. For a confidential client that cannot use S256, explicitly set false. Existing values are preserved. |
+| `userinfo_requires_openid` | New registrations require `openid` for UserInfo. For upgraded applications, inventory OAuth-only callers, move them to introspection or request `openid`, then enable this flag. This change is one-way. |
+| `consent_screen_enabled` | Requests consent for new scopes and every offline grant. Disable only for trusted apps where the operator approves all allowed scopes, including any explicit `offline_access` permission. `prompt=consent` always prompts. |
 | `groups_claim` | `none`, `organizations` (org slugs), `roles` (org and instance role keys) or `all` (the union). New applications default to `none` (no claim); applications created before this release keep `all`, and the upgrade migration records the base scopes they already used. |
 | `*_token_lifetime_seconds` | Per-application lifetimes. Access/ID: 60–86400; refresh: 60–31536000. Access tokens default to **300 s** (5 minutes) for new applications; set a longer value explicitly. |
 
 Public clients and clients with `pkce_required` must use PKCE. Send a 43-character base64url SHA-256 challenge
 and an explicit `code_challenge_method=S256` together. Use a 43–128 character unreserved verifier at exchange.
 For confidential clients that omit PKCE, omit the verifier too.
+
+## Endpoint budgets
+
+Per minute, authorization, revocation and machine tokens allow 120 requests per source and 1,200 per client.
+The token endpoint allows 600 per source and 1,200 per client. Introspection allows 600 and 6,000 respectively.
+Source counters run before body parsing. Only known authorization clients or successfully authenticated
+token clients accrue client counters. These PostgreSQL counters are shared across servers. Honor HTTP 429
+and `Retry-After`, and configure trusted proxy addresses before rollout. Device verification has its own limits.
 
 ## Endpoints
 
@@ -99,7 +109,7 @@ For confidential clients that omit PKCE, omit the verifier too.
 | `GET /oauth/jwks` | Public signing keys (RS256, `kid`, `use: sig`) |
 | `GET`/`POST /oauth/authorize` | Authorization code flow (login + consent); `response_mode=query` or `form_post` |
 | `POST /oauth/token` | `authorization_code`, `refresh_token`, and `urn:ietf:params:oauth:grant-type:device_code` |
-| `GET`/`POST /oauth/userinfo` | Claims for an access token (Bearer header or POST form field `access_token`) |
+| `GET`/`POST /oauth/userinfo` | Requires an access token with `openid` except during legacy migration. Use either Bearer or the POST form field `access_token`. |
 | `POST /oauth/introspect` | RFC 7662 token introspection (confidential clients) |
 | `POST /oauth/revoke` | RFC 7009 token revocation |
 | `GET`/`POST /oauth/end_session` | RP-initiated logout (`id_token_hint`, `post_logout_redirect_uri`, `state`) |
@@ -128,14 +138,14 @@ loser's replay revokes the family. A first exchange with no replay is unaffected
 Refresh tokens rotate on every use and are bound to a *token family*. Rotation persists the consumption time and
 the successor token id on the token that was consumed. Consuming the presented token, checking that the family is
 still live and inserting the successor + access token happen in **one transaction**, serialized against family
-revocation. A concurrent duplicate therefore waits (or retries) and sees the committed successor; it cannot
-observe a consumed token with no successor and revoke a live family, and a successor cannot be inserted into a
-family that was revoked concurrently. Reusing a rotated-out token **within the grace window**
-(`oidcProvider.refreshTokenReuseGraceSeconds`, default 30 seconds, measured from that original consumption) is
-treated as a retry of a lost response or a concurrent refresh: it returns the **same successor** refresh token
-and mints a fresh access token, without rotating again. Replaying the same old token cannot keep extending the
-window. Reuse **outside** the window is treated as theft and revokes the whole family, including its access
-tokens. Concurrent refreshes never destroy a grant on their own.
+revocation. Strict rotation is the default. Reuse, including a simultaneous refresh, revokes the entire
+family. Serialize refresh across tabs or workers. A lost response can require a new sign-in.
+
+Public clients always use strict rotation. For confidential clients, `oidcProvider.refreshTokenReuseGraceSeconds`
+allows 0–600 seconds and defaults to 0 on new installations. **Upgrades preserve the stored value, including
+the old 30-second default.** Set it to 0 explicitly for strict rotation. Within a nonzero window a retry can
+return the same live successor and a fresh access token. The window starts at original consumption and never
+extends. Reuse outside it revokes the family.
 
 An access or refresh token is only usable while the browser session that authorized it is still active. Signing
 out, an operator revoke, a ban, sign-out-all, session removal or expiry revokes every code/access/refresh token
@@ -281,7 +291,7 @@ Send the browser to `/oauth/end_session` with:
 
 | Parameter | Meaning |
 |---|---|
-| `id_token_hint` | An ID token OrbitID issued for the user. Its signature and issuer are checked; expiry is deliberately ignored so an old hint still works. |
+| `id_token_hint` | An ID token OrbitID issued for the user. Its signature and issuer are checked; expiry has a 30-day grace period for logout only. |
 | `client_id` | Alternative to `id_token_hint` for identifying the application. |
 | `post_logout_redirect_uri` | Must be one of the application's `post_logout_redirect_uris`. An unregistered value is refused with `invalid_request` rather than redirected. |
 | `state` | Returned on the post-logout URI unchanged. |
@@ -407,10 +417,10 @@ omit it, so the name is stored on the first sign-in and never overwritten with a
 | Access token | The application's `access_token_lifetime_seconds` (default 5 minutes for new applications) |
 | Refresh token | The application's `refresh_token_lifetime_seconds` (default 30 days), rotated on every use |
 | `id_token` | The application's `id_token_lifetime_seconds` (default 1 hour) |
-| Refresh retry grace | `oidcProvider.refreshTokenReuseGraceSeconds` (default 30 seconds) |
+| Refresh retry grace | `oidcProvider.refreshTokenReuseGraceSeconds` (default 0, confidential clients only) |
 | Device code | `deviceCodeLifetimeSeconds` (default 10 minutes) |
 
-The refresh-token reuse grace window is instance-wide; the three token lifetimes are per application.
+The retry window applies to confidential clients across the instance. Token lifetimes are per application.
 
 ## Client guides
 
@@ -454,14 +464,36 @@ error envelope. `invalid_client` also sets `WWW-Authenticate: Basic realm="orbit
   compared in constant time with `safeEqual`. A database dump does not hand out working tokens.
 - Public clients cannot introspect: introspection requires a confidential client. Revocation accepts a public
   client's own `client_id`, but a token belonging to another client is ignored rather than revoked.
-- Revoking a refresh token revokes its whole rotation family. Reusing a rotated-out refresh token revokes it too
-  when the retry grace window (measured from the original consumption) has passed; inside the window it is a
-  retry that returns the same successor (see above).
-- A seeded database dump does not hand out working tokens: tokens are stored as SHA-256 hashes. The one exception
-  is the successor refresh token kept **encrypted** (with `ORBITID_ENCRYPTION_KEY`) for the 30 s retry window, so
-  an idempotent retry can return the same token; it is useless without the encryption key.
+- Revoking a refresh token revokes its whole rotation family. Only confidential clients with retries enabled
+  store an encrypted successor alongside the token hash. The server checks the retry window before recovery.
 - The device page only accepts a decision posted from the instance's own origin (checked with `Origin` and
   `Sec-Fetch-Site`), so another site cannot approve a code it created for a signed-in visitor.
 - The device verification page is rendered by the server under
   `default-src 'none'; script-src 'self'; style-src 'self'; frame-ancestors 'none'`, with no inline script or
   style. Every interpolated value — application name, scopes, codes — is HTML-escaped.
+
+### Verifying session tokens
+
+OrbitID instance keys sign with RS256. A restore validates the algorithm, key ID, usage and RSA key pair
+before commit. Check custom exports for incompatible keys before upgrading. Session verification requires
+the expected issuer and signed `iat` and `exp` claims. Set `issuer` or `apiUrl` even when supplying only
+a JWKS URL or a verification key to the backend, Next.js or TanStack Start SDK. An explicit JWT template verification can select
+`tokenType: "jwt_template", templateAlgorithm: "ES256"` for an EC template key. The default is RS256.
+Use the template's own verification key for custom signatures. HMAC secrets do not belong in JWKS.
+
+See [Signing key rotation and withdrawal](SIGNING-KEYS.md) for the staged activation window,
+key retention, migration checks and emergency revocation procedure.
+
+### Upstream login providers
+
+The confidential adapters for [Discord](https://docs.discord.com/developers/topics/oauth2),
+[Twitch](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/) and
+[Linear](https://linear.app/developers/oauth-2-0-authentication) now send S256 and the corresponding verifier.
+Test each registered redirect before rollout. Logins started before the upgrade may need to restart.
+
+The following provider exceptions remain pending verification with confidential registrations.
+[GitLab](https://docs.gitlab.com/api/oauth2/), [Spotify](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow)
+and [Dropbox](https://developers.dropbox.com/oauth-guide) describe PKCE flows without a client secret.
+[Slack's OAuth PKCE setting](https://docs.slack.dev/changelog/2026/03/30/pkce/) does not establish support for
+the OpenID Connect endpoint used here. For Facebook, Bitbucket Cloud, Notion, Box, Coinbase and Atlassian,
+confirm S256 and the existing token authentication method together before switching each adapter.

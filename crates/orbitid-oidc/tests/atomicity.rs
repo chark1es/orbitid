@@ -148,3 +148,55 @@ async fn consent_is_not_recorded_when_the_code_insert_fails() {
         "consent must roll back with the failed code insert"
     );
 }
+
+#[tokio::test]
+async fn concurrent_application_patches_preserve_policy_and_unrelated_fields() {
+    use orbitid_oidc::services::oidc::{
+        require_application, update_application, UpdateApplicationInput,
+    };
+    let h = common::harness().await;
+    let app = h
+        .create_app(serde_json::json!({ "pkce_required": false }))
+        .await;
+    let snapshot = require_application(h.state(), app["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert!(!snapshot.pkce_required);
+    let classify = UpdateApplicationInput {
+        application_type: Some("native".into()),
+        ..Default::default()
+    };
+    let rename = UpdateApplicationInput {
+        name: Some("Renamed".into()),
+        ..Default::default()
+    };
+    let (first, second) = tokio::join!(
+        update_application(h.state(), &snapshot, classify),
+        update_application(h.state(), &snapshot, rename),
+    );
+    first.unwrap();
+    second.unwrap();
+    let updated = require_application(h.state(), &snapshot.id).await.unwrap();
+    assert_eq!(updated.name, "Renamed");
+    assert_eq!(updated.application_type.as_deref(), Some("native"));
+    assert!(updated.pkce_required);
+
+    // A stale web classification must also check newly registered native redirects.
+    update_application(
+        h.state(),
+        &updated,
+        UpdateApplicationInput {
+            redirect_uris: Some(vec!["com.example.app:/callback".into()]),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let reclassify = UpdateApplicationInput {
+        application_type: Some("web".into()),
+        ..Default::default()
+    };
+    assert!(update_application(h.state(), &snapshot, reclassify)
+        .await
+        .is_err());
+}

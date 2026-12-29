@@ -26,6 +26,19 @@ pub(super) async fn flush_batch(
     let table_columns = columns
         .get(&table)
         .ok_or_else(|| format!("Column metadata for {table} disappeared during the import"))?;
+    // Mirror migration 0026 for pre-lifecycle exports. Older servers could
+    // reactivate a signer without clearing the previous rotation timestamp.
+    if table == "signing_keys" {
+        for row in batch.iter_mut() {
+            if row["active"] == true
+                && ["activate_at", "retire_at", "revoked_at", "retain_until"]
+                    .iter()
+                    .all(|field| row.get(*field).is_none())
+            {
+                row["rotated_at"] = Value::Null;
+            }
+        }
+    }
     let sql = insert_statement(&table, table_columns, batch)?;
     let count = batch.len() as i64;
     let payload = Value::Array(std::mem::take(batch));
@@ -112,6 +125,10 @@ fn insert_statement(
     let values = columns
         .iter()
         .map(|column| match &column.default {
+            // An absent flag in an older export is equivalent to a pre-0025 row.
+            _ if table == "oauth_applications" && column.name == "userinfo_requires_openid" => {
+                "COALESCE(r.userinfo_requires_openid, false)".into()
+            }
             Some(default) => format!("COALESCE(r.\"{}\", {default})", quote(&column.name)),
             None => format!("r.\"{}\"", quote(&column.name)),
         })

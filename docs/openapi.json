@@ -15945,9 +15945,9 @@
         "tags": [
           "Instance"
         ],
-        "summary": "Rotate the session signing key",
+        "summary": "Stage the next instance signing key",
         "operationId": "rotateSigningKey",
-        "description": "Creates a new active signing key. Old keys stay in the JWKS until their tokens expire, so offline verifiers keep working across the rotation.",
+        "description": "Publishes the next public key in JWKS with active=false. Signing switches on the first use at or after activate_at, normally 16 minutes after staging. Repeated requests return the pending key. Previously active public keys remain available through the verification window.",
         "security": [
           {
             "SecretKey": []
@@ -15971,6 +15971,68 @@
             "$ref": "#/components/responses/Unauthorized"
           }
         }
+      }
+    },
+    "/v1/instance/signing_keys/{kid}/revoke": {
+      "post": {
+        "tags": [
+          "Instance"
+        ],
+        "summary": "Withdraw a signing key immediately",
+        "operationId": "revokeSigningKey",
+        "description": "Removes the key from JWKS and local verification. Withdrawing the active signer promotes a staged key or creates a replacement immediately. External verifiers may retain cached keys until they refresh.",
+        "security": [
+          {
+            "SecretKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "const": "signing_key"
+                    },
+                    "kid": {
+                      "type": "string"
+                    },
+                    "revoked": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "object",
+                    "kid",
+                    "revoked"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "parameters": [
+          {
+            "name": "kid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/v1/testing_tokens": {
@@ -19265,7 +19327,7 @@
         ],
         "summary": "Authorization endpoint",
         "operationId": "authorize",
-        "description": "Standard authorization code flow. PKCE (`S256`) is required for public clients and optional for confidential clients unless the application sets `pkce_required`. Without a session the browser is sent to the app's sign-in page and brought back; with consent enabled the consent screen data comes from `/oauth/consent_info`. Ends in a redirect or, with `response_mode=form_post`, a self-submitting form carrying `code` and `state` (or `error`). An organization-owned application (`organization_id` set) is refused to a signed-in user who is neither a member of that organization nor granted access: right after `client_id`, `redirect_uri` and `response_mode` are validated, the browser returns to the client's redirect URI with `error=access_denied`.",
+        "description": "Standard authorization code flow. New clients require PKCE by default. S256 is required for public and native clients. Confidential web clients may explicitly opt out. Requests for offline_access require fresh consent unless the application is trusted to skip consent. Without a session the browser is sent to the app's sign-in page and brought back; with consent enabled the consent screen data comes from `/oauth/consent_info`. Ends in a redirect or, with `response_mode=form_post`, a self-submitting form carrying `code` and `state` (or `error`). An organization-owned application (`organization_id` set) is refused to a signed-in user who is neither a member of that organization nor granted access: right after `client_id`, `redirect_uri` and `response_mode` are validated, the browser returns to the client's redirect URI with `error=access_denied`. HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [],
         "parameters": [
           {
@@ -19292,7 +19354,7 @@
             "name": "redirect_uri",
             "in": "query",
             "required": false,
-            "description": "Must match a registered redirect URI exactly (loopback ports may vary).",
+            "description": "Must match a registered redirect URI exactly. Only PKCE-protected native and unclassified legacy loopback callbacks may vary the port.",
             "schema": {
               "type": "string"
             }
@@ -19340,7 +19402,7 @@
             "name": "code_challenge_method",
             "in": "query",
             "required": false,
-            "description": "`plain` is refused.",
+            "description": "Required with code_challenge. Only S256 is accepted.",
             "schema": {
               "type": "string",
               "enum": [
@@ -19399,6 +19461,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         }
       }
@@ -19640,7 +19705,7 @@
         ],
         "summary": "Token endpoint",
         "operationId": "token",
-        "description": "Exchanges an authorization code or a refresh token for an access token, and (with the `openid` scope) an id_token. Confidential clients authenticate with HTTP Basic (`client_id:client_secret`, encoded or raw) or with `client_id` and `client_secret` in the body. Refresh tokens rotate; a just-rotated token can be retried inside the grace window without revoking the grant. Errors use the OAuth error shape, not the OrbitID error envelope. For an organization-owned application, every grant type that issues user tokens (`authorization_code`, `refresh_token`, device code) re-checks that the user is still a member of the owning organization or holds an access grant; otherwise `invalid_grant` (device polling: `access_denied`).",
+        "description": "Exchanges an authorization code or a refresh token for an access token, and (with the `openid` scope) an id_token. Confidential clients authenticate with HTTP Basic (`client_id:client_secret`, encoded or raw) or with `client_id` and `client_secret` in the body. Refresh tokens rotate on use. Reuse revokes the grant family unless a confidential client retries within its configured grace window (default zero). For an organization-owned application, every grant type that issues user tokens (`authorization_code`, `refresh_token`, device code) re-checks that the user is still a member of the owning organization or holds an access grant; otherwise `invalid_grant` (device polling: `access_denied`). HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -19664,7 +19729,7 @@
                   },
                   "code_verifier": {
                     "type": "string",
-                    "description": "PKCE verifier for public clients."
+                    "description": "Required when the authorization code is bound to an S256 challenge."
                   },
                   "refresh_token": {
                     "type": "string"
@@ -19705,6 +19770,9 @@
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         }
       }
@@ -19716,7 +19784,7 @@
         ],
         "summary": "Read user claims",
         "operationId": "getUserInfo",
-        "description": "OIDC userinfo for the access token in `Authorization: Bearer` (or `?access_token=`).",
+        "description": "Send the access token in the Authorization header using Bearer. Query-string tokens are not accepted. New and upgraded registrations require the openid scope.",
         "security": [
           {
             "OAuth2": []
@@ -19738,6 +19806,9 @@
           },
           "401": {
             "$ref": "#/components/responses/OAuthUnauthorized"
+          },
+          "403": {
+            "description": "The access token lacks the required openid scope."
           }
         }
       },
@@ -19747,7 +19818,7 @@
         ],
         "summary": "Read user claims (POST)",
         "operationId": "postUserInfo",
-        "description": "Same claims as the GET form, for clients that must not put tokens in a URL.",
+        "description": "Send the access token in the Bearer header or as a form field. Send exactly one credential. New and upgraded registrations require the openid scope.",
         "security": [
           {
             "OAuth2": []
@@ -19769,6 +19840,25 @@
           },
           "401": {
             "$ref": "#/components/responses/OAuthUnauthorized"
+          },
+          "403": {
+            "description": "The access token lacks the required openid scope."
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "access_token": {
+                    "type": "string",
+                    "description": "Omit when using the Authorization header."
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -19986,7 +20076,7 @@
         ],
         "summary": "Revoke a token",
         "operationId": "revokeToken",
-        "description": "RFC 7009. Answers 200 with an empty body whether or not the token existed.",
+        "description": "RFC 7009. Answers 200 with an empty body whether or not the token existed. HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -20034,6 +20124,9 @@
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         }
       }
@@ -20045,7 +20138,7 @@
         ],
         "summary": "Introspect a token",
         "operationId": "introspectToken",
-        "description": "RFC 7662. Returns `active: false` for unknown, expired or revoked tokens.",
+        "description": "RFC 7662. Returns `active: false` for unknown, expired or revoked tokens. HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -20093,6 +20186,9 @@
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         }
       }
@@ -20225,14 +20321,15 @@
         ],
         "summary": "Mint a machine token with client credentials",
         "operationId": "machineClientCredentials",
-        "description": "`client_credentials` grant for a machine: `machine_id` + `machine_secret` (body or HTTP Basic). Equivalent to `POST /v1/m2m/tokens` without the secret key, so a machine can mint its own tokens.",
+        "description": "Send the machine ID and secret together using HTTP Basic or the machine_id and machine_secret body fields. Credentials are required. Use only one method. With HTTP Basic, omit the body for default token settings. HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [
           {
             "MachineSecret": []
-          }
+          },
+          {}
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
@@ -20325,7 +20422,8 @@
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           }
-        }
+        },
+        "x-body-authentication": "Machine ID and secret in the request body"
       }
     },
     "/v1/oauth_applications": {
@@ -20391,7 +20489,7 @@
         ],
         "summary": "Create an OAuth application",
         "operationId": "createOAuthApplication",
-        "description": "`client_secret` is returned once, in this response. Public clients get no secret and must use PKCE. Confidential clients may leave `pkce_required` off for clients that send no challenge.",
+        "description": "Confidential clients receive client_secret once. New registrations require the openid scope for UserInfo. S256 is required for public and native clients. Confidential web clients may explicitly opt out.",
         "security": [
           {
             "SecretKey": []
@@ -20436,7 +20534,8 @@
                   },
                   "pkce_required": {
                     "type": "boolean",
-                    "description": "Off by default for confidential clients, so clients that send no challenge work."
+                    "default": true,
+                    "description": "S256 is required for public and native clients. Confidential web clients may explicitly opt out."
                   },
                   "access_token_lifetime_seconds": {
                     "type": "integer",
@@ -20471,6 +20570,15 @@
                     ],
                     "format": "uri",
                     "description": "External billing portal: an absolute `https` URL (at most 2048 characters, no embedded credentials, no whitespace, no private or loopback IP literal unless private networks are allowed; host names are not resolved, since OrbitID only links to the URL). OrbitID does not process payments; the prebuilt account components link here. `null` or `\"\"` clears it; omit it to leave it unchanged. Anything else answers `422 form_param_format_invalid` with `meta.param_name = \"billing_portal_url\"`."
+                  },
+                  "application_type": {
+                    "type": "string",
+                    "enum": [
+                      "web",
+                      "native"
+                    ],
+                    "description": "Native applications may register reverse-domain private-use URIs such as com.example.app:/callback. Web applications require web URLs.",
+                    "default": "web"
                   }
                 },
                 "required": [
@@ -20601,7 +20709,8 @@
                     "type": "boolean"
                   },
                   "pkce_required": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "S256 is required for public and native clients. Confidential web clients may explicitly opt out."
                   },
                   "access_token_lifetime_seconds": {
                     "type": "integer"
@@ -20635,6 +20744,18 @@
                     ],
                     "format": "uri",
                     "description": "External billing portal: an absolute `https` URL (at most 2048 characters, no embedded credentials, no whitespace, no private or loopback IP literal unless private networks are allowed; host names are not resolved, since OrbitID only links to the URL). OrbitID does not process payments; the prebuilt account components link here. `null` or `\"\"` clears it; omit it to leave it unchanged. Anything else answers `422 form_param_format_invalid` with `meta.param_name = \"billing_portal_url\"`."
+                  },
+                  "application_type": {
+                    "type": "string",
+                    "enum": [
+                      "web",
+                      "native"
+                    ],
+                    "description": "Native applications may register reverse-domain private-use URIs such as com.example.app:/callback. Web applications require web URLs."
+                  },
+                  "userinfo_requires_openid": {
+                    "type": "boolean",
+                    "description": "Set true to require openid for UserInfo on a legacy registration. Once enabled, this policy cannot be disabled."
                   }
                 }
               }
@@ -24381,6 +24502,22 @@
           "updated_at": {
             "type": "integer",
             "description": "Epoch milliseconds."
+          },
+          "application_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "web",
+              "native",
+              null
+            ],
+            "description": "Null for an unclassified legacy registration."
+          },
+          "userinfo_requires_openid": {
+            "type": "boolean",
+            "description": "Whether UserInfo requires the openid scope."
           }
         },
         "required": [
@@ -24401,7 +24538,9 @@
           "organization_id",
           "billing_portal_url",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "application_type",
+          "userinfo_requires_openid"
         ]
       },
       "EnterpriseConnection": {
@@ -25825,10 +25964,11 @@
                 "minimum": 1
               },
               "refreshTokenReuseGraceSeconds": {
-                "default": 30,
+                "default": 0,
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 600
+                "maximum": 600,
+                "description": "Optional retry window for confidential clients in seconds. Public clients always enforce single use."
               }
             }
           },
@@ -26183,13 +26323,21 @@
           },
           "active": {
             "type": "boolean"
+          },
+          "activate_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Earliest activation time in Unix milliseconds, or null for a key that is no longer staged."
           }
         },
         "required": [
           "object",
           "kid",
           "algorithm",
-          "active"
+          "active",
+          "activate_at"
         ]
       },
       "TestingToken": {
@@ -27084,9 +27232,8 @@
       },
       "MachineSecret": {
         "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "mk_...",
-        "description": "Machine secret from `POST /v1/m2m/machines`. Only `/oauth/m2m/token` accepts it."
+        "scheme": "basic",
+        "description": "Use the machine ID as the username and its secret as the password. Only /oauth/m2m/token accepts these credentials."
       }
     }
   }

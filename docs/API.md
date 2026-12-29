@@ -84,8 +84,9 @@ Verify tokens offline:
 - `jose`/`jwtVerify`, or `verifyToken` from `@orbitid/backend`.
 - Check `iss` against your instance URL, `aud`/`azp` against your app origin, and expiry with a little clock skew.
 
-Rotating a signing key with `POST /v1/instance/signing_keys/rotate` keeps the old key in the JWKS until its tokens
-expire, so rotation does not invalidate live sessions.
+`POST /v1/instance/signing_keys/rotate` publishes the next public key 16 minutes before normal activation.
+The current signer remains in use during that window. To withdraw a compromised key immediately, use
+`POST /v1/instance/signing_keys/{kid}/revoke`. See [rotation and emergency withdrawal](SIGNING-KEYS.md).
 
 JWT templates can sign with a key of their own instead of the instance key. Set `custom_signing_key: true` and
 `signing_algorithm` (`RS256`, `ES256` or `HS256`) on `POST /v1/jwt_templates`, or change either on
@@ -135,7 +136,8 @@ Every JSON endpoint answers errors with the same envelope:
 | 429 | Rate limited; see `Retry-After`. |
 
 OAuth protocol endpoints (`/oauth/token`, `/oauth/revoke`, `/oauth/introspect`, `/oauth/m2m/token`) use the OAuth
-error shape instead: `{ "error": "invalid_request", "error_description": "..." }`.
+error shape `{ "error": "invalid_request", "error_description": "..." }`. HTTP 429 uses the standard OrbitID
+error envelope and includes a `Retry-After` header.
 
 ### Pagination
 

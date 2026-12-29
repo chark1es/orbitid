@@ -279,24 +279,30 @@ async fn rotates_the_instance_signing_key() {
     assert_eq!(first.status, StatusCode::OK, "{}", first.text());
     assert_eq!(first.value()["object"], json!("signing_key"));
     assert_eq!(first.value()["algorithm"], json!("RS256"));
-    assert_eq!(first.value()["active"], json!(true));
+    assert_eq!(first.value()["active"], json!(false));
+    assert!(first.value()["activate_at"].as_i64().unwrap() > orbitid_core::http::now());
     let kid = first.value()["kid"].as_str().unwrap().to_string();
-
-    let keys: Vec<(String, bool)> = sqlx::query_as("SELECT kid, active FROM signing_keys")
-        .fetch_all(&harness.state().pool)
-        .await
-        .expect("keys");
-    assert_eq!(keys.len(), 1);
-    assert_eq!(keys[0].0, kid);
-
     let second = harness.post_empty("/v1/instance/signing_keys/rotate").await;
-    assert_ne!(second.value()["kid"].as_str(), Some(kid.as_str()));
+    assert_eq!(second.value()["kid"], kid);
     let keys: Vec<(String, bool)> = sqlx::query_as("SELECT kid, active FROM signing_keys")
         .fetch_all(&harness.state().pool)
         .await
-        .expect("keys");
+        .unwrap();
+    assert_eq!(keys.len(), 2);
     assert_eq!(keys.iter().filter(|(_, active)| *active).count(), 1);
     assert!(!keys.iter().find(|(key, _)| key == &kid).unwrap().1);
+
+    let revoked = harness
+        .post_empty(&format!("/v1/instance/signing_keys/{kid}/revoke"))
+        .await;
+    assert_eq!(revoked.value()["revoked"], true);
+    assert_eq!(
+        harness
+            .post_empty("/v1/instance/signing_keys/missing/revoke")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]

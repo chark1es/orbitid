@@ -66,9 +66,9 @@ request) when the secret key is absent or obviously wrong, and never echoes it.
 
 `verifyToken(token)` and `authenticate(request)` share one verifier:
 
-1. **Algorithm.** Only asymmetric algorithms are accepted: RS256, ES256, ES384, ES512, EdDSA. `alg:
-   none` and symmetric algorithms are refused before any key lookup, so a token cannot downgrade or
-   use the public key as an HMAC secret.
+1. **Algorithm.** Session tokens require RS256. To verify an ES256 template, explicitly pass
+   `{ tokenType: "jwt_template", templateAlgorithm: "ES256" }` to `verifyToken` and configure
+   the matching verification key. Session verification rejects template tokens.
 2. **Key.** The token's `kid` selects a key from the cached JWKS. A token without `kid` is accepted
    only when the instance publishes exactly one key (JWT templates can omit it).
 3. **Signature.** Verified with `jose`.

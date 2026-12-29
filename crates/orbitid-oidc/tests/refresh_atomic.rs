@@ -54,10 +54,16 @@ impl RefreshExchangeHooks for RevokeHooks {
 #[tokio::test]
 async fn concurrent_duplicate_blocks_and_reuses_the_winners_successor() {
     let h = harness().await;
+    common::settings(
+        &h,
+        serde_json::json!({"oidcProvider":{"refreshTokenReuseGraceSeconds":30}}),
+    )
+    .await;
     let browser = insert_user(&h, "rotation@example.com").await;
     let (application, _) = create_application(
         h.state(),
         CreateApplicationInput {
+            pkce_required: Some(false),
             name: "Rotation".into(),
             redirect_uris: Some(vec![REDIRECT_URI.into()]),
             scopes: Some("openid profile offline_access".into()),
@@ -182,6 +188,7 @@ async fn a_family_revoked_during_rotation_gets_no_successor() {
     let (application, _) = create_application(
         h.state(),
         CreateApplicationInput {
+            pkce_required: Some(false),
             name: "Revoked family".into(),
             redirect_uris: Some(vec![REDIRECT_URI.into()]),
             scopes: Some("openid offline_access".into()),
@@ -253,4 +260,76 @@ async fn a_family_revoked_during_rotation_gets_no_successor() {
         1,
         "no successor was inserted"
     );
+}
+
+#[tokio::test]
+async fn strict_rotation_rejects_duplicates_without_storing_recoverable_tokens() {
+    for public in [false, true] {
+        let h = harness().await;
+        assert_eq!(
+            h.state()
+                .settings
+                .get()
+                .oidc_provider
+                .refresh_token_reuse_grace_seconds,
+            0
+        );
+        if public {
+            common::settings(
+                &h,
+                serde_json::json!({"oidcProvider":{"refreshTokenReuseGraceSeconds":30}}),
+            )
+            .await;
+        }
+        let browser = insert_user(&h, "strict@example.com").await;
+        let app = h.create_app(serde_json::json!({"public":public})).await;
+        let flow = common::code_flow(&h, &browser, &app, "openid offline_access").await;
+        let params = [
+            ("grant_type", "refresh_token"),
+            ("client_id", app["client_id"].as_str().unwrap()),
+            (
+                "client_secret",
+                app["client_secret"].as_str().unwrap_or_default(),
+            ),
+            (
+                "refresh_token",
+                flow.tokens["refresh_token"].as_str().unwrap(),
+            ),
+        ];
+        let (a, b) = tokio::join!(
+            h.form("/oauth/token", &params),
+            h.form("/oauth/token", &params)
+        );
+        let (winner, duplicate) = if a.status.is_success() {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        assert!(winner.status.is_success(), "{}", winner.text());
+        assert_eq!(duplicate.value()["error"], "invalid_grant");
+        assert_eq!(
+            h.form("/oauth/token", &params).await.value()["error"],
+            "invalid_grant"
+        );
+        let (issued, live, sealed): (i64, i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE kind = 'refresh'), count(*) FILTER (WHERE NOT revoked),
+                    count(successor_token_enc) FROM oauth_grants WHERE application_id = $1",
+        )
+        .bind(app["id"].as_str().unwrap())
+        .fetch_one(&h.state().pool)
+        .await
+        .unwrap();
+        assert_eq!((issued, live, sealed), (2, 0, 0));
+        let bearer = format!(
+            "Bearer {}",
+            winner.value()["access_token"].as_str().unwrap()
+        );
+        assert_eq!(
+            h.client
+                .get("/oauth/userinfo", &[("authorization", &bearer)])
+                .await
+                .status,
+            axum::http::StatusCode::UNAUTHORIZED
+        );
+    }
 }

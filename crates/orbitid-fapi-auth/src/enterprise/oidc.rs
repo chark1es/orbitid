@@ -108,9 +108,17 @@ pub async fn oidc_callback(
             "Enterprise connection is inactive",
         ));
     }
-    let query = query_map(raw_query.as_deref());
-    let value = query
-        .get("state")
+    let params = crate::oauth::CallbackParams::parse(
+        raw_query.as_deref().unwrap_or_default().as_bytes(),
+        false,
+    )
+    .ok_or_else(|| {
+        enterprise_error(
+            error_codes::OAUTH_CALLBACK_ERROR,
+            "Invalid authorization response",
+        )
+    })?;
+    let value = Some(&params.state)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| enterprise_error(error_codes::OAUTH_CALLBACK_ERROR, "Missing OIDC state"))?;
     let provider = provider_for("oidc", &connection.id);
@@ -134,20 +142,20 @@ pub async fn oidc_callback(
     if !orbitid_federation::oidc::valid_response_issuer(
         taken.flow.issuer.as_deref(),
         taken.flow.require_iss,
-        query.get("iss").map(String::as_str),
+        params.issuer.as_deref(),
     ) {
         return Err(enterprise_error(
             error_codes::OAUTH_CALLBACK_ERROR,
             "Invalid authorization issuer",
         ));
     }
-    if query.contains_key("error") {
+    if params.error.is_some() {
         return Err(enterprise_error(
             error_codes::OAUTH_CALLBACK_ERROR,
             "Enterprise authorization failed",
         ));
     }
-    let code = query.get("code").filter(|s| !s.is_empty()).ok_or_else(|| {
+    let code = params.code.as_ref().ok_or_else(|| {
         enterprise_error(
             error_codes::OAUTH_CALLBACK_ERROR,
             "Missing authorization code",

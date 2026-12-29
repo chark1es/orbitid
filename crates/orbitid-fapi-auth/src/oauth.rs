@@ -14,67 +14,43 @@ use orbitid_identity::external_identity::ExternalProfile;
 use orbitid_identity::trusted_devices::{
     apply_trusted_device_cookie, read_trusted_device_token, TrustedDeviceCookie,
 };
-use serde_json::Value;
+use serde::Deserialize;
 
 use crate::external::{handle_external_identity, ExternalIdentityFlow};
-use crate::util::{clear_oauth_browser_cookie, query_map, with_query, Reply};
+use crate::util::{clear_oauth_browser_cookie, with_query, Reply};
 
-struct CallbackParams {
-    state: String,
-    code: Option<String>,
-    issuer: Option<String>,
-    error: Option<String>,
+#[derive(Deserialize)]
+pub(crate) struct CallbackParams {
+    #[serde(default)]
+    pub state: String,
+    pub code: Option<String>,
+    #[serde(rename = "iss")]
+    pub issuer: Option<String>,
+    pub error: Option<String>,
+    #[serde(rename = "user")]
     user_json: Option<String>,
 }
 
-fn text_field(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-}
-
-async fn read_callback(
-    headers: &HeaderMap,
-    query: &std::collections::HashMap<String, String>,
-    method: &str,
-    body: Option<Vec<u8>>,
-) -> CallbackParams {
-    if method.eq_ignore_ascii_case("POST") {
-        let content_type = headers
-            .get("content-type")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let bytes = body.unwrap_or_default();
-        if content_type.contains("application/json") {
-            let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-            return CallbackParams {
-                state: text_field(parsed.get("state")).unwrap_or_default(),
-                code: text_field(parsed.get("code")),
-                issuer: text_field(parsed.get("iss")),
-                error: text_field(parsed.get("error")),
-                user_json: text_field(parsed.get("user")),
-            };
-        }
-        let mut map = std::collections::HashMap::new();
-        for (key, value) in url::form_urlencoded::parse(&bytes) {
-            map.insert(key.into_owned(), value.into_owned());
-        }
-        return CallbackParams {
-            state: map.get("state").cloned().unwrap_or_default(),
-            code: map.get("code").cloned(),
-            issuer: map.get("iss").cloned(),
-            error: map.get("error").cloned(),
-            user_json: map.get("user").cloned(),
+impl CallbackParams {
+    // Deserialize directly into the struct. Serde rejects repeated fields
+    // before the callback can consume the corresponding state record.
+    pub(crate) fn parse(bytes: &[u8], json: bool) -> Option<Self> {
+        let params: Self = if json {
+            serde_json::from_slice(bytes).ok()?
+        } else {
+            let fields = url::form_urlencoded::parse(bytes)
+                .into_owned()
+                .map(|(key, value)| (key, serde_json::Value::String(value)));
+            let map = serde::de::value::MapDeserializer::<_, serde_json::Error>::new(fields);
+            Self::deserialize(map).ok()?
         };
-    }
-    CallbackParams {
-        state: query.get("state").cloned().unwrap_or_default(),
-        code: query.get("code").cloned(),
-        issuer: query.get("iss").cloned(),
-        error: query.get("error").cloned(),
-        user_json: None,
+        if params.code.is_some() && params.error.is_some()
+            || params.issuer.as_deref() == Some("")
+            || params.code.as_deref() == Some("")
+        {
+            return None;
+        }
+        Some(params)
     }
 }
 
@@ -96,15 +72,35 @@ pub async fn callback(
     method: axum::http::Method,
     body: Body,
 ) -> Result<Reply> {
-    let query = query_map(raw_query.as_deref());
-    let method = method.as_str().to_string();
-    let bytes = axum::body::to_bytes(body, 1024 * 1024)
-        .await
-        .ok()
-        .map(|bytes| bytes.to_vec());
-    let params = read_callback(&headers, &query, &method, bytes).await;
+    let query = raw_query.as_deref().unwrap_or_default().as_bytes();
+    let params = if method == axum::http::Method::POST {
+        let json = headers
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
+        // Callback parameters must all come from the form response.
+        if url::form_urlencoded::parse(query)
+            .any(|(name, _)| matches!(name.as_ref(), "code" | "state" | "iss" | "error" | "user"))
+        {
+            None
+        } else {
+            let bytes = orbitid_core::http::json::read_body_capped(body, 1024 * 1024).await?;
+            CallbackParams::parse(&bytes, json)
+        }
+    } else {
+        CallbackParams::parse(query, false)
+    };
+    let method = method.as_str();
     let settings = state.settings.get();
     let home = settings.application.home_url.clone();
+    let Some(params) = params else {
+        return Ok(error_redirect(
+            &home,
+            error_codes::OAUTH_CALLBACK_ERROR,
+            Some("Invalid authorization response"),
+        ));
+    };
     // Parity with the TypeScript server (`modules/oauth.ts`): the state is
     // consumed before the browser-binding check, so a callback opened in the
     // wrong browser burns the pending flow. Keep that order deliberately; the
@@ -134,7 +130,7 @@ pub async fn callback(
     // The binding cookie is single-use: every outcome of a flow consumes it.
     let clear = clear_oauth_browser_cookie();
     if !browser_matches(presented, &flow.flow.browser_hash) {
-        let message = browser_mismatch_message(&state.env.base_url, &method);
+        let message = browser_mismatch_message(&state.env.base_url, method);
         return Ok(
             error_redirect(&target, error_codes::OAUTH_CALLBACK_ERROR, Some(&message))
                 .cookie(Some(clear)),
@@ -286,4 +282,22 @@ pub async fn callback(
         }
     }
     Ok(Reply::redirect(result.redirect_to).cookies(cookies))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CallbackParams;
+    #[test]
+    fn callback_requires_unique_fields_and_a_single_outcome() {
+        for body in [
+            "code=c&%63ode=b",
+            "state=a&state=b",
+            "iss=a&iss=b",
+            "code=c&error=denied",
+        ] {
+            assert!(CallbackParams::parse(body.as_bytes(), false).is_none());
+        }
+        assert!(CallbackParams::parse(br#"{"state":"a","state":"b"}"#, true).is_none());
+        assert!(CallbackParams::parse(b"state=a&code=c&user=abc", false).is_some());
+    }
 }

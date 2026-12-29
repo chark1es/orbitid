@@ -133,7 +133,7 @@ export function createOAuthApplicationsApi(http: BackendHttp) {
     },
     /** `organizationId` makes the application organization-owned: only its members and granted users may use it. */
     /** `billingPortalUrl` (an absolute https URL) is shown to the application's users on their account page. */
-    createOAuthApplication(params: { name: string; redirectUris: string[]; scopes?: string; public?: boolean; consentScreenEnabled?: boolean; pkceRequired?: boolean; organizationId?: string; billingPortalUrl?: string | null }) {
+    createOAuthApplication(params: { name: string; redirectUris: string[]; applicationType?: "web" | "native"; scopes?: string; public?: boolean; consentScreenEnabled?: boolean; pkceRequired?: boolean; organizationId?: string; billingPortalUrl?: string | null }) {
       return http.post<OAuthApplication>("/v1/oauth_applications", { body: params });
     },
     updateOAuthApplication(applicationId: string, params: Record<string, unknown>) {
@@ -194,9 +194,15 @@ export function createInstanceApi(http: BackendHttp) {
     updateInstance(params: Record<string, unknown>) {
       return http.patch<Stats>("/v1/instance", { body: params });
     },
-    /** Starts signing new session tokens with a fresh key; old keys stay in the JWKS until their tokens expire. */
+    /** Publishes a replacement before scheduled activation. Repeated requests return the staged key. */
     rotateSigningKey() {
       return http.post<SigningKey>("/v1/instance/signing_keys/rotate");
+    },
+    /** Immediately withdraw a key, invalidating even unexpired tokens signed with it. */
+    revokeSigningKey(kid: string) {
+      return http.post<{ object: "signing_key"; kid: string; revoked: true }>(
+        `/v1/instance/signing_keys/${encodeURIComponent(kid)}/revoke`,
+      );
     },
   };
 }

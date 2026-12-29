@@ -115,6 +115,7 @@ async fn fixture(app: &TestApp, tag: &str, member: bool, owner: Option<bool>) ->
     let application = create_application(
         &state,
         CreateApplicationInput {
+            pkce_required: Some(false),
             name: format!("Race {tag}"),
             redirect_uris: Some(vec![REDIRECT_URI.into()]),
             scopes: Some("openid offline_access".into()),

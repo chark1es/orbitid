@@ -370,6 +370,8 @@ export interface OAuthApplicationJSON {
   object: "oauth_application"; id: string; name: string; client_id: string; client_secret?: string; public: boolean;
   redirect_uris: string[]; post_logout_redirect_uris: string[]; scopes: string;
   consent_screen_enabled: boolean; pkce_required: boolean;
+  application_type?: "web" | "native" | null;
+  userinfo_requires_openid?: boolean;
   access_token_lifetime_seconds: number; refresh_token_lifetime_seconds: number; id_token_lifetime_seconds: number;
   groups_claim: "none" | "organizations" | "roles" | "all";
   /** Owning organization. `null` is an instance-wide application any user may sign in to. */

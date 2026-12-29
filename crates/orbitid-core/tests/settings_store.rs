@@ -140,6 +140,16 @@ async fn legacy_settings_are_migrated_and_sessions_rescued() {
 
     let mut legacy =
         serde_json::to_value(orbitid_core::settings::InstanceSettings::default()).unwrap();
+    assert_eq!(
+        ctx.state
+            .settings
+            .get()
+            .oidc_provider
+            .refresh_token_reuse_grace_seconds,
+        0
+    );
+    // Older instances persisted 30 even when the operator never changed the setting.
+    legacy["oidcProvider"]["refreshTokenReuseGraceSeconds"] = json!(30);
     legacy["session"]["lifetimeSeconds"] = json!(604_800);
     legacy["session"]["multiSession"] = json!(false);
     legacy["password"]["signOutOfOtherSessionsOnChange"] = json!(true);
@@ -204,6 +214,7 @@ async fn legacy_settings_are_migrated_and_sessions_rescued() {
     .unwrap();
 
     let settings = reopened.state.settings.get();
+    assert_eq!(settings.oidc_provider.refresh_token_reuse_grace_seconds, 30);
     assert_eq!(settings.session.lifetime_seconds, 0);
     assert!(settings.session.multi_session);
     assert!(!settings.password.sign_out_of_other_sessions_on_change);

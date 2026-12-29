@@ -242,7 +242,9 @@ async fn every_model_decodes_its_table() {
         .unwrap();
     assert_eq!(app.redirect_uris.0, vec!["https://app.example.com/cb"]);
     assert!(app.client_secret_hash.is_none());
-    assert!(!app.pkce_required);
+    assert!(app.pkce_required);
+    assert!(app.userinfo_requires_openid);
+    assert!(app.application_type.is_none());
 
     // A real unique violation becomes the wire's bare 409 `duplicate_record`.
     let error = sqlx::query(

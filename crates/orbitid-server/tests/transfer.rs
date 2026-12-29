@@ -192,13 +192,23 @@ async fn an_export_from_before_the_new_columns_imports_with_their_defaults() {
     .await
     .expect("sign up");
 
+    sqlx::query(
+        "INSERT INTO oauth_applications (id, name, client_id, redirect_uris, created_at, updated_at)
+         VALUES ('oa_legacy', 'Legacy', 'legacy', '[]', 1, 1)",
+    ).execute(&source.pool).await.unwrap();
+
     let path = temp_file();
     let path_text = path.to_string_lossy().to_string();
     export_database(&source, &path_text, &|_| {})
         .await
         .expect("export");
     // The TypeScript server had no version/revision columns at all.
-    let stripped = strip_keys(&path, "sign_ins", &["version"]);
+    let stripped = strip_keys(
+        &path,
+        "oauth_applications",
+        &["application_type", "userinfo_requires_openid"],
+    );
+    let stripped = strip_keys(&stripped, "sign_ins", &["version"]);
     let stripped = strip_keys(&stripped, "sign_ups", &["version"]);
     let stripped = strip_keys(&stripped, "instance", &["revision"]);
     let stripped_text = stripped.to_string_lossy().to_string();
@@ -207,6 +217,10 @@ async fn an_export_from_before_the_new_columns_imports_with_their_defaults() {
         .await
         .expect("an older export imports");
     assert!(imported.ok);
+    let legacy: (Option<String>, bool) = sqlx::query_as(
+        "SELECT application_type, userinfo_requires_openid FROM oauth_applications WHERE id='oa_legacy'",
+    ).fetch_one(&target.pool).await.unwrap();
+    assert_eq!(legacy, (None, false));
 
     let sign_in_version: i64 =
         sqlx::query_scalar("SELECT version FROM sign_ins WHERE id = 'si_old_export'")
@@ -1172,4 +1186,75 @@ async fn an_export_from_before_role_ownership_imports_roles_first() {
             .expect("restored role");
     assert_eq!(owner, None);
     let _ = tokio::fs::remove_file(&exported).await;
+}
+
+#[tokio::test]
+async fn restore_with_an_invalid_signing_key_set_rolls_back() {
+    let source_db = EphemeralDb::create().await.unwrap();
+    let target_db = EphemeralDb::create().await.unwrap();
+    let source = state(&source_db.url).await;
+    let target = state(&target_db.url).await;
+    orbitid_credentials::get_active_signing_key(&source)
+        .await
+        .unwrap();
+    let path = temp_file();
+    export_database(&source, &path.to_string_lossy(), &|_| {})
+        .await
+        .unwrap();
+    let mut document = read_export(&path);
+    let original = document.rows.clone();
+    for (field, value, expected) in [
+        ("active", json!(false), "exactly one active signer"),
+        ("alg", json!("ES256"), "Invalid RS256 signing key"),
+        // A modern export must obey the lifecycle constraint even when its new columns are null.
+        ("rotated_at", json!(1), "signing_keys_active_state"),
+    ] {
+        document.rows.clone_from(&original);
+        let key = document
+            .rows
+            .iter_mut()
+            .find(|row| row["t"] == "signing_keys")
+            .unwrap();
+        key["r"][field] = value;
+        write_export(&document, &path);
+        let error = import_database(&target, &path.to_string_lossy(), false, false, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM signing_keys")
+            .fetch_one(&target.pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+    orbitid_credentials::assert_signing_keys_readable(&target)
+        .await
+        .unwrap();
+
+    // A legacy reactivated signer can be restored without replacing its key
+    // or assigning an expiry to tokens whose lifetimes were never tracked.
+    document.rows = original;
+    let key = document
+        .rows
+        .iter_mut()
+        .find(|row| row["t"] == "signing_keys")
+        .unwrap();
+    let kid = key["r"]["kid"].as_str().unwrap().to_owned();
+    let row = key["r"].as_object_mut().unwrap();
+    for field in ["activate_at", "retire_at", "revoked_at", "retain_until"] {
+        row.remove(field);
+    }
+    row.insert("rotated_at".into(), json!(1));
+    write_export(&document, &path);
+    import_database(&target, &path.to_string_lossy(), false, false, &|_| {})
+        .await
+        .unwrap();
+    let restored = orbitid_credentials::get_active_signing_key(&target)
+        .await
+        .unwrap()
+        .row;
+    assert_eq!(restored.kid, kid);
+    assert_eq!(restored.rotated_at, None);
+    assert_eq!(restored.retain_until, None);
+    std::fs::remove_file(path).unwrap();
 }
