@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 import { ActivityBoard, Button, type ActivityRow } from "@orbitid/ui";
 import { useAuth, useSessionList, useUser } from "@orbitid/react";

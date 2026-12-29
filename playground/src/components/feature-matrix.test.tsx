@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { vi, afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { FeatureMatrix } from "./feature-matrix";
 import type { FeatureSection } from "@/lib/feature-matrix";
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
+}));
 
 afterEach(cleanup);
 
@@ -49,14 +53,14 @@ describe("FeatureMatrix", () => {
             rows: [
               {
                 ...SECTION.rows[0]!,
-                value: `NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY=${"x".repeat(120)}`,
+                value: `VITE_ORBITID_PUBLISHABLE_KEY=${"x".repeat(120)}`,
               },
             ],
           },
         ]}
       />,
     );
-    const value = screen.getByText(/NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY/);
+    const value = screen.getByText(/VITE_ORBITID_PUBLISHABLE_KEY/);
     expect(value.className).toContain("break-words");
     expect(value.className).toContain("[overflow-wrap:anywhere]");
   });

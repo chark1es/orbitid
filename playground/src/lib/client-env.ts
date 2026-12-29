@@ -1,9 +1,6 @@
-/**
- * Browser-safe instance lookup. `lib/env.ts` imports `next/headers`, so client components read the
- * inlined publishable key here instead and decode the Frontend API URL from it.
- */
+/** Browser-safe lookup from the public Vite environment. */
 export function frontendApiUrl(): string | null {
-  const key = process.env.NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY?.trim();
+  const key = import.meta.env.VITE_ORBITID_PUBLISHABLE_KEY?.trim();
   const match = key ? /^pk_(?:test|live)_([A-Za-z0-9_-]+)$/.exec(key) : null;
   if (match?.[1]) {
     try {
@@ -14,6 +11,6 @@ export function frontendApiUrl(): string | null {
       // Fall through to the explicit override.
     }
   }
-  const explicit = process.env.NEXT_PUBLIC_ORBITID_API_URL?.trim();
+  const explicit = import.meta.env.VITE_ORBITID_API_URL?.trim();
   return explicit ? explicit.replace(/\/+$/, "") : null;
 }

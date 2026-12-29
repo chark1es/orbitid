@@ -1,12 +1,14 @@
+import "@tanstack/react-start/server-only";
 import { createOrbitIdClient, type OrbitIdClient } from "@orbitid/backend";
 import { decodePublishableKey } from "@orbitid/shared";
 import type { EnvironmentJSON } from "@orbitid/shared";
-import { headers } from "next/headers";
+import { getRequest } from "@tanstack/react-start/server";
 import type { InstanceSnapshot } from "./feature-matrix";
 
 const DEFAULT_API_URL = "http://localhost:4000";
 
 export interface InstanceStatus {
+  legacyPublicKeys?: string[];
   publishableKey: string | null;
   publishableKeyValid: boolean;
   publishableKeyEnv: "test" | "live" | null;
@@ -27,7 +29,7 @@ export interface InstanceStatus {
 }
 
 export function readPublishableKey(): string | null {
-  const value = process.env.NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY?.trim();
+  const value = import.meta.env.VITE_ORBITID_PUBLISHABLE_KEY?.trim();
   return value || null;
 }
 
@@ -101,6 +103,10 @@ export async function getInstanceStatus(): Promise<InstanceStatus> {
   const apiUrl = resolveApiUrl();
   const started = Date.now();
   const base: InstanceStatus = {
+    legacyPublicKeys: Object.keys(process.env).filter((name) =>
+      name.startsWith("NEXT_PUBLIC_ORBITID_") && process.env[name]?.trim() &&
+      !process.env[name.replace("NEXT_PUBLIC_", "VITE_")]?.trim(),
+    ),
     publishableKey,
     publishableKeyValid: Boolean(decoded),
     publishableKeyEnv: decoded?.env ?? null,
@@ -115,7 +121,7 @@ export async function getInstanceStatus(): Promise<InstanceStatus> {
       database: null,
       latencyMs: null,
       keyMatches: null,
-      error: "Set NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY to check the instance.",
+      error: "Set VITE_ORBITID_PUBLISHABLE_KEY to check the instance.",
       checkedAt: Date.now(),
     },
   };
@@ -157,8 +163,8 @@ export async function loadEnvironment(): Promise<EnvironmentLoad> {
       ok: false,
       status: null,
       error: readPublishableKey()
-        ? "NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY is not a valid OrbitID publishable key."
-        : "NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY is not set.",
+        ? "VITE_ORBITID_PUBLISHABLE_KEY is not a valid OrbitID publishable key."
+        : "VITE_ORBITID_PUBLISHABLE_KEY is not set.",
     };
   }
   const url = `${decoded.frontendApi.replace(/\/+$/, "")}/v1/client/environment`;
@@ -233,7 +239,7 @@ export async function loadInstanceSnapshot(): Promise<InstanceSnapshot | undefin
 
 /** Origin of the running playground, used for webhook receiver URLs and ticket links. */
 export async function currentOrigin(): Promise<string> {
-  const requestHeaders = await headers();
+  const requestHeaders = getRequest().headers;
   const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "localhost:3300";
   const proto = requestHeaders.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   return `${proto}://${host}`;

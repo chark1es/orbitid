@@ -1,19 +1,14 @@
-"use client";
-
-import * as React from "react";
+import { useHydrated } from "@tanstack/react-router";
+import { useForm, useSelector } from "@tanstack/react-form";
+import { submitForm } from "@/components/submit-form";
+import { usePlaygroundAction } from "@/components/use-playground-action";
 import { Button, Input } from "@orbitid/ui";
 import { CopyButton } from "./copy-button";
 import { StatusChip } from "./status-chip";
 import type { ActionResult } from "@/lib/action-state";
 import type { PlaygroundUser } from "@/lib/seed-types";
 import { formatDateTime } from "@/lib/format";
-import {
-  createTestUsers,
-  deleteAllPlaygroundUsers,
-  deletePlaygroundUser,
-} from "@/app/seed/actions";
-
-const INITIAL: ActionResult = { ok: false, message: "" };
+import { createTestUsers, deleteAllPlaygroundUsers, deletePlaygroundUser } from "@/lib/actions";
 
 function Feedback({ state }: { state: ActionResult }) {
   if (!state.message) return null;
@@ -32,26 +27,23 @@ function UserActions({
   deleting,
 }: {
   user: PlaygroundUser;
-  deleteAction: (formData: FormData) => void;
+  deleteAction: (input: { userId: string }) => void;
   deleting: boolean;
 }) {
-
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex flex-wrap justify-end gap-2">
-        <form action={deleteAction}>
-          <input type="hidden" name="userId" value={user.id} />
-          <Button
-            type="submit"
-            variant="ghost"
-            size="xs"
-            className="text-signal hover:bg-signal/10 hover:text-signal"
-            aria-label={`Delete ${user.email}`}
-            disabled={deleting}
-          >
-            {deleting ? "Deleting" : "Delete"}
-          </Button>
-        </form>
+        <Button
+          type="button"
+          onClick={() => deleteAction({ userId: user.id })}
+          variant="ghost"
+          size="xs"
+          className="text-signal hover:bg-signal/10 hover:text-signal"
+          aria-label={`Delete ${user.email}`}
+          disabled={deleting}
+        >
+          {deleting ? "Deleting" : "Delete"}
+        </Button>
       </div>
     </div>
   );
@@ -66,9 +58,15 @@ export function SeedManager({
   loadError?: string;
   scanned?: number;
 }) {
-  const [createState, createAction, creating] = React.useActionState(createTestUsers, INITIAL);
-  const [deleteAllState, deleteAllAction, deletingAll] = React.useActionState(deleteAllPlaygroundUsers, INITIAL);
-  const [deleteState, deleteAction, deleting] = React.useActionState(deletePlaygroundUser, INITIAL);
+  const timeZone = useHydrated() ? undefined : "UTC";
+  const [createState, createAction, creating] = usePlaygroundAction(createTestUsers, "/seed");
+  const [deleteAllState, deleteAllAction, deletingAll] = usePlaygroundAction(deleteAllPlaygroundUsers, "/seed");
+  const [deleteState, deleteAction, deleting] = usePlaygroundAction(deletePlaygroundUser, "/seed");
+  const form = useForm({
+    defaultValues: { count: "3", password: "OrbitidTest123!", organizationName: "", withOrganization: true },
+    onSubmit: ({ value, formApi }) => createAction(value, { onSuccess: () => formApi.reset() }),
+  });
+  const values = useSelector(form.store, (state) => state.values);
   const scannedDetail =
     scanned === 1
       ? ", from the newest user the instance returned"
@@ -84,12 +82,11 @@ export function SeedManager({
             Create test users
           </h2>
           <p className="text-xs text-muted-foreground">
-            Calls the Backend API. Each user gets a random name, a unique address at playground.test and public_metadata
-            {" "}
+            Calls the Backend API. Each user gets a random name, a unique address at playground.test and public_metadata{" "}
             {"{ playground: true }"}.
           </p>
         </div>
-        <form action={createAction} className="grid gap-4 px-4 py-4 sm:grid-cols-2">
+        <form method="post" onSubmit={submitForm(form)} className="grid gap-4 px-4 py-4 sm:grid-cols-2">
           <div>
             <label htmlFor="seed-count" className="text-xs font-medium">
               How many users
@@ -100,7 +97,8 @@ export function SeedManager({
               type="number"
               min={1}
               max={10}
-              defaultValue={3}
+              value={values.count}
+              onChange={(event) => form.setFieldValue("count", event.target.value)}
               required
               className="mt-1 h-8 w-28"
             />
@@ -113,13 +111,16 @@ export function SeedManager({
               id="seed-password"
               name="password"
               type="text"
-              defaultValue="OrbitidTest123!"
+              value={values.password}
+              onChange={(event) => form.setFieldValue("password", event.target.value)}
               required
               minLength={8}
               autoComplete="off"
               className="font-data mt-1 h-8"
             />
-            <p className="mt-1 text-xs text-muted-foreground">The instance policy may require more than 8 characters.</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              The instance policy may require more than 8 characters.
+            </p>
           </div>
           <div>
             <label htmlFor="seed-org" className="text-xs font-medium">
@@ -129,6 +130,8 @@ export function SeedManager({
               id="seed-org"
               name="organizationName"
               type="text"
+              value={values.organizationName}
+              onChange={(event) => form.setFieldValue("organizationName", event.target.value)}
               placeholder="Playground team"
               autoComplete="off"
               className="mt-1 h-8"
@@ -136,7 +139,13 @@ export function SeedManager({
           </div>
           <div className="flex items-end pb-1">
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="withOrganization" defaultChecked className="size-4 accent-primary" />
+              <input
+                type="checkbox"
+                name="withOrganization"
+                checked={values.withOrganization}
+                onChange={(event) => form.setFieldValue("withOrganization", event.target.checked)}
+                className="size-4 accent-primary"
+              />
               Create an organization and add these users
             </label>
           </div>
@@ -161,17 +170,16 @@ export function SeedManager({
               ends this session.
             </p>
           </div>
-          <form action={deleteAllAction}>
-            <Button
-              type="submit"
-              variant="outline"
-              size="xs"
-              className="text-signal"
-              disabled={deletingAll || users.length === 0}
-            >
-              {deletingAll ? "Deleting all" : `Delete all ${users.length}`}
-            </Button>
-          </form>
+          <Button
+            type="button"
+            onClick={() => deleteAllAction(undefined)}
+            variant="outline"
+            size="xs"
+            className="text-signal"
+            disabled={deletingAll || users.length === 0}
+          >
+            {deletingAll ? "Deleting all" : `Delete all ${users.length}`}
+          </Button>
         </div>
         <div className="px-4 pt-3">
           <Feedback state={deleteAllState} />
@@ -198,13 +206,22 @@ export function SeedManager({
             <caption className="sr-only">Users created by this playground</caption>
             <thead className="hidden sm:table-header-group">
               <tr className="border-y text-left">
-                <th scope="col" className="px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase">
+                <th
+                  scope="col"
+                  className="px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase"
+                >
                   User
                 </th>
-                <th scope="col" className="hidden px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase lg:table-cell">
+                <th
+                  scope="col"
+                  className="hidden px-4 py-2 text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase lg:table-cell"
+                >
                   Created
                 </th>
-                <th scope="col" className="px-4 py-2 text-right text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase">
+                <th
+                  scope="col"
+                  className="px-4 py-2 text-right text-[0.6875rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase"
+                >
                   Actions
                 </th>
               </tr>
@@ -213,14 +230,12 @@ export function SeedManager({
               {users.map((user) => (
                 <tr key={user.id} className="align-top">
                   <td className="px-4 py-2.5">
-                    <p className="text-sm">
-                      {[user.firstName, user.lastName].filter(Boolean).join(" ") || "No name"}
-                    </p>
+                    <p className="text-sm">{[user.firstName, user.lastName].filter(Boolean).join(" ") || "No name"}</p>
                     <p className="font-data text-xs break-all text-muted-foreground">{user.email}</p>
                     <p className="font-data text-[0.6875rem] text-muted-foreground">{user.id}</p>
                   </td>
                   <td className="font-data hidden px-4 py-2.5 text-xs text-muted-foreground lg:table-cell">
-                    {user.createdAt ? formatDateTime(user.createdAt) : "Unknown"}
+                    {user.createdAt ? formatDateTime(user.createdAt, timeZone) : "Unknown"}
                   </td>
                   <td className="px-4 py-2.5">
                     <UserActions user={user} deleteAction={deleteAction} deleting={deleting} />

@@ -1,3 +1,4 @@
+import "@tanstack/react-start/server-only";
 import { createBackend } from "./env";
 import { describeError } from "./errors";
 import type { PlaygroundUser } from "./seed-types";

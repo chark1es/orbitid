@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 import { useSession } from "@orbitid/react";
 import { frontendApiUrl } from "@/lib/client-env";
