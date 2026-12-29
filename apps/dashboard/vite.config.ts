@@ -86,6 +86,9 @@ export default defineConfig({
       "/docs": sameOriginProxy(),
     },
   },
+  // The build prerenders the shell through a short-lived preview server. In the Docker build stage `localhost`
+  // binds to ::1 while the request goes to 127.0.0.1, so name the address.
+  preview: { host: "127.0.0.1" },
   environments: {
     client: {
       build: {
