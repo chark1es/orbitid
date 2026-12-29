@@ -1,5 +1,6 @@
+import { useRecordForm } from "../lib/form";
 import { organizationsQuery } from "../lib/page-queries";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -45,15 +46,22 @@ function slugify(value: string): string {
 function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const defaults = { name: "", slug: "", slugTouched: false };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: ({ name }) => !name.trim(),
+    onSubmit: submit,
+  });
+  const { values: { name, slug, slugTouched }, pending, reset } = editor;
+  useEffect(() => {
+    if (open) {
+      reset();
+      setError(null);
+    }
+  }, [open, reset]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setPending(true);
+  async function submit({ name, slug }: typeof defaults) {
     setError(null);
     try {
       const created = await api<OrganizationJSON>("POST", "/organizations", {
@@ -63,14 +71,9 @@ function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpe
       await queryClient.invalidateQueries({ queryKey: ["organizations"] });
       toast.success("Organization created");
       onOpenChange(false);
-      setName("");
-      setSlug("");
-      setSlugTouched(false);
       if (created?.id) void navigate({ to: "/organizations/$id", params: { id: created.id } });
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -83,15 +86,15 @@ function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpe
             Organizations group members, roles, invitations and domains.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={(event) => { event.preventDefault(); void editor.submit(); }} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="org-name">Name</Label>
             <Input
               id="org-name"
               value={name}
               onChange={(event) => {
-                setName(event.target.value);
-                if (!slugTouched) setSlug(slugify(event.target.value));
+                editor.setFieldValue("name", event.target.value);
+                if (!slugTouched) editor.setFieldValue("slug", slugify(event.target.value));
               }}
               required
             />
@@ -102,8 +105,8 @@ function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpe
               id="org-slug"
               value={slug}
               onChange={(event) => {
-                setSlugTouched(true);
-                setSlug(slugify(event.target.value));
+                editor.setFieldValue("slugTouched", true);
+                editor.setFieldValue("slug", slugify(event.target.value));
               }}
               placeholder="acme"
               className="font-data"
