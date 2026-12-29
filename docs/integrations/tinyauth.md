@@ -3,8 +3,8 @@
 [Tinyauth](https://tinyauth.app) can use OrbitID as an upstream OAuth/OpenID Connect provider. Tinyauth then
 protects Traefik, Caddy, Nginx and the apps behind them while users sign in on OrbitID.
 
-Tinyauth's custom-provider mode uses **static endpoint URLs, `client_secret_post` and no PKCE**. Those are all
-supported by default.
+Tinyauth's custom-provider mode uses **static endpoint URLs, `client_secret_post` and no PKCE**. Turn off
+**Require PKCE** for this confidential web application. New registrations enable it by default.
 
 ## 1. Create the application in OrbitID
 

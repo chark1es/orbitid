@@ -1,3 +1,7 @@
+-- Older releases could reactivate the latest signer without clearing its
+-- previous rotation timestamp. Preserve the signer and its unknown expiry.
+UPDATE signing_keys SET rotated_at = NULL WHERE active AND rotated_at IS NOT NULL;
+
 -- Times are epoch milliseconds. A NULL retention bound means that pre-upgrade
 -- tokens may still be in use. Only explicit withdrawal can remove those keys.
 ALTER TABLE signing_keys

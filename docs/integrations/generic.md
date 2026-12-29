@@ -11,8 +11,8 @@ JWKS / discovery:       https://auth.example.com/oauth/jwks
                         https://auth.example.com/.well-known/openid-configuration
 ```
 
-Create one OrbitID application per client. Unless the client sends a PKCE challenge, leave **Require PKCE**
-off; all of these are confidential clients with a secret.
+Create one OrbitID application per client. New applications require S256 by default. For a confidential
+web client that cannot send a PKCE challenge, explicitly turn off **Require PKCE** for that application.
 
 ## Grafana
 

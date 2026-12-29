@@ -299,7 +299,17 @@ async fn existing_drizzle_database_is_baselined() {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query(
+        "INSERT INTO signing_keys (kid, alg, public_jwk, private_jwk_enc, active, created_at, rotated_at)
+         VALUES ('reactivated','RS256','{}','enc',true,1,2), ('historical','RS256','{}','enc',false,1,2)",
+    ).execute(&pool).await.unwrap();
     db::run_migrations(&pool).await.unwrap();
+    let signers: Vec<(bool, Option<i64>)> =
+        sqlx::query_as("SELECT active, rotated_at FROM signing_keys ORDER BY active")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(signers, vec![(false, Some(2)), (true, None)]);
     sqlx::query(create)
         .bind("new")
         .execute(&pool)

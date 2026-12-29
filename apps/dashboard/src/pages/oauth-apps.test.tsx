@@ -181,6 +181,9 @@ describe("OAuth application create form validation", () => {
         redirect_uris: ["myapp://callback", "http://127.0.0.1:47812/auth/callback"],
       });
     });
+    const patch = calls.find((call) => call.method === "PATCH")?.body;
+    expect(patch).not.toHaveProperty("application_type");
+    expect(patch).not.toHaveProperty("userinfo_requires_openid");
     expect(within(sheet).queryByText("Fix these before saving")).toBeNull();
   });
 

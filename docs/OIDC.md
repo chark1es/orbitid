@@ -141,11 +141,11 @@ still live and inserting the successor + access token happen in **one transactio
 revocation. Strict rotation is the default. Reuse, including a simultaneous refresh, revokes the entire
 family. Serialize refresh across tabs or workers. A lost response can require a new sign-in.
 
-Public clients always use strict rotation. Confidential clients can opt into retries through the instance
-setting `oidcProvider.refreshTokenReuseGraceSeconds` (0–600 seconds, default 0). Existing configured
-values continue to apply to confidential clients. During that window, a retry can receive the same live
-successor and a fresh access token. The window starts with the original consumption and does not extend.
-Reuse outside the window revokes the entire family.
+Public clients always use strict rotation. For confidential clients, `oidcProvider.refreshTokenReuseGraceSeconds`
+allows 0–600 seconds and defaults to 0 on new installations. **Upgrades preserve the stored value, including
+the old 30-second default.** Set it to 0 explicitly for strict rotation. Within a nonzero window a retry can
+return the same live successor and a fresh access token. The window starts at original consumption and never
+extends. Reuse outside it revokes the family.
 
 An access or refresh token is only usable while the browser session that authorized it is still active. Signing
 out, an operator revoke, a ban, sign-out-all, session removal or expiry revokes every code/access/refresh token
@@ -477,7 +477,7 @@ error envelope. `invalid_client` also sets `WWW-Authenticate: Basic realm="orbit
 OrbitID instance keys sign with RS256. A restore validates the algorithm, key ID, usage and RSA key pair
 before commit. Check custom exports for incompatible keys before upgrading. Session verification requires
 the expected issuer and signed `iat` and `exp` claims. Set `issuer` or `apiUrl` even when supplying only
-a JWKS URL to the backend SDK. An explicit JWT template verification can select
+a JWKS URL or a verification key to the backend, Next.js or TanStack Start SDK. An explicit JWT template verification can select
 `tokenType: "jwt_template", templateAlgorithm: "ES256"` for an EC template key. The default is RS256.
 Use the template's own verification key for custom signatures. HMAC secrets do not belong in JWKS.
 
@@ -489,7 +489,7 @@ key retention, migration checks and emergency revocation procedure.
 The confidential adapters for [Discord](https://docs.discord.com/developers/topics/oauth2),
 [Twitch](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/) and
 [Linear](https://linear.app/developers/oauth-2-0-authentication) now send S256 and the corresponding verifier.
-Existing upstream client authentication is unchanged. Test the registered redirect and login before rollout.
+Test each registered redirect before rollout. Logins started before the upgrade may need to restart.
 
 The following provider exceptions remain pending verification with confidential registrations.
 [GitLab](https://docs.gitlab.com/api/oauth2/), [Spotify](https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow)

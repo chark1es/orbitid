@@ -63,9 +63,8 @@ their choice to sign out every client. Nothing else ends a session:
   `exp`; the refresh token is dead immediately, so the RP cannot mint another and must re-authorize.
 - **Refresh rotation is atomic.** Consuming a refresh token, checking that its family is still live and inserting
   the successor refresh + access token happen in one transaction. Family revocation takes the same lock. A
-  concurrent duplicate either blocks and receives the winner's exact successor (inside the reuse-grace window) or
-  fails cleanly; it can never observe a consumed token with no successor, revoke a live family, and then leave
-  the winner's tokens alive inside that revoked family.
+  concurrent duplicate revokes the entire family, including the winner's tokens, under strict rotation.
+  Only confidential clients within a configured [retry window](OIDC.md) can receive the same live successor.
 - **A pending session is not a signed-out browser.** A session waiting for required MFA enrolment handshakes to
   the same `sts: "pending"` token the token endpoint mints, and the browser SDK mints/refreshes that token on its
   normal schedule exactly like an active session's: cookies are kept, the middleware reports signed-in-incomplete,
@@ -165,7 +164,7 @@ loss outside the product's control:
 | Instance role change | Revoked every session | Applies on the next token mint (≤ 60 s); sessions stay |
 | Password change | Signed out other devices by default | Opt-in checkbox / `sign_out_of_other_sessions: true` |
 | Forgotten-password recovery | An unlimited attacker session survived the reset | Other sessions, OIDC grants and trusted devices are revoked first; the recovering browser stays signed in |
-| Replayed refresh token | Kept rotating and extending its own grace window | Grace is measured from the original consumption; retries return the same successor, and nothing extends it |
+| Replayed refresh token | Kept rotating and extending its own grace window | Strict reuse revokes the family. A confidential client’s optional retry window starts at original consumption and never extends. |
 | Ended session with an OIDC refresh token | RP stayed signed in | Every session end revokes the linked grants; refresh/userinfo/introspection also check the session |
 | Active guest deleted by `anonymous.retentionSeconds` | Token refreshes did not update `users.last_active_at` | Refresh refreshes user activity (throttled), so only genuinely idle guests are removed |
 | Changed `ORBITID_ENCRYPTION_KEY` | 500 on the first token mint (perceived sign-out) | Startup fails loudly; no signing key is regenerated |
