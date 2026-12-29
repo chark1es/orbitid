@@ -52,7 +52,8 @@ impl<T: serde::de::DeserializeOwned> FromRequest<AppState> for OAuthBody<T> {
         let bytes = orbitid_core::http::json::read_body_capped(body, MAX_JSON_BYTES)
             .await
             .map_err(|_| invalid())?;
-        if bytes.is_empty() && parts.uri.path() == "/oauth/userinfo" {
+        // UserInfo and machine credentials both allow header-only authentication.
+        if bytes.is_empty() && matches!(parts.uri.path(), "/oauth/userinfo" | "/oauth/m2m/token") {
             return serde_json::from_value(serde_json::json!({}))
                 .map(Self)
                 .map_err(|_| invalid());

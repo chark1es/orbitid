@@ -273,6 +273,22 @@ async fn machine_secret_mints_tokens_at_the_oauth_endpoint() {
     let id = machine["id"].as_str().unwrap();
     let secret = machine["secret"].as_str().unwrap();
 
+    let header_only = common::send(
+        &h.router,
+        axum::http::Method::POST,
+        "/oauth/m2m/token",
+        axum::body::Body::empty(),
+        &[("authorization", &basic(id, secret))],
+    )
+    .await;
+    assert_eq!(header_only.status, StatusCode::OK, "{}", header_only.text());
+    let defaults = header_only.value();
+    assert_eq!(defaults["token_format"], "opaque");
+    assert!(defaults["access_token"]
+        .as_str()
+        .unwrap()
+        .starts_with("mt_"));
+
     let response = h
         .form_with_auth(
             "/oauth/m2m/token",

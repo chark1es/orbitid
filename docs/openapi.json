@@ -19327,7 +19327,7 @@
         ],
         "summary": "Authorization endpoint",
         "operationId": "authorize",
-        "description": "Standard authorization code flow. New clients require PKCE by default. S256 is required for public and native clients. Confidential web clients may explicitly opt out. Requests for offline_access require fresh consent unless the application is trusted to skip consent. Without a session the browser is sent to the app's sign-in page and brought back; with consent enabled the consent screen data comes from `/oauth/consent_info`. Ends in a redirect or, with `response_mode=form_post`, a self-submitting form carrying `code` and `state` (or `error`). An organization-owned application (`organization_id` set) is refused to a signed-in user who is neither a member of that organization nor granted access: right after `client_id`, `redirect_uri` and `response_mode` are validated, the browser returns to the client's redirect URI with `error=access_denied`.",
+        "description": "Standard authorization code flow. New clients require PKCE by default. S256 is required for public and native clients. Confidential web clients may explicitly opt out. Requests for offline_access require fresh consent unless the application is trusted to skip consent. Without a session the browser is sent to the app's sign-in page and brought back; with consent enabled the consent screen data comes from `/oauth/consent_info`. Ends in a redirect or, with `response_mode=form_post`, a self-submitting form carrying `code` and `state` (or `error`). An organization-owned application (`organization_id` set) is refused to a signed-in user who is neither a member of that organization nor granted access: right after `client_id`, `redirect_uri` and `response_mode` are validated, the browser returns to the client's redirect URI with `error=access_denied`. HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [],
         "parameters": [
           {
@@ -19461,6 +19461,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         }
       }
@@ -19702,7 +19705,7 @@
         ],
         "summary": "Token endpoint",
         "operationId": "token",
-        "description": "Exchanges an authorization code or a refresh token for an access token, and (with the `openid` scope) an id_token. Confidential clients authenticate with HTTP Basic (`client_id:client_secret`, encoded or raw) or with `client_id` and `client_secret` in the body. Refresh tokens rotate on use. Reuse revokes the grant family unless a confidential client retries within its configured grace window (default zero). Errors use the OAuth error shape, not the OrbitID error envelope. For an organization-owned application, every grant type that issues user tokens (`authorization_code`, `refresh_token`, device code) re-checks that the user is still a member of the owning organization or holds an access grant; otherwise `invalid_grant` (device polling: `access_denied`).",
+        "description": "Exchanges an authorization code or a refresh token for an access token, and (with the `openid` scope) an id_token. Confidential clients authenticate with HTTP Basic (`client_id:client_secret`, encoded or raw) or with `client_id` and `client_secret` in the body. Refresh tokens rotate on use. Reuse revokes the grant family unless a confidential client retries within its configured grace window (default zero). For an organization-owned application, every grant type that issues user tokens (`authorization_code`, `refresh_token`, device code) re-checks that the user is still a member of the owning organization or holds an access grant; otherwise `invalid_grant` (device polling: `access_denied`). HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -19767,6 +19770,9 @@
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         }
       }
@@ -20070,7 +20076,7 @@
         ],
         "summary": "Revoke a token",
         "operationId": "revokeToken",
-        "description": "RFC 7009. Answers 200 with an empty body whether or not the token existed.",
+        "description": "RFC 7009. Answers 200 with an empty body whether or not the token existed. HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -20118,6 +20124,9 @@
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         }
       }
@@ -20129,7 +20138,7 @@
         ],
         "summary": "Introspect a token",
         "operationId": "introspectToken",
-        "description": "RFC 7662. Returns `active: false` for unknown, expired or revoked tokens.",
+        "description": "RFC 7662. Returns `active: false` for unknown, expired or revoked tokens. HTTP 429 uses the OrbitID error envelope and includes Retry-After.",
         "security": [],
         "requestBody": {
           "required": true,
@@ -20177,6 +20186,9 @@
           },
           "422": {
             "$ref": "#/components/responses/UnprocessableEntity"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         }
       }
@@ -20309,14 +20321,14 @@
         ],
         "summary": "Mint a machine token with client credentials",
         "operationId": "machineClientCredentials",
-        "description": "`client_credentials` grant for a machine: `machine_id` + `machine_secret` (body or HTTP Basic). Equivalent to `POST /v1/m2m/tokens` without the secret key, so a machine can mint its own tokens.",
+        "description": "`client_credentials` grant for a machine: `machine_id` + `machine_secret` (body or HTTP Basic). Equivalent to `POST /v1/m2m/tokens` without the secret key, so a machine can mint its own tokens. HTTP 429 uses the OrbitID error envelope and includes Retry-After. HTTP Basic alone with an empty body uses the default token settings.",
         "security": [
           {
             "MachineSecret": []
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
