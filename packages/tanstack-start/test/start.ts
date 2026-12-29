@@ -46,7 +46,7 @@ export function runMiddleware(middleware: MiddlewareResult, request: Request, ha
       snapshots.set(response, { ...await initialAuthState(), token: await auth.getToken(), auth });
       return { request, pathname, context, response };
     }) as RequestServerNextFn<{}, undefined>;
-    const result = await middleware.options.server!({ request, handlerType, pathname, next, context: {} });
+    const result = await middleware.options.server!({ request, handlerType, pathname, next, context: undefined });
     const response = result instanceof Response ? result : result.response;
     getResponseHeaders().forEach((value, name) => response.headers.set(name, value));
     return response;
