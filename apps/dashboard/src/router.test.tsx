@@ -107,6 +107,50 @@ describe("console routing", () => {
     }
   });
 
+  it("keeps the return URL's filters when an open session skips a sign-in form with carried-over fields", async () => {
+    mockApi();
+    const from = "/sessions?user_id=user_1&status=active";
+    const status = {
+      operator_session: { object: "operator_session", id: "o", expires_at: Date.now() + 3_600_000, user_id: "user_owner" },
+      user: { id: "user_owner", console_access: true },
+      setup_required: false,
+    };
+    window.__ORBITID_BOOT__ = { status: Promise.resolve(status) };
+    render(
+      <TestRouter dashboard={getRouter} browser initialEntries={["/login?transfer=1&identifier=a"]} from={from}><Location /></TestRouter>,
+    );
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toMatch(/^\/sessions/));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(screen.getByTestId("location").textContent).toBe(from);
+    expect(window.location.pathname + window.location.search).toBe(from);
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("names the page being opened in the breadcrumb, not the record being left", async () => {
+    mockApi({
+      handle: ({ url }) => url.includes("/v1/users/user_1")
+        ? Response.json({ id: "user_1", first_name: "Ada", last_name: "Lovelace", email_addresses: [], phone_numbers: [], external_accounts: [], public_metadata: {}, unsafe_metadata: {}, passkeys: [] })
+        : undefined,
+    });
+    const options: { loader?: unknown } = InvitationsRoute.options;
+    const loader = options.loader;
+    let arrive!: () => void;
+    options.loader = () => new Promise<void>((resolve) => { arrive = resolve; });
+    try {
+      renderAt("/users/user_1");
+      const trail = () => document.querySelector('ol[data-slot="breadcrumb-list"]')!.textContent;
+      await waitFor(() => expect(trail()).toContain("Ada Lovelace"));
+      fireEvent.click(screen.getByRole("link", { name: "Invitations" }));
+      await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/invitations"));
+      expect(trail()).toContain("Invitations");
+      expect(trail()).not.toContain("Ada Lovelace");
+      await act(async () => arrive());
+      await screen.findByLabelText("Search invitations");
+    } finally {
+      options.loader = loader;
+    }
+  });
+
   it("asks once when a page's first request is refused", async () => {
     const calls = mockApi({
       handle: ({ url }) => url.includes("/v1/users?")

@@ -1,3 +1,4 @@
+import { useHydrated } from "@tanstack/react-router";
 import { useForm, useSelector } from "@tanstack/react-form";
 import { submitForm } from "@/components/submit-form";
 import * as React from "react";
@@ -291,8 +292,11 @@ export function ApiLab() {
     }
   }
 
+  // Calls need the page's script, so nothing here can be used until it runs.
+  const hydrated = useHydrated();
+
   return (
-    <div className="space-y-8">
+    <fieldset disabled={!hydrated} className="min-w-0 space-y-8">
       {ENDPOINTS.map((endpoint) => {
         const key = ENDPOINT_LABEL(endpoint);
         const state = states[key] ?? { kind: "idle" as const };
@@ -355,6 +359,6 @@ export function ApiLab() {
           </section>
         );
       })}
-    </div>
+    </fieldset>
   );
 }

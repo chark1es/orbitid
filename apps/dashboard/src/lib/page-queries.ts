@@ -10,15 +10,12 @@ import type { InstanceStatsJSON } from "./types";
 import { buildListPath, usersListPath } from "./query";
 import type { TableValues } from "./table-search";
 
-// Route loaders start these requests. If one fails before the page mounts, show the error instead of asking again.
-const loaded = { retryOnMount: false };
-
 function resource<T>(queryKey: string[], path: string) {
-  return queryOptions({ ...loaded, queryKey, queryFn: ({ signal }) => api<T>("GET", path, undefined, signal) });
+  return queryOptions({ queryKey, queryFn: ({ signal }) => api<T>("GET", path, undefined, signal) });
 }
 
 function allPages<T>(queryKey: string[], path: string) {
-  return queryOptions({ ...loaded, queryKey, queryFn: ({ signal }) => apiAllPages<T>(path, { signal }) });
+  return queryOptions({ queryKey, queryFn: ({ signal }) => apiAllPages<T>(path, { signal }) });
 }
 
 interface RecentUser {

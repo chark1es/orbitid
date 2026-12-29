@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseSearch } from "../lib/search";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { AppIcon, Button } from "@orbitid/ui";
 import { RefreshCw, Sun } from "lucide-react";
 import { useAuth } from "../lib/auth";
+import { usePageLocation } from "../lib/page-location";
 import { errorMessage } from "../lib/errors";
 import { ThemeToggle } from "../components/layout/theme-toggle";
 import { FormSkeleton } from "../components/shared/page-skeleton";
@@ -17,7 +18,7 @@ type AccountForm = import("./_login/account-sign-in").AccountForm;
 export default function LoginPage() {
   const { authenticated, checking, status, statusError, refresh, openConsole } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
+  const { location, isCurrent } = usePageLocation();
   const [retrying, setRetrying] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const [form, setForm] = useState<AccountForm>("sign-in");
@@ -47,12 +48,13 @@ export default function LoginPage() {
   useEffect(() => {
     if (view !== "account" && view !== "setup") return;
     setForm("sign-in");
+    if (authenticated || !isCurrent()) return;
     const params = new URLSearchParams(location.searchStr);
     if (!params.has("transfer") && !params.has("identifier")) return;
     params.delete("transfer");
     params.delete("identifier");
-    void navigate({ to: ".", search: parseSearch(params.toString()), hash: true, replace: true, state: true });
-  }, [view, location, navigate]);
+    void navigate({ to: "/login", search: parseSearch(params.toString()), hash: true, replace: true, state: true });
+  }, [view, authenticated, location, isCurrent, navigate]);
 
   const retry = useCallback(async () => {
     setRetrying(true);

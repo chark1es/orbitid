@@ -1,9 +1,8 @@
 import { createRouter, type RouterHistory } from "@tanstack/react-router";
 import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query";
-import { QueryClient } from "@tanstack/react-query";
 import { AuthProvider, CheckingSession, createSession, useAuth } from "./lib/auth";
 import { PageSkeleton } from "./components/shared/page-skeleton";
-import { ApiError } from "./lib/api";
+import { createQueryClient } from "./lib/query-client";
 import { parseSearch, stringifySearch } from "./lib/search";
 import { routeTree } from "./routeTree.gen";
 
@@ -40,15 +39,7 @@ function RouteError() {
 }
 
 export function getRouter(history?: RouterHistory) {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: (failureCount, error) => !(error instanceof ApiError && error.status < 500) && failureCount < 2,
-        refetchOnWindowFocus: false,
-        staleTime: 15_000,
-      },
-    },
-  });
+  const queryClient = createQueryClient();
   const session = createSession(queryClient);
   const router = createRouter({
     routeTree,

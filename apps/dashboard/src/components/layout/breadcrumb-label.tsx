@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useLocation } from "@tanstack/react-router";
+import { usePageLocation } from "../../lib/page-location";
 
 interface Entry {
   path: string;
@@ -34,7 +34,7 @@ export function BreadcrumbLabelProvider({ children }: { children: ReactNode }) {
 
 /** Registers the current record's display name for the last breadcrumb. Call with `null` while loading. */
 export function useBreadcrumbLabel(label: string | null | undefined): void {
-  const { pathname } = useLocation();
+  const { pathname } = usePageLocation().location;
   const { register } = useContext(BreadcrumbLabelContext);
   const value = label?.trim() ? label.trim() : null;
 

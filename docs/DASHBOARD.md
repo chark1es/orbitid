@@ -288,8 +288,8 @@ The first screen must not wait on anything it does not show.
 - `@orbitid/ui`, `@orbitid/shared`, `@orbitid/react` and `@orbitid/js` declare `sideEffects`, so unused components
   (drawers, OTP inputs, organization widgets) are dropped from every chunk.
 - Each route is its own chunk. The one for the current URL starts downloading while the session check is still in
-  flight, and sidebar links preload code on hover or focus. Data loads on navigation, so it is never older than the
-  click. `deferredComponent`
+  flight, and sidebar links preload code on hover or focus. Data loads on navigation, reusing what was read in the last
+  15 seconds. `deferredComponent`
   (`src/components/overview/deferred-component.ts`) does the same for the chart: it never suspends, because React
   holds content behind a `<Suspense>` fallback back for ~300 ms (its anti-flash throttle) even with the chunk in
   cache. The SDK sign-in starts its `/v1/client` requests as soon as its chunk arrives.
