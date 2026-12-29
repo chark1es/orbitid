@@ -183,6 +183,14 @@ async fn social_adapters_match_arctic_wire_shapes() {
             .to_string(),
         ),
     );
+    routes.insert(
+        "https://id.twitch.tv/oauth2/token".into(),
+        (
+            200,
+            json!({"access_token":"twitch-access","token_type":"bearer","expires_in":3600})
+                .to_string(),
+        ),
+    );
     let transport = Arc::new(Canned {
         routes,
         seen: StdMutex::new(Vec::new()),
@@ -332,8 +340,53 @@ async fn social_adapters_match_arctic_wire_shapes() {
     let profile = notion.fetch_profile(&tokens).await.expect("profile");
     assert_eq!(profile.email.as_deref(), Some("ada@notion.test"));
 
+    configure(
+        &ctx.state,
+        "twitch",
+        json!({ "enabled": true, "clientId": "twitch-id", "clientSecret": "twitch-secret" }),
+    )
+    .await;
+    let twitch = get_oauth_adapter(&ctx.state, "twitch")
+        .await
+        .expect("adapter")
+        .expect("configured");
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let url = twitch
+        .create_authorization_url(orbitid_federation::AuthorizationInput {
+            state: "twitch-state",
+            code_verifier: verifier,
+            scopes: &[],
+            nonce: None,
+        })
+        .await
+        .expect("authorization");
+    let params = parse_form(url.query().unwrap_or_default());
+    assert_eq!(params["code_challenge_method"], "S256");
+    assert_eq!(
+        params["code_challenge"],
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    );
+    let tokens = twitch
+        .exchange_code(ExchangeInput {
+            code: "twitch-code",
+            code_verifier: verifier,
+            nonce: None,
+        })
+        .await
+        .expect("exchange");
+    assert_eq!(tokens.access_token, "twitch-access");
+
     // Inspect what actually went over the wire.
     let seen = transport.seen.lock().expect("seen");
+    let twitch_token = seen
+        .iter()
+        .find(|(url, _, _)| url == "https://id.twitch.tv/oauth2/token")
+        .expect("twitch token request");
+    let form = parse_form(twitch_token.1.as_deref().unwrap_or(""));
+    assert_eq!(form["client_id"], "twitch-id");
+    assert_eq!(form["client_secret"], "twitch-secret");
+    assert_eq!(form["code_verifier"], verifier);
+    assert_eq!(form["redirect_uri"], params["redirect_uri"]);
     let google_token = seen
         .iter()
         .find(|(url, _, _)| url == "https://oauth2.googleapis.com/token")
