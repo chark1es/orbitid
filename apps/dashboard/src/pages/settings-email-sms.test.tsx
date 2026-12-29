@@ -90,6 +90,21 @@ describe("email & SMS settings", () => {
     expect(calls.some((call) => call.method === "PATCH")).toBe(false);
   });
 
+  it("keeps test delivery separate from saving and validates only after clicking Send", async () => {
+    const calls = mockApi();
+    renderPage(<Page />);
+    const recipient = await screen.findByLabelText<HTMLInputElement>("Test recipient");
+    expect(recipient.form).toBeNull();
+    fireEvent.blur(recipient);
+    expect(screen.queryByText(/Enter an email address to send/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /send test email/i }));
+    expect(await screen.findByText(/Enter an email address to send/)).toBeTruthy();
+    fireEvent.change(recipient, { target: { value: "ops@example.com" } });
+    expect(screen.getByText(/Enter an email address to send/)).toBeTruthy();
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+  });
+
   it("reports a successful test email with the transport the server used", async () => {
     const calls = mockApi({ emailTest: { status: 200, body: { provider: "smtp", ok: true } } });
     renderPage(<Page />);
