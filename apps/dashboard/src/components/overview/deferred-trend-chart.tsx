@@ -1,10 +1,10 @@
 import { Component, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Button, Skeleton } from "@orbitid/ui";
-import { lazyPage, PageFallback } from "../../lib/lazy-page";
+import { deferredComponent, DeferredFallback } from "./deferred-component";
 import type { TrendChart } from "./trend-chart";
 
 type TrendProps = ComponentProps<typeof TrendChart>;
-const Chart = lazyPage<TrendProps>(async () => ({ default: (await import("./trend-chart")).TrendChart }));
+const Chart = deferredComponent<TrendProps>(async () => ({ default: (await import("./trend-chart")).TrendChart }));
 
 // Keep the rest of Overview usable if a chart chunk fails to download.
 class ChartBoundary extends Component<{ children: ReactNode }> {
@@ -44,13 +44,13 @@ export function DeferredTrendChart(props: TrendProps) {
   const placeholder = <Skeleton className="h-[170px] w-full" />;
   return (
     <div ref={container} className="h-[170px]">
-      <PageFallback.Provider value={placeholder}>
+      <DeferredFallback.Provider value={placeholder}>
         {visible ? (
           <ChartBoundary>
             <Chart {...props} />
           </ChartBoundary>
         ) : placeholder}
-      </PageFallback.Provider>
+      </DeferredFallback.Provider>
     </div>
   );
 }

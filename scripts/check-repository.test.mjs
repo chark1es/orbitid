@@ -15,7 +15,7 @@ test("file limits include boundary values, CRLF and a final line without a newli
 });
 
 test("generated outputs are exempt; maintained schemas, types, tests and documentation are not", () => {
-  for (const file of ["docs/openapi.json", "crates/orbitid-core/tests/fixtures/drizzle/0000_jazzy_shen.sql", "crates/orbitid-core/migrations/0001_baseline.sql", "apps/example-next/.next/types/a.ts", "apps/dashboard/dist/a.js"]) assert.equal(isMaintainedText(file), false);
+  for (const file of ["docs/openapi.json", "crates/orbitid-core/tests/fixtures/drizzle/0000_jazzy_shen.sql", "crates/orbitid-core/migrations/0001_baseline.sql", "apps/example-next/.next/types/a.ts", "apps/dashboard/dist/a.js", "playground/.output/server/index.mjs", "apps/dashboard/src/routeTree.gen.ts"]) assert.equal(isMaintainedText(file), false);
   for (const file of ["packages/shared/src/config.ts", "src/types.ts", "test/a.test.ts", "docs/API.md", "scripts/check-repository.mjs"]) assert.equal(isMaintainedText(file), true);
 });
 

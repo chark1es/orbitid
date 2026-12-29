@@ -9,7 +9,7 @@
 # The server is Postgres-only. There is no database inside the image and no data
 # volume: settings, signing keys and uploaded avatars/logos all live in Postgres.
 
-FROM node:20-bookworm-slim AS dashboard
+FROM node:24-bookworm-slim AS dashboard
 RUN npm install -g bun@1.4.4
 WORKDIR /app
 # Manifests first: the dependency layer is reused until a package.json or the lockfile changes.
@@ -20,6 +20,7 @@ COPY packages/nextjs/package.json packages/nextjs/
 COPY packages/node/package.json packages/node/
 COPY packages/react/package.json packages/react/
 COPY packages/shared/package.json packages/shared/
+COPY packages/tanstack-start/package.json packages/tanstack-start/
 COPY packages/ui/package.json packages/ui/
 COPY apps/dashboard/package.json apps/dashboard/
 RUN bun install --frozen-lockfile

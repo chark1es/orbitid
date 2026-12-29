@@ -5,7 +5,7 @@
 
 # OrbitID
 
-Open-source authentication and user management that runs on your own Postgres. One server, an admin dashboard, and SDKs for the browser, React, Next.js and backends. Sign-in, sessions, organizations, roles, API keys and webhooks are included. There is no hosted service and nothing is billed. User data stays in your database. Outbound calls go to integrations you turn on, such as email, social sign-in or the breached-password check, plus a release check to GitHub every 6 hours that sends no instance data and is off with `ORBITID_UPDATE_CHECK=false`.
+Open-source authentication and user management that runs on your own Postgres. One server, an admin dashboard, and SDKs for the browser, React, Next.js, TanStack Start and backends. Sign-in, sessions, organizations, roles, API keys and webhooks are included. There is no hosted service and nothing is billed. User data stays in your database. Outbound calls go to integrations you turn on, such as email, social sign-in or the breached-password check, plus a release check to GitHub every 6 hours that sends no instance data and is off with `ORBITID_UPDATE_CHECK=false`.
 
 You write `useUser`, `useAuth`, `<SignIn />`, `<UserButton />`, `auth()` and `has({ permission })` in your app, and the data lands in a database you control.
 
@@ -19,13 +19,14 @@ You write `useUser`, `useAuth`, `<SignIn />`, `<UserButton />`, `auth()` and `ha
 | [`@orbitid/js`](packages/js) | Browser SDK (`OrbitID` class): resources, state, token refresh, cookies |
 | [`@orbitid/react`](packages/react) | Provider, hooks, control components and the prebuilt UI (shadcn/ui) |
 | [`@orbitid/nextjs`](packages/nextjs) | Next.js App Router integration: middleware, `auth()`, `currentUser()` |
+| [`@orbitid/tanstack-start`](packages/tanstack-start) | TanStack Start integration: request middleware, `auth()`, `currentUser()`, Router-aware provider |
 | [`@orbitid/backend`](packages/backend) | Server SDK: typed Backend API client, `verifyToken`, `authenticateRequest`, webhook verification |
 | [`@orbitid/node`](packages/node) | Node.js SDK: Express, Fastify, Hono and plain `http` adapters, token verification with a cached key set, webhook and machine-token helpers |
 | [`@orbitid/ui`](packages/ui) | shadcn/ui primitives and Tailwind v4 tokens |
-| [`@orbitid/dashboard`](apps/dashboard) | Admin dashboard (Vite + React + shadcn) |
-| [`example-next`](apps/example-next) | Next.js demo app using all of the above |
+| [`@orbitid/dashboard`](apps/dashboard) | Admin dashboard (TanStack Start in SPA mode + shadcn), served as static files by the server |
+| [`example-next`](apps/example-next) | Next.js demo app using `@orbitid/nextjs` |
 | [`example-node`](apps/example-node) | Plain Node server using `@orbitid/node` |
-| [`playground`](playground) | Test site that fills itself in from your running instance. Not shipped |
+| [`playground`](playground) | TanStack Start test site that fills itself in from your running instance. Not shipped |
 
 ## Feature coverage
 
@@ -62,7 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/chark1es/orbitid/main/scripts/insta
 
 Coolify and a plain `docker compose` setup without a checkout are covered in [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md#deploy-the-prebuilt-image). From a checkout: copy `.env.example` to `.env`, set `ORBITID_ENCRYPTION_KEY` and `POSTGRES_PASSWORD`, then `docker compose up -d` starts Postgres and OrbitID, reports the dashboard URL and publishable key, and serves the dashboard at `http://localhost:4000`.
 
-From source (Rust for the server, Bun and Node 20 for the SDKs and dashboard). Postgres is required:
+From source (Rust for the server, Bun and Node 22.22 or newer for the SDKs and dashboard). Postgres is required:
 
 ```bash
 # Ubuntu/Debian build dependencies for SAML verification:
@@ -139,6 +140,31 @@ const { userId, orgId, has } = await auth();
 if (!has({ permission: "org:sys_memberships:manage" })) throw new Error("forbidden");
 const user = await currentUser();
 ```
+
+## Use it in TanStack Start
+
+`@orbitid/tanstack-start` has the same helpers as the Next.js package. Register its request middleware in
+`src/start.ts`, after the CSRF middleware:
+
+```ts
+import { createCsrfMiddleware, createIsomorphicFn, createStart } from "@tanstack/react-start";
+import { createRouteMatcher, orbitIdMiddleware } from "@orbitid/tanstack-start/server";
+
+const requestMiddleware = createIsomorphicFn().server(() => {
+  const isProtected = createRouteMatcher(["/dashboard(.*)"]);
+  return [
+    createCsrfMiddleware({ filter: (ctx) => ctx.handlerType === "serverFn" }),
+    orbitIdMiddleware(async (auth, request) => {
+      if (isProtected(request)) await auth.protect();
+    }),
+  ] as const;
+});
+
+export const startInstance = createStart(() => ({ requestMiddleware: requestMiddleware() }));
+```
+
+A page matcher does not protect a server function, so call `auth()` and `protect()` inside each private one. The
+[package README](packages/tanstack-start/README.md) covers the root route, environment and webhooks.
 
 ## Use it from Node.js
 
@@ -226,7 +252,7 @@ changes — it is the source of truth the Rust server embeds and serves.
 | Sign-in features | [docs/AUTH_FEATURES.md](docs/AUTH_FEATURES.md), [docs/PASSKEYS.md](docs/PASSKEYS.md), [docs/HANDSHAKE.md](docs/HANDSHAKE.md) |
 | Identity provider and federation | [docs/OIDC.md](docs/OIDC.md), [docs/FEDERATION.md](docs/FEDERATION.md) |
 | OIDC client guides | [Tinyauth](docs/integrations/tinyauth.md), [Authentik](docs/integrations/authentik.md), [generic clients](docs/integrations/generic.md) |
-| SDKs | [docs/NODE_SDK.md](docs/NODE_SDK.md), [packages/nextjs](packages/nextjs/README.md), [packages/react](packages/react/README.md) |
+| SDKs | [docs/NODE_SDK.md](docs/NODE_SDK.md), [packages/nextjs](packages/nextjs/README.md), [packages/tanstack-start](packages/tanstack-start/README.md), [packages/react](packages/react/README.md) |
 | Theming the prebuilt components | [docs/APPEARANCE.md](docs/APPEARANCE.md) |
 | Dashboard | [docs/DASHBOARD.md](docs/DASHBOARD.md) |
 | Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |

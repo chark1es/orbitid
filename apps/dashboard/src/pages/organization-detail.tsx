@@ -1,9 +1,9 @@
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "../lib/use-search-params";
+import { organizationQuery as detailQuery } from "../lib/page-queries";
+import { Link, useParams } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Skeleton, Tabs, TabsContent } from "@orbitid/ui";
 import { ArrowLeft, Building2, Settings2 } from "lucide-react";
-import type { OrganizationJSON } from "@orbitid/shared";
-import { useApi } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatNumber } from "../lib/format";
 import { UserAvatar } from "../components/shared/user-avatar";
@@ -31,13 +31,13 @@ const TABS = [
 type TabValue = (typeof TABS)[number]["value"];
 
 export default function OrganizationDetailPage() {
-  const { id = "" } = useParams<{ id: string }>();
+  const { id } = useParams({ from: "/_console/organizations/$id" });
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const tabParam = searchParams.get("tab");
   const tab: TabValue = TABS.some((entry) => entry.value === tabParam) ? (tabParam as TabValue) : "members";
 
-  const orgQuery = useApi<OrganizationJSON>(["organization", id], `/organizations/${id}`, { enabled: !!id });
+  const orgQuery = useQuery({ ...detailQuery(id), enabled: !!id });
   const org = orgQuery.data;
   useBreadcrumbLabel(org?.name ?? null);
 
@@ -53,7 +53,7 @@ export default function OrganizationDetailPage() {
     const next = new URLSearchParams(searchParams);
     if (value === "members") next.delete("tab");
     else next.set("tab", value);
-    setSearchParams(next, { replace: true });
+    setSearchParams(next);
   }
 
   if (orgQuery.error) {

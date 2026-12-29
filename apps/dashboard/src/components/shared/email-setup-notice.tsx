@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation } from "@tanstack/react-router";
 import { Button, cn } from "@orbitid/ui";
 import { ArrowRight, Mail, X } from "lucide-react";
 import { EMAIL_SETTINGS_HREF, useEmailNotConfigured } from "../../lib/email-delivery";

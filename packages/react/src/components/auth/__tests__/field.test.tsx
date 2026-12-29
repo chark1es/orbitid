@@ -1,25 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { screen, act } from "@testing-library/react";
-import { useForm } from "react-hook-form";
-import { Input } from "@orbitid/ui";
 import { PasswordInput } from "../_shared/password-field";
-import { Field } from "../_shared/field";
+import { useAuthForm } from "../_shared/field";
 import { renderAuth, setupAuth } from "./fake-auth";
 
-interface Values {
-  email: string;
-}
-
 function Harness({ withHint }: { withHint: boolean }) {
-  const form = useForm<Values>({ defaultValues: { email: "" } });
+  const form = useAuthForm({ defaultValues: { email: "" } });
   return (
     <>
-      <button type="button" onClick={() => form.setError("email", { message: "Enter your email address" })}>
+      <button type="button" onClick={() => form.setErrorMap({ onSubmit: { fields: { email: "Enter your email address" } } })}>
         fail
       </button>
-      <Field control={form.control} name="email" label="Email" description={withHint ? "We never share it" : undefined}>
-        {(field) => <Input {...field} />}
-      </Field>
+      <form.AppField name="email">
+        {(field) => <field.TextField label="Email" description={withHint ? "We never share it" : undefined} />}
+      </form.AppField>
     </>
   );
 }
@@ -54,11 +48,11 @@ it("lets a keyboard user focus and activate the password visibility control", ()
 });
 
 function Marked({ required }: { required: boolean }) {
-  const form = useForm<Values>({ defaultValues: { email: "" } });
+  const form = useAuthForm({ defaultValues: { email: "" } });
   return (
-    <Field control={form.control} name="email" label="Email" required={required}>
-      {(field) => <Input {...field} />}
-    </Field>
+    <form.AppField name="email">
+      {(field) => <field.TextField label="Email" required={required} />}
+    </form.AppField>
   );
 }
 

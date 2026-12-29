@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Button,
   Select,
@@ -15,7 +15,8 @@ import { errorMessage } from "../../lib/errors";
 import { revokeAllUserSessions } from "../../lib/user-admin";
 import { formatSessionExpiry } from "../../lib/format";
 import { buildListPath } from "../../lib/query";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
+import { useRowAction } from "../shared/table-model";
 import { TablePagination } from "../shared/table-pagination";
 import { StatusBadge } from "../shared/status-badge";
 import { TimeAgo } from "../shared/time-ago";
@@ -73,11 +74,12 @@ export function UserSessionsTab({ user, onUpdated }: { user: UserJSON; onUpdated
     }
   }
 
-  const columns: DataTableColumn<SessionJSON>[] = [
+  const revokeSession = useRowAction(revoke);
+  const columns = useMemo<DataTableColumn<SessionJSON>[]>(() => [
     {
       id: "status",
       header: "Status",
-      cell: (session) => (
+      cell: ({ row: { original: session } }) => (
         <div className="space-y-1">
           <StatusBadge status={session.status} />
           {session.second_factor_skipped_by_trusted_device ? (
@@ -89,28 +91,26 @@ export function UserSessionsTab({ user, onUpdated }: { user: UserJSON; onUpdated
     {
       id: "created",
       header: "Created",
-      cell: (session) => <TimeAgo value={session.created_at} className="text-sm" />,
+      cell: ({ row: { original: session } }) => <TimeAgo value={session.created_at} className="text-sm" />,
     },
     {
       id: "last_active",
       header: "Last active",
-      cell: (session) => <TimeAgo value={session.last_active_at} className="text-sm" />,
+      cell: ({ row: { original: session } }) => <TimeAgo value={session.last_active_at} className="text-sm" />,
     },
     {
       id: "expires",
       header: "Expires",
-      headerClassName: "hidden md:table-cell",
-      className: "hidden md:table-cell",
-      cell: (session) => (
+      meta: { headerClassName: "hidden md:table-cell", className: "hidden md:table-cell" },
+      cell: ({ row: { original: session } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatSessionExpiry(session.expire_at)}</span>
       ),
     },
     {
       id: "device",
       header: "Device",
-      headerClassName: "hidden lg:table-cell",
-      className: "hidden lg:table-cell",
-      cell: (session) => (
+      meta: { headerClassName: "hidden lg:table-cell", className: "hidden lg:table-cell" },
+      cell: ({ row: { original: session } }) => (
         <div className="text-xs text-muted-foreground">
           <p>{session.latest_activity?.browser_name || "Unknown browser"}</p>
           <p className="font-data">{session.latest_activity?.ip_address || "Unknown IP"}</p>
@@ -120,26 +120,37 @@ export function UserSessionsTab({ user, onUpdated }: { user: UserJSON; onUpdated
     {
       id: "id",
       header: "Session ID",
-      headerClassName: "hidden xl:table-cell",
-      className: "hidden xl:table-cell",
-      cell: (session) => <code className="font-data text-xs text-muted-foreground">{session.id}</code>,
+      meta: { headerClassName: "hidden xl:table-cell", className: "hidden xl:table-cell" },
+      cell: ({ row: { original: session } }) => <code className="font-data text-xs text-muted-foreground">{session.id}</code>,
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-10 text-right",
-      cell: (session) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-10 text-right" },
+      cell: ({ row: { original: session } }) => (
         <Button
           size="xs"
           variant="outline"
           disabled={pendingId !== null || session.status !== "active"}
-          onClick={() => void revoke(session)}
+          onClick={() => revokeSession(session)}
         >
           <LogOut aria-hidden /> Revoke
         </Button>
       ),
     },
-  ];
+  ], [pendingId, revokeSession]);
+  const grid = useDataTable({
+    columns, rows, rowKey: (session) => session.id,
+    total: sessions.data?.total_count ?? 0,
+    controls: {
+      page, limit, setPage,
+      columnFilters: status === "all" ? [] : [{ id: "status", value: status }],
+      setLimit: (value) => {
+        setLimit(value);
+        setPage(1);
+      },
+    },
+  });
 
   return (
     <Section
@@ -178,26 +189,14 @@ export function UserSessionsTab({ user, onUpdated }: { user: UserJSON; onUpdated
     >
       <div className="space-y-3">
         <DataTable
-          columns={columns}
-          rows={rows}
-          rowKey={(session) => session.id}
+          table={grid}
           isLoading={sessions.isLoading}
           error={sessions.error}
           onRetry={() => void sessions.refetch()}
           loadingRows={5}
           empty={<EmptyState variant="compact" title="No sessions" description="Sessions are created when the user signs in." />}
         />
-        <TablePagination
-          page={page}
-          limit={limit}
-          total={sessions.data?.total_count ?? 0}
-          onPageChange={setPage}
-          onLimitChange={(value) => {
-            setLimit(value);
-            setPage(1);
-          }}
-          disabled={sessions.isFetching}
-        />
+        <TablePagination table={grid} disabled={sessions.isFetching} />
       </div>
       <ConfirmDialog
         open={confirmRevokeAll}

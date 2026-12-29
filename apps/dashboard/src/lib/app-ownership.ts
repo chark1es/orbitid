@@ -1,21 +1,16 @@
-import type { OAuthApplicationJSON, OrganizationJSON } from "@orbitid/shared";
-import { apiAllPages, useApi } from "./api";
+import type { OrganizationJSON } from "@orbitid/shared";
+import { useQuery } from "@tanstack/react-query";
+import { allOrganizationsQuery, applicationsQuery } from "./page-queries";
 
 /** Every organization, for owner pickers and owner labels. Shares the `organizations` cache prefix. */
 export function useAllOrganizations(enabled = true) {
-  const query = useApi<{ data: OrganizationJSON[]; total_count: number }>(["organizations", "all"], "/organizations", {
-    queryFn: ({ signal }) => apiAllPages<OrganizationJSON>("/organizations", { signal }),
-    enabled,
-  });
+  const query = useQuery({ ...allOrganizationsQuery, enabled });
   return { ...query, organizations: query.data?.data ?? [] };
 }
 
 /** Every OAuth application. Shares the cache key the OAuth applications page refetches. */
 export function useAllOAuthApplications(enabled = true) {
-  const query = useApi<{ data: OAuthApplicationJSON[]; total_count: number }>(["oauth_applications"], "/oauth_applications", {
-    queryFn: ({ signal }) => apiAllPages<OAuthApplicationJSON>("/oauth_applications", { signal }),
-    enabled,
-  });
+  const query = useQuery({ ...applicationsQuery, enabled });
   return { ...query, applications: query.data?.data ?? [] };
 }
 

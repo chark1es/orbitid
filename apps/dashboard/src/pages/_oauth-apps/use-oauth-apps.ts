@@ -1,8 +1,10 @@
+import { useRecordForm } from "../../lib/form";
+import { applicationsQuery, discoveryQuery as discoveryOptions } from "../../lib/page-queries";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import type { OAuthApplicationJSON, PaginatedList } from "@orbitid/shared";
+import type { OAuthApplicationJSON } from "@orbitid/shared";
 import { toast } from "sonner";
-import { api, apiAllPages, getApiUrl, useApi } from "../../lib/api";
+import { api, getApiUrl } from "../../lib/api";
 import { useAllOrganizations } from "../../lib/app-ownership";
 import { oneTimeSecret, unwrapList } from "../_config/data";
 import { errorMessage } from "../_config/settings";
@@ -10,42 +12,18 @@ import { useSettingsEditor } from "../_config/use-settings";
 import { type AppForm, EMPTY_FORM, LIFETIME_LIMITS, isRedirectUri, uniqueScopes } from "./model";
 import { billingPortalUrlError, billingPortalUrlValue } from "../../lib/billing";
 
-export interface OidcDiscovery {
-  issuer: string;
-  authorization_endpoint?: string;
-  token_endpoint?: string;
-  userinfo_endpoint?: string;
-  jwks_uri?: string;
-  revocation_endpoint?: string;
-  introspection_endpoint?: string;
-  end_session_endpoint?: string;
-  device_authorization_endpoint?: string;
-}
+export type { OidcDiscovery } from "../../lib/page-queries";
 
 export function useOAuthApps() {
   const apiBase = getApiUrl();
-  const query = useApi<PaginatedList<OAuthApplicationJSON>>(["oauth_applications"], "/oauth_applications", {
-    queryFn: ({ signal }) => apiAllPages<OAuthApplicationJSON>("/oauth_applications", { signal }),
-  });
+  const query = useQuery(applicationsQuery);
   const applications = unwrapList<OAuthApplicationJSON>(query.data);
   const { organizations } = useAllOrganizations();
   const config = useSettingsEditor();
   const settings = config.settings;
-  // Endpoints must be the ones clients reach, not the dashboard's dev proxy. Discovery is the provider's own answer.
-  const discoveryQuery = useQuery<OidcDiscovery | null>({
-    queryKey: ["oidc-discovery", apiBase],
-    queryFn: async () => {
-      const response = await fetch(`${apiBase}/.well-known/openid-configuration`);
-      if (!response.ok) return null;
-      const body = (await response.json()) as OidcDiscovery;
-      return typeof body?.issuer === "string" ? body : null;
-    },
-    staleTime: 5 * 60_000,
-  });
+  const discoveryQuery = useQuery(discoveryOptions(apiBase));
   const issuer = discoveryQuery.data?.issuer ?? apiBase;
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [form, setForm] = useState<AppForm>(EMPTY_FORM);
-  const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<OAuthApplicationJSON | null>(null);
   const [secret, setSecret] = useState<{ title: string; clientId: string; value: string | null } | null>(null);
   const [rotating, setRotating] = useState(false);
@@ -53,11 +31,11 @@ export function useOAuthApps() {
   const [deleting, setDeleting] = useState(false);
 
   const openCreate = () => {
-    setForm(EMPTY_FORM);
+    editor.reset(EMPTY_FORM);
     setSheetOpen(true);
   };
   const openEdit = (application: OAuthApplicationJSON) => {
-    setForm({
+    editor.reset({
       id: application.id,
       name: application.name,
       redirectUris: application.redirect_uris.length > 0 ? application.redirect_uris : [""],
@@ -78,28 +56,38 @@ export function useOAuthApps() {
     setSheetOpen(true);
   };
 
-  const uris = form.redirectUris.map((uri) => uri.trim()).filter(Boolean);
-  const logoutUris = form.postLogoutRedirectUris.map((uri) => uri.trim()).filter(Boolean);
-  const formErrors: string[] = [];
-  if (!form.name.trim()) formErrors.push("Application name is required.");
-  if (uris.length === 0) formErrors.push("Add at least one redirect URI.");
-  if (uris.some((uri) => !isRedirectUri(uri)))
-    formErrors.push("Every redirect URI must be an absolute URL, like https://app.example.com/callback or myapp://callback, with no #fragment.");
-  if (logoutUris.some((uri) => !isRedirectUri(uri)))
-    formErrors.push("Every post-logout redirect URI must be an absolute URL, like https://app.example.com/signed-out or myapp://signed-out, with no #fragment.");
-  if (form.publicClient && !form.pkceRequired) formErrors.push("Public clients must require PKCE (S256).");
-  if (!form.scopes.trim()) formErrors.push("At least one scope is required.");
-  const billingError = billingPortalUrlError(form.billingPortalUrl);
-  if (billingError) formErrors.push(billingError);
-  for (const [label, value, bounds] of [
-    ["Access token lifetime", form.accessTokenLifetimeSeconds, LIFETIME_LIMITS.access],
-    ["Refresh token lifetime", form.refreshTokenLifetimeSeconds, LIFETIME_LIMITS.refresh],
-    ["ID token lifetime", form.idTokenLifetimeSeconds, LIFETIME_LIMITS.id],
-  ] as const) {
-    if (!Number.isInteger(value) || value < bounds.min || value > bounds.max) {
-      formErrors.push(`${label} must be between ${bounds.min} and ${bounds.max} seconds.`);
+  function validateApp(form: AppForm) {
+    const uris = form.redirectUris.map((uri) => uri.trim()).filter(Boolean);
+    const logoutUris = form.postLogoutRedirectUris.map((uri) => uri.trim()).filter(Boolean);
+    const formErrors: string[] = [];
+    if (!form.name.trim()) formErrors.push("Application name is required.");
+    if (uris.length === 0) formErrors.push("Add at least one redirect URI.");
+    if (uris.some((uri) => !isRedirectUri(uri)))
+      formErrors.push("Every redirect URI must be an absolute URL, like https://app.example.com/callback or myapp://callback, with no #fragment.");
+    if (logoutUris.some((uri) => !isRedirectUri(uri)))
+      formErrors.push("Every post-logout redirect URI must be an absolute URL, like https://app.example.com/signed-out or myapp://signed-out, with no #fragment.");
+    if (form.publicClient && !form.pkceRequired) formErrors.push("Public clients must require PKCE (S256).");
+    if (!form.scopes.trim()) formErrors.push("At least one scope is required.");
+    const billingError = billingPortalUrlError(form.billingPortalUrl);
+    if (billingError) formErrors.push(billingError);
+    for (const [label, value, bounds] of [
+      ["Access token lifetime", form.accessTokenLifetimeSeconds, LIFETIME_LIMITS.access],
+      ["Refresh token lifetime", form.refreshTokenLifetimeSeconds, LIFETIME_LIMITS.refresh],
+      ["ID token lifetime", form.idTokenLifetimeSeconds, LIFETIME_LIMITS.id],
+    ] as const) {
+      if (!Number.isInteger(value) || value < bounds.min || value > bounds.max) {
+        formErrors.push(`${label} must be between ${bounds.min} and ${bounds.max} seconds.`);
+      }
     }
+    return { formErrors, uris, logoutUris };
   }
+
+  const editor = useRecordForm({
+    defaultValues: EMPTY_FORM,
+    validate: (form) => validateApp(form).formErrors,
+    onSubmit: saveApplication,
+  });
+  const { formErrors } = validateApp(editor.values);
 
   const oidcErrors: string[] = [];
   if (settings) {
@@ -111,9 +99,8 @@ export function useOAuthApps() {
       oidcErrors.push("Refresh retry grace must be between 0 and 600 seconds.");
   }
 
-  const saveApplication = async () => {
-    if (formErrors.length > 0) return;
-    setSaving(true);
+  async function saveApplication(form: AppForm) {
+    const { uris, logoutUris } = validateApp(form);
     try {
       const body: Record<string, unknown> = {
         name: form.name.trim(),
@@ -149,10 +136,8 @@ export function useOAuthApps() {
       toast.success(form.id ? "OAuth application updated" : "OAuth application created");
     } catch (error) {
       toast.error("Could not save OAuth application", { description: errorMessage(error) });
-    } finally {
-      setSaving(false);
     }
-  };
+  }
 
   const rotateSecret = async () => {
     if (!detail) return;
@@ -188,9 +173,7 @@ export function useOAuthApps() {
   return {
     sheetOpen,
     setSheetOpen,
-    form,
-    setForm,
-    saving,
+    editor,
     detail,
     setDetail,
     secret,
@@ -211,7 +194,6 @@ export function useOAuthApps() {
     openEdit,
     formErrors,
     oidcErrors,
-    saveApplication,
     rotateSecret,
     deleteApplication,
   };

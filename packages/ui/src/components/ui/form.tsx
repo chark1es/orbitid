@@ -1,65 +1,54 @@
+"use client"
+
 import * as React from "react"
 import { cn } from "../../lib/utils"
 import type { Label as LabelPrimitive } from "radix-ui"
 import { Slot } from "radix-ui"
 import {
-  Controller,
-  FormProvider,
-  useFormContext,
-  useFormState,
-  type ControllerProps,
-  type FieldPath,
-  type FieldValues,
-} from "react-hook-form"
+  createFormHook,
+  createFormHookContexts,
+  useSelector,
+  type AnyFieldApi,
+  type AnyFormApi,
+} from "@tanstack/react-form"
 
 import { Label } from "./label"
 
-const Form = FormProvider
+const { fieldContext, formContext, useFieldContext, useFormContext } = createFormHookContexts()
 
-type FormFieldContextValue<
-  TFieldValues extends FieldValues = FieldValues,
-  TName extends FieldPath<TFieldValues> = FieldPath<TFieldValues>,
-> = {
-  name: TName
+/** Context providers for consumers using TanStack's unbound useForm and form.Field. */
+function Form({ form, children }: React.PropsWithChildren<{ form: AnyFormApi }>) {
+  return <formContext.Provider value={form}>{children}</formContext.Provider>
 }
 
-const FormFieldContext = React.createContext<FormFieldContextValue>(
-  {} as FormFieldContextValue
-)
-
-const FormField = <
-  TFieldValues extends FieldValues = FieldValues,
-  TName extends FieldPath<TFieldValues> = FieldPath<TFieldValues>,
->({
-  ...props
-}: ControllerProps<TFieldValues, TName>) => {
-  return (
-    <FormFieldContext.Provider value={{ name: props.name }}>
-      <Controller {...props} />
-    </FormFieldContext.Provider>
-  )
+function FormField({ field, children }: React.PropsWithChildren<{ field: AnyFieldApi }>) {
+  return <fieldContext.Provider value={field}>{children}</fieldContext.Provider>
 }
 
-const useFormField = () => {
-  const fieldContext = React.useContext(FormFieldContext)
-  const itemContext = React.useContext(FormItemContext)
-  const { getFieldState } = useFormContext()
-  const formState = useFormState({ name: fieldContext.name })
-  const fieldState = getFieldState(fieldContext.name, formState)
-
-  if (!fieldContext) {
-    throw new Error("useFormField should be used within <FormField>")
+function errorMessage(error: unknown) {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    return String(error.message ?? "")
   }
+  return String(error ?? "")
+}
 
-  const { id } = itemContext
+function useFormField() {
+  const field = useFieldContext<unknown>()
+  const { id } = React.useContext(FormItemContext)
+  const meta = useSelector(field.store, (state) => state.meta)
+  const message = errorMessage(meta.errors[0])
 
   return {
     id,
-    name: fieldContext.name,
+    name: field.name,
     formItemId: `${id}-form-item`,
     formDescriptionId: `${id}-form-item-description`,
     formMessageId: `${id}-form-item-message`,
-    ...fieldState,
+    invalid: !meta.isValid,
+    isDirty: meta.isDirty,
+    isTouched: meta.isTouched,
+    isValidating: meta.isValidating,
+    error: message ? { message } : undefined,
   }
 }
 
@@ -135,7 +124,7 @@ function FormDescription({ className, ...props }: React.ComponentProps<"p">) {
 
 function FormMessage({ className, ...props }: React.ComponentProps<"p">) {
   const { error, formMessageId } = useFormField()
-  const body = error ? String(error?.message ?? "") : props.children
+  const body = error?.message ?? props.children
 
   if (!body) {
     return null
@@ -143,6 +132,7 @@ function FormMessage({ className, ...props }: React.ComponentProps<"p">) {
 
   return (
     <p
+      role="alert"
       data-slot="form-message"
       id={formMessageId}
       className={cn("text-sm text-destructive", className)}
@@ -153,7 +143,18 @@ function FormMessage({ className, ...props }: React.ComponentProps<"p">) {
   )
 }
 
+/** form.AppForm and form.AppField supply the same contexts as Form and FormField. */
+const { useAppForm } = createFormHook({
+  fieldContext,
+  formContext,
+  fieldComponents: { FormItem, FormLabel, FormControl, FormDescription, FormMessage },
+  formComponents: {},
+})
+
 export {
+  useAppForm,
+  useFieldContext,
+  useFormContext,
   useFormField,
   Form,
   FormItem,

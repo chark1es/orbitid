@@ -1,6 +1,7 @@
+import { useRecordForm } from "../../lib/form";
 import { useRef, useState, type ChangeEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "@tanstack/react-router";
 import {
   Button,
   Input,
@@ -22,16 +23,24 @@ import { Panel, Section } from "../shared/section";
 export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJSON; onChanged: () => void }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [name, setName] = useState(org.name);
-  const [slug, setSlug] = useState(org.slug);
-  const [maxMemberships, setMaxMemberships] = useState(String(org.max_allowed_memberships));
-  const [adminDelete, setAdminDelete] = useState(org.admin_delete_enabled);
   const savedBillingUrl = org.billing_portal_url ?? "";
-  const [billingUrl, setBillingUrl] = useState(savedBillingUrl);
+  const defaults = {
+    name: org.name,
+    slug: org.slug,
+    maxMemberships: String(org.max_allowed_memberships),
+    adminDelete: org.admin_delete_enabled,
+    billingUrl: savedBillingUrl,
+  };
+  const editor = useRecordForm({
+    resetKey: org.id,
+    defaultValues: defaults,
+    validate: ({ billingUrl }) => billingPortalUrlError(billingUrl),
+    onSubmit: save,
+  });
+  const { values: { name, slug, maxMemberships, adminDelete, billingUrl }, pending: saving } = editor;
   const billingError = billingPortalUrlError(billingUrl);
   // Compared normalized (trimmed, empty = none), so stray whitespace is neither a change nor a no-op save.
   const billingChanged = billingPortalUrlValue(billingUrl) !== billingPortalUrlValue(savedBillingUrl);
-  const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -43,8 +52,7 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
     adminDelete !== org.admin_delete_enabled ||
     billingChanged;
 
-  async function save() {
-    setSaving(true);
+  async function save({ name, slug, maxMemberships, adminDelete, billingUrl }: typeof defaults) {
     try {
       await api("PATCH", `/organizations/${org.id}`, {
         name: name.trim(),
@@ -58,8 +66,6 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
       onChanged();
     } catch (error) {
       toast.error(errorMessage(error));
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -84,7 +90,7 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
     try {
       await deleteOrganization(queryClient, org.id);
       toast.success("Organization deleted");
-      navigate("/organizations", { replace: true });
+      void navigate({ to: "/organizations", replace: true });
     } catch (error) {
       toast.error(errorMessage(error));
       setDeleting(false);
@@ -99,11 +105,11 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="org-settings-name">Name</Label>
-                <Input id="org-settings-name" value={name} onChange={(event) => setName(event.target.value)} />
+                <Input id="org-settings-name" value={name} onChange={(event) => editor.setFieldValue("name", event.target.value)} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="org-settings-slug">Slug</Label>
-                <Input id="org-settings-slug" value={slug} onChange={(event) => setSlug(event.target.value)} />
+                <Input id="org-settings-slug" value={slug} onChange={(event) => editor.setFieldValue("slug", event.target.value)} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="org-settings-max">Max memberships</Label>
@@ -113,7 +119,7 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
                   min={0}
                   title="0 means no limit"
                   value={maxMemberships}
-                  onChange={(event) => setMaxMemberships(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("maxMemberships", event.target.value)}
                 />
               </div>
             </div>
@@ -128,7 +134,7 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
                 value={billingUrl}
                 aria-invalid={billingError ? true : undefined}
                 aria-describedby="org-settings-billing-help"
-                onChange={(event) => setBillingUrl(event.target.value)}
+                onChange={(event) => editor.setFieldValue("billingUrl", event.target.value)}
               />
               <p id="org-settings-billing-help" className={billingError ? "text-xs leading-5 text-signal" : "text-xs leading-5 text-muted-foreground"}>
                 {billingError ??
@@ -143,7 +149,7 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
                   Allow <code className="font-data">org:admin</code> members to delete this organization.
                 </p>
               </div>
-              <Switch id="org-settings-admin-delete" checked={adminDelete} onCheckedChange={setAdminDelete} />
+              <Switch id="org-settings-admin-delete" checked={adminDelete} onCheckedChange={(next) => editor.setFieldValue("adminDelete", next)} />
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
@@ -168,7 +174,7 @@ export function OrganizationSettingsTab({ org, onChanged }: { org: OrganizationJ
                 Created <span className="font-data">{new Date(org.created_at).toLocaleString()}</span> · Updated{" "}
                 <span className="font-data">{new Date(org.updated_at).toLocaleString()}</span>
               </p>
-              <Button onClick={() => void save()} disabled={!dirty || saving || Boolean(billingError)}>
+              <Button onClick={() => void editor.submit()} disabled={!dirty || saving || Boolean(billingError)}>
                 {saving ? <Loader2 className="animate-spin" aria-hidden /> : <Save aria-hidden />}
                 Save changes
               </Button>

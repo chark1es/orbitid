@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompressSync, constants as zlib, gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vitest/config";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -41,26 +42,38 @@ function precompress(): Plugin {
   return {
     name: "orbitid-precompress",
     apply: "build",
-    closeBundle() {
-      const root = join(import.meta.dirname, "dist");
-      const walk = (dir: string): string[] =>
-        readdirSync(dir).flatMap((name) => {
-          const path = join(dir, name);
-          return statSync(path).isDirectory() ? walk(path) : [path];
-        });
-      for (const file of walk(root)) {
-        if (!compressible.test(file) || file === join(root, "index.html")) continue;
-        const source = readFileSync(file);
-        if (source.length < 1024) continue;
-        writeFileSync(`${file}.br`, brotliCompressSync(source, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11 } }));
-        writeFileSync(`${file}.gz`, gzipSync(source, { level: 9 }));
-      }
+    enforce: "post",
+    buildApp: {
+      order: "post",
+      handler() {
+        const root = join(import.meta.dirname, "dist");
+        const walk = (dir: string): string[] =>
+          readdirSync(dir).flatMap((name) => {
+            const path = join(dir, name);
+            return statSync(path).isDirectory() ? walk(path) : [path];
+          });
+        for (const file of walk(root)) {
+          if (!compressible.test(file) || file === join(root, "index.html")) continue;
+          const source = readFileSync(file);
+          if (source.length < 1024) continue;
+          writeFileSync(`${file}.br`, brotliCompressSync(source, { params: { [zlib.BROTLI_PARAM_QUALITY]: 11 } }));
+          writeFileSync(`${file}.gz`, gzipSync(source, { level: 9 }));
+        }
+      },
     },
   };
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), precompress()],
+  plugins: [
+    !process.env.VITEST && tanstackStart({
+      spa: { enabled: true, prerender: { outputPath: "/index.html" } },
+      router: { quoteStyle: "double", semicolons: true, routeTreeFileHeader: [], enableRouteTreeFormatting: false },
+    }),
+    react(),
+    tailwindcss(),
+    precompress(),
+  ],
   server: {
     port: 5173,
     strictPort: true,
@@ -73,18 +86,29 @@ export default defineConfig({
       "/docs": sameOriginProxy(),
     },
   },
-  build: {
-    outDir: "dist",
-    sourcemap: true,
-    rollupOptions: {
-      output: {
-        // The framework changes far less often than the dashboard. A separate chunk stays cached across upgrades.
-        manualChunks(id) {
-          if (/node_modules\/(react|react-dom|scheduler|react-router|@tanstack)\//.test(id)) return "framework";
-          return undefined;
+  // The build prerenders the shell through a short-lived preview server. In the Docker build stage `localhost`
+  // binds to ::1 while the request goes to 127.0.0.1, so name the address.
+  preview: { host: "127.0.0.1" },
+  environments: {
+    client: {
+      build: {
+        outDir: "dist",
+        sourcemap: true,
+        rolldownOptions: {
+          output: {
+            // Keep dependencies cached when only a dashboard page changes.
+            codeSplitting: {
+              // Start's client entry imports our router. Keep that entry outside this shared chunk.
+              groups: [{
+                name: "framework",
+                test: /node_modules\/(react|react-dom|scheduler|@tanstack\/(react-router|react-query))\//,
+              }],
+            },
+          },
         },
       },
     },
+    ssr: { build: { outDir: ".tanstack/server" } },
   },
   test: {
     environment: "jsdom",

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useRecordForm } from "../../lib/form";
+import { Link } from "@tanstack/react-router";
 import { Button } from "@orbitid/ui";
 import type { PaginatedList, RoleJSON, UserJSON, UserRolesJSON } from "@orbitid/shared";
 import { toast } from "sonner";
@@ -58,15 +58,25 @@ export function UserRolesTab({ user }: { user: UserJSON }) {
   const assignment = assignmentQuery.data;
   const defaultRole = assignment?.default_role ?? null;
   const effective = assignment?.roles ?? user.roles ?? [];
-  const [selected, setSelected] = useState<string[]>(effective);
-  const effectiveKey = effective.join("\n");
-  // Keyed by value: `effective` is a new array on every render.
-  useEffect(() => { setSelected(effectiveKey ? effectiveKey.split("\n") : []); }, [user.id, effectiveKey]);
   const invalidate = [["user", user.id], ["users"]];
   const save = useApiMutation<{ roles: string[] }>("PUT", `/users/${user.id}/roles`, {
     invalidate,
     onSuccess: () => toast.success("Roles updated"),
   });
+  const editor = useRecordForm({
+    // Saving replaces every role, so the form must not hold on to an assignment someone else has changed.
+    resetKey: [user.id, ...effective].join("\n"),
+    defaultValues: { roles: effective },
+    validate: ({ roles }) => sameSet(roles, effective),
+    onSubmit: async (value): Promise<void> => {
+      try {
+        await save.mutateAsync(value);
+      } catch {
+        // The mutation error stays visible next to the selection.
+      }
+    },
+  });
+  const selected = editor.values.roles;
   // The toast reads the server's answer, so it is right even if the default changed while the tab was open.
   const reset = useApiMutation<undefined, UserRolesJSON>("DELETE", `/users/${user.id}/roles`, {
     invalidate,
@@ -89,12 +99,12 @@ export function UserRolesTab({ user }: { user: UserJSON }) {
       {roles.length === 0 ? <p className="text-sm text-muted-foreground">Create an instance role before assigning permissions to this user.</p> : roles.map((role) => {
         const viaDefault = inherited && !guest && role.key === defaultRole && effective.includes(role.key);
         return <CheckboxRow key={role.id} label={viaDefault ? `${role.name} (default)` : role.name} description={role.key} disabled={pending} checked={selected.includes(role.key)}
-          onCheckedChange={(checked) => setSelected((current) => checked ? [...current, role.key] : current.filter((key) => key !== role.key))} />;
+          onCheckedChange={(checked) => editor.setFieldValue("roles", (current) => checked ? [...current, role.key] : current.filter((key) => key !== role.key))} />;
       })}
       {save.error ? <ErrorAlert error={errorMessage(save.error)} /> : null}
       {reset.error ? <ErrorAlert error={errorMessage(reset.error)} /> : null}
       <div className="flex flex-wrap gap-2">
-        <Button disabled={!dirty || pending} onClick={() => save.mutate({ roles: selected })}>{save.isPending ? "Saving…" : "Save roles"}</Button>
+        <Button disabled={!dirty || pending} onClick={() => void editor.submit()}>{save.isPending ? "Saving…" : "Save roles"}</Button>
         {assignment && !inherited ? <Button variant="outline" disabled={pending} onClick={() => reset.mutate(undefined)}>
           {reset.isPending ? "Resetting…" : defaultRole ? `Reset to default (${defaultRole})` : "Clear custom roles"}
         </Button> : null}

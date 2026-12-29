@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useRecordForm } from "../../lib/form";
+import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   Button,
   Dialog,
@@ -27,7 +28,7 @@ import { useOrganizationRoles } from "../../lib/organizations";
 import { OrganizationRoleItems, OrganizationRoleSelect } from "../organizations/role-select";
 import { asList } from "../../lib/types";
 import { ConfirmDialog } from "../shared/confirm-dialog";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
 import { EmptyState } from "../shared/empty-state";
 import { Section } from "../shared/section";
 import { UserAvatar } from "../shared/user-avatar";
@@ -45,9 +46,13 @@ function AddToOrganizationDialog({
 }) {
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search.trim(), 250);
-  const [organization, setOrganization] = useState<OrganizationJSON | null>(null);
-  const [role, setRole] = useState("org:member");
-  const [pending, setPending] = useState(false);
+  const defaults = { organization: null as OrganizationJSON | null, role: "org:member" };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: ({ organization }) => !organization,
+    onSubmit: submit,
+  });
+  const { values: { organization, role }, pending, reset } = editor;
   const orgs = useApi<{ data: OrganizationJSON[] }>(
     ["organization-search", debounced],
     `/organizations?query=${encodeURIComponent(debounced)}&limit=8`,
@@ -55,21 +60,17 @@ function AddToOrganizationDialog({
   );
   const { roles } = useOrganizationRoles(organization?.id);
 
-  async function submit() {
+  async function submit({ organization, role }: typeof defaults) {
     if (!organization) return;
-    setPending(true);
     try {
       await api("POST", `/organizations/${organization.id}/memberships`, { user_id: user.id, role });
       toast.success(`Added to ${organization.name}`);
       onAdded();
       onOpenChange(false);
       setSearch("");
-      setOrganization(null);
-      setRole("org:member");
+      reset();
     } catch (error) {
       toast.error(errorMessage(error));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -88,8 +89,8 @@ function AddToOrganizationDialog({
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value);
-                setOrganization(null);
-                setRole("org:member");
+                editor.setFieldValue("organization", null);
+                editor.setFieldValue("role", "org:member");
               }}
               placeholder="Search by name or slug…"
             />
@@ -99,7 +100,7 @@ function AddToOrganizationDialog({
                   <li key={option.id}>
                     <button
                       type="button"
-                      onClick={() => { setOrganization(option); setRole("org:member"); }}
+                      onClick={() => { editor.setFieldValue("organization", option); editor.setFieldValue("role", "org:member"); }}
                       aria-pressed={organization?.id === option.id}
                       className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${
                         organization?.id === option.id ? "bg-accent" : ""
@@ -117,7 +118,7 @@ function AddToOrganizationDialog({
           </div>
           <div className="space-y-2">
             <Label>Role</Label>
-            <Select value={role} onValueChange={setRole} disabled={!organization}>
+            <Select value={role} onValueChange={(value) => editor.setFieldValue("role", value)} disabled={!organization}>
               <SelectTrigger aria-label="Role">
                 <SelectValue />
               </SelectTrigger>
@@ -131,7 +132,7 @@ function AddToOrganizationDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={!organization || pending}>
+          <Button onClick={() => void editor.submit()} disabled={!organization || pending}>
             <UserPlus aria-hidden /> Add member
           </Button>
         </DialogFooter>
@@ -163,17 +164,17 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
     }
   }
 
-  const columns: DataTableColumn<OrganizationMembershipJSON>[] = [
+  const columns = useMemo<DataTableColumn<OrganizationMembershipJSON>[]>(() => [
     {
       id: "organization",
       header: "Organization",
-      cell: (membership) => {
+      cell: ({ row: { original: membership } }) => {
         const org = membership.organization;
         return (
           <div className="flex items-center gap-2.5">
             <UserAvatar name={org.name} imageUrl={org.image_url} size="sm" />
             <div className="min-w-0">
-              <Link to={`/organizations/${org.id}`} className="truncate text-sm font-medium hover:underline">
+              <Link to="/organizations/$id" params={{ id: org.id }} className="truncate text-sm font-medium hover:underline">
                 {org.name}
               </Link>
               <p className="truncate font-data text-xs text-muted-foreground">{org.slug}</p>
@@ -185,7 +186,7 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
     {
       id: "role",
       header: "Role",
-      cell: (membership) => (
+      cell: ({ row: { original: membership } }) => (
         <OrganizationRoleSelect
           orgId={membership.organization.id}
           userId={user.id}
@@ -200,16 +201,15 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
     {
       id: "joined",
       header: "Joined",
-      cell: (membership) => (
+      cell: ({ row: { original: membership } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(membership.created_at)}</span>
       ),
     },
     {
       id: "members",
       header: "Members",
-      headerClassName: "hidden md:table-cell",
-      className: "hidden md:table-cell",
-      cell: (membership) => (
+      meta: { headerClassName: "hidden md:table-cell", className: "hidden md:table-cell" },
+      cell: ({ row: { original: membership } }) => (
         <span className="font-data text-xs text-muted-foreground">
           {membership.organization.members_count ?? 0} members
         </span>
@@ -217,9 +217,9 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-24 text-right",
-      cell: (membership) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-24 text-right" },
+      cell: ({ row: { original: membership } }) => (
         <Button
           size="sm"
           variant="ghost"
@@ -230,7 +230,10 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
         </Button>
       ),
     },
-  ];
+  ], [user.id, memberships.refetch, onUpdated]);
+  const grid = useDataTable({
+    columns, rows, rowKey: (membership) => membership.id,
+  });
 
   return (
     <Section
@@ -244,9 +247,7 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
       }
     >
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(membership) => membership.id}
+        table={grid}
         isLoading={memberships.isLoading}
         error={memberships.error}
         onRetry={() => void memberships.refetch()}
@@ -260,6 +261,7 @@ export function UserOrganizationsTab({ user, onUpdated }: { user: UserJSON; onUp
         }
       />
       <AddToOrganizationDialog
+        key={user.id}
         open={addOpen}
         onOpenChange={setAddOpen}
         user={user}

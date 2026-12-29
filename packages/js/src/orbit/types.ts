@@ -22,6 +22,8 @@ export interface OrbitIDOptions {
   proxyUrl?: string;
   /** Explicit Frontend API URL (local development/tests). */
   frontendApi?: string;
+  /** Expected `iss` of session tokens, when requests go through another URL. Defaults to the URL requests use. */
+  issuer?: string;
   fetch?: FetchLike;
   signInUrl?: string;
   signUpUrl?: string;

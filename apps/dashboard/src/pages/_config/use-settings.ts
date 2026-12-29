@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useForm, useSelector } from "@tanstack/react-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InstanceSettings } from "@orbitid/shared";
 import { toast } from "sonner";
 import { api } from "../../lib/api";
 import { EMAIL_DELIVERY_QUERY_KEY } from "../../lib/email-delivery";
-import { SETTINGS_QUERY_KEY, fetchInstanceSettings } from "./data";
+import { instanceQuery } from "../../lib/instance";
+import { SETTINGS_QUERY_KEY } from "./data";
 import {
   buildSettingsPatch,
   cloneJson,
@@ -41,87 +43,82 @@ export interface SettingsEditor {
  */
 export function useSettingsEditor(): SettingsEditor {
   const queryClient = useQueryClient();
-  const query = useQuery<InstanceSettings>({
-    queryKey: SETTINGS_QUERY_KEY,
-    queryFn: fetchInstanceSettings,
-    staleTime: 15_000,
-  });
-  const [draft, setDraft] = useState<InstanceSettings | null>(null);
+  const query = useQuery(instanceQuery);
   const [baseline, setBaseline] = useState<InstanceSettings | null>(null);
   const [revision, setRevision] = useState(0);
-  const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const initialized = useRef(false);
+
+  // A single field lets one edit change several related settings atomically.
+  const form = useForm({
+    defaultValues: { settings: baseline },
+    onSubmitMeta: {} as DeepPatch,
+    onSubmit: async ({ meta: body }): Promise<void> => {
+      if (!baseline) return;
+      const response = await api<unknown>("PATCH", "/instance", body);
+      const fallback = deepMerge(cloneJson(baseline), body);
+      apply(mergeSettingsResponse(response, fallback));
+      // The email setup prompt reads the server's resolved transport.
+      void queryClient.invalidateQueries({ queryKey: EMAIL_DELIVERY_QUERY_KEY });
+      toast.success("Settings saved");
+    },
+  });
+  const draft = useSelector(form.store, (state) => state.values.settings);
+  const saving = useSelector(form.store, (state) => state.isSubmitting);
+
+  const adopt = useCallback((next: InstanceSettings) => {
+    setBaseline(cloneJson(next));
+    form.reset({ settings: cloneJson(next) });
+    setSaveError(null);
+    setRevision((value) => value + 1);
+  }, [form]);
 
   useEffect(() => {
-    if (!query.data || initialized.current) return;
-    initialized.current = true;
-    const loaded = cloneJson(query.data);
-    setDraft(loaded);
-    setBaseline(cloneJson(query.data));
-    setRevision((value) => value + 1);
-  }, [query.data]);
-
-  const dirty = useMemo(() => {
-    if (!draft || !baseline) return false;
-    return JSON.stringify(draft) !== JSON.stringify(baseline);
-  }, [draft, baseline]);
-
-  const patch = useCallback((partial: DeepPatch) => {
-    setSaveError(null);
-    setDraft((current) => (current ? deepMerge(current, partial) : current));
-  }, []);
-
-  const update = useCallback((updater: (current: InstanceSettings) => InstanceSettings) => {
-    setSaveError(null);
-    setDraft((current) => (current ? updater(current) : current));
-  }, []);
-
-  const reset = useCallback(() => {
-    setDraft((current) => {
-      if (baseline) return cloneJson(baseline);
-      return current;
-    });
-    setSaveError(null);
-    setRevision((value) => value + 1);
-  }, [baseline]);
+    // A refetch can update the cache, but only a save or explicit apply replaces an open draft.
+    if (!form.state.values.settings && query.data) adopt(query.data);
+  }, [adopt, form, query.data]);
 
   const apply = useCallback((next: InstanceSettings) => {
     queryClient.setQueryData(SETTINGS_QUERY_KEY, next);
-    setDraft(cloneJson(next));
-    setBaseline(cloneJson(next));
+    adopt(next);
+  }, [adopt, queryClient]);
+
+  // Form's isDirty tracks edits even after a revert. Compare the JSON the editor actually persists.
+  const baselineJson = useMemo(() => JSON.stringify(baseline), [baseline]);
+  const dirty = useMemo(() => draft !== null && JSON.stringify(draft) !== baselineJson, [draft, baselineJson]);
+
+  const update = useCallback((updater: (current: InstanceSettings) => InstanceSettings) => {
+    setSaveError(null);
+    form.setFieldValue("settings", (current) => current ? updater(current) : current);
+  }, [form]);
+
+  const patch = useCallback((partial: DeepPatch) => {
+    update((current) => deepMerge(current, partial));
+  }, [update]);
+
+  const reset = useCallback(() => {
+    form.reset();
     setSaveError(null);
     setRevision((value) => value + 1);
-  }, [queryClient]);
+  }, [form]);
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (!draft || !baseline || saving) return false;
-    const body = buildSettingsPatch(baseline, draft);
+    const { values, isSubmitting } = form.state;
+    if (!baseline || !values.settings || isSubmitting) return false;
+    // Snapshot the changed paths at click time. A blank secret alone must not put the SaveBar into Saving.
+    const body = buildSettingsPatch(baseline, values.settings);
     if (!hasPatch(body)) {
       toast.info("No changes to save");
       return true;
     }
-    setSaving(true);
     setSaveError(null);
     try {
-      const response = await api<unknown>("PATCH", "/instance", body);
-      const fallback = deepMerge(cloneJson(baseline), body);
-      const next = mergeSettingsResponse(response, fallback);
-      queryClient.setQueryData(SETTINGS_QUERY_KEY, next);
-      // The email setup prompt reads the server's resolved transport; a save may have changed it.
-      void queryClient.invalidateQueries({ queryKey: EMAIL_DELIVERY_QUERY_KEY });
-      setBaseline(cloneJson(next));
-      setDraft(cloneJson(next));
-      setRevision((value) => value + 1);
-      toast.success("Settings saved");
+      await form.handleSubmit(body);
       return true;
     } catch (error) {
       setSaveError(errorMessage(error));
       return false;
-    } finally {
-      setSaving(false);
     }
-  }, [baseline, draft, queryClient, saving]);
+  }, [baseline, form]);
 
   return {
     settings: draft,

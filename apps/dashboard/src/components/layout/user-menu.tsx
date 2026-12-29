@@ -1,4 +1,4 @@
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -55,7 +55,7 @@ export function UserMenu() {
             void signOut({ account: true }).then(
               () => {
                 toast.success("Signed out");
-                navigate("/login", { replace: true, state: { from: location.pathname } });
+                void navigate({ to: "/login", replace: true, state: { from: location.pathname } });
               },
               (cause: unknown) => {
                 // Revocation failed, so the cookie is still live. Say so instead of pretending to sign out.

@@ -4,7 +4,7 @@ The server exposes one HTTP origin with four surfaces:
 
 | Surface | Paths | Who calls it | Credential |
 |---|---|---|---|
-| Frontend API | `/v1/client/*` | Browsers and devices, through `@orbitid/js`, `@orbitid/react` or `@orbitid/nextjs` | `__client` cookie (set by the server) |
+| Frontend API | `/v1/client/*` | Browsers and devices, through `@orbitid/js`, `@orbitid/react`, `@orbitid/nextjs` or `@orbitid/tanstack-start` | `__client` cookie (set by the server) |
 | Backend API | `/v1/*` | Your server, through `@orbitid/backend` or plain HTTP | `Authorization: Bearer sk_...` |
 | OAuth / OIDC provider | `/oauth/*`, `/.well-known/*` | Third-party OAuth clients | OAuth access token, or none for the protocol endpoints |
 | Health and docs | `/health`, `/docs`, `/v1/openapi.json` | Load balancers, people | None |

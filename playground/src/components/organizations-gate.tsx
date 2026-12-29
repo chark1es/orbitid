@@ -1,5 +1,3 @@
-"use client";
-
 import { Lock } from "lucide-react";
 import { useOrganizationsEnabled } from "./orbit-widgets";
 

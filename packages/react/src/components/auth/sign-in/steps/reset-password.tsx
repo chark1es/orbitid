@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
-import { Button, Input, Label, Switch, cn } from "@orbitid/ui";
+import { Button, Label, Switch } from "@orbitid/ui";
 import { Loader2Icon } from "lucide-react";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
-import { Field } from "../../_shared/field";
+import { AuthForm } from "../../_shared/auth-form";
+import { requiredText, useAuthForm } from "../../_shared/field";
 import { OtpField } from "../../_shared/otp-field";
 import { PasswordField, passwordMeetsPolicy } from "../../_shared/password-field";
 import { ResendButton } from "../../_shared/resend-button";
@@ -14,42 +14,39 @@ import { LinkButton, factorIdentifier, type StepProps } from "./shared";
 export function ForgotPasswordStep({ flow }: StepProps) {
   const { t, environment } = useAuthRuntime();
   const { ep } = useComponentElements();
-  const form = useForm<{ email: string }>({
-    defaultValues: { email: flow.identifierDraft },
-    mode: "onSubmit",
-  });
+  const [defaultValues] = useState({ email: flow.identifierDraft });
   const canResetPassword = environment.attributes.password.enabled && environment.attributes.email_address.enabled;
 
   // Password reset is email based. Without it there is nothing to ask for, so do not show an email field.
   useEffect(() => {
     if (!canResetPassword) flow.go("start");
   }, [canResetPassword]);
-  if (!canResetPassword) return null;
 
-  const submit = form.handleSubmit(async (values) => {
-    const identifier = values.email.trim();
-    if (!identifier) {
-      form.setError("email", { message: t("formFieldError__required") });
-      return;
-    }
-    flow.setIdentifierDraft(identifier);
-    const created = await flow.create(
-      { identifier, strategy: "reset_password_email_code" },
-      { route: false },
-    );
-    if (!created) return;
-    const prepared = await flow.prepareFirstFactor("reset_password_email_code");
-    if (prepared) flow.go("reset-password-code");
+  const form = useAuthForm({
+    defaultValues,
+    onSubmit: async ({ value: values }) => {
+      const identifier = values.email.trim();
+      flow.setIdentifierDraft(identifier);
+      const created = await flow.create(
+        { identifier, strategy: "reset_password_email_code" },
+        { route: false },
+      );
+      if (!created) return;
+      const prepared = await flow.prepareFirstFactor("reset_password_email_code");
+      if (prepared) flow.go("reset-password-code");
+    },
   });
+  if (!canResetPassword) return null;
 
   return (
     <div className="flex flex-col gap-4">
       <FormError message={flow.error} />
-      <form onSubmit={submit} {...ep("form", "flex flex-col gap-4")} noValidate>
-        <Field control={form.control} name="email" label={t("formFieldLabel__emailAddress")} required>
+      <AuthForm onSubmit={form.handleSubmit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
+        <form.AppField name="email" validators={requiredText(t("formFieldError__required"))}>
           {(field) => (
-            <Input
-              {...field}
+            <field.TextField
+              label={t("formFieldLabel__emailAddress")}
+              required
               type="email"
               autoComplete="email"
               placeholder={t("formFieldPlaceholder__emailAddress")}
@@ -58,12 +55,12 @@ export function ForgotPasswordStep({ flow }: StepProps) {
               {...ep("formFieldInput")}
             />
           )}
-        </Field>
+        </form.AppField>
         <Button type="submit" disabled={flow.busy} {...ep("formButtonPrimary", "w-full")}>
           {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
           {t("signIn.forgotPassword.action")}
         </Button>
-      </form>
+      </AuthForm>
       <div className="flex justify-center">
         <LinkButton label={t("signIn.forgotPassword.back")} onClick={() => flow.go("start")} />
       </div>

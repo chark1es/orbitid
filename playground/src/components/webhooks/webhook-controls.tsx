@@ -1,18 +1,12 @@
-"use client";
-
-import * as React from "react";
+import { useHydrated } from "@tanstack/react-router";
+import { useForm, useSelector } from "@tanstack/react-form";
+import { submitForm } from "@/components/submit-form";
+import { usePlaygroundAction } from "@/components/use-playground-action";
 import { Button, Input } from "@orbitid/ui";
 import { CopyButton } from "../copy-button";
 import { StatusChip } from "../status-chip";
 import type { ActionResult } from "@/lib/action-state";
-import {
-  clearReceivedEvents,
-  registerReceiver,
-  saveWebhookSecret,
-  sendTestEvent,
-} from "@/app/webhooks/actions";
-
-const INITIAL: ActionResult = { ok: false, message: "" };
+import { clearReceivedEvents, registerReceiver, saveWebhookSecret, sendTestEvent } from "@/lib/actions";
 
 function ActionFeedback({ state }: { state: ActionResult }) {
   if (!state.message) return null;
@@ -35,13 +29,21 @@ function ActionFeedback({ state }: { state: ActionResult }) {
 }
 
 export function WebhookControls({ endpointId }: { endpointId: string | null }) {
-  const [registerState, registerAction, registering] = React.useActionState(registerReceiver, INITIAL);
-  const [testState, testAction, testing] = React.useActionState(sendTestEvent, INITIAL);
-  const [secretState, secretAction, saving] = React.useActionState(saveWebhookSecret, INITIAL);
-  const [clearState, clearAction, clearing] = React.useActionState(clearReceivedEvents, INITIAL);
+  const [registerState, registerAction, registering] = usePlaygroundAction(registerReceiver, "/webhooks");
+  const [testState, testAction, testing] = usePlaygroundAction(sendTestEvent, "/webhooks");
+  const [secretState, secretAction, saving] = usePlaygroundAction(saveWebhookSecret, "/webhooks");
+  const form = useForm({
+    defaultValues: { secret: "" },
+    onSubmit: ({ value, formApi }) => secretAction(value, { onSuccess: () => formApi.reset() }),
+  });
+  const secret = useSelector(form.store, (state) => state.values.secret);
+  const [clearState, clearAction, clearing] = usePlaygroundAction(clearReceivedEvents, "/webhooks");
+
+  // Submitting needs the page's script, so nothing here can be used until it runs.
+  const hydrated = useHydrated();
 
   return (
-    <div className="space-y-6">
+    <fieldset disabled={!hydrated} className="min-w-0 space-y-6">
       <section aria-labelledby="register-title" className="border">
         <div className="border-b px-4 py-3">
           <h2 id="register-title" className="text-base">
@@ -52,12 +54,12 @@ export function WebhookControls({ endpointId }: { endpointId: string | null }) {
             endpoint, so register once per server restart.
           </p>
         </div>
-        <form action={registerAction} className="px-4 py-3">
-          <Button type="submit" size="sm" disabled={registering}>
+        <div className="px-4 py-3">
+          <Button type="button" onClick={() => registerAction(undefined)} size="sm" disabled={registering}>
             {registering ? "Registering" : "Register this site"}
           </Button>
           <ActionFeedback state={registerState} />
-        </form>
+        </div>
       </section>
 
       <section aria-labelledby="test-title" className="border">
@@ -69,15 +71,21 @@ export function WebhookControls({ endpointId }: { endpointId: string | null }) {
             The instance delivers a user.created event to the registered endpoint and records a delivery.
           </p>
         </div>
-        <form action={testAction} className="px-4 py-3">
-          <Button type="submit" variant="outline" size="sm" disabled={testing || !endpointId}>
+        <div className="px-4 py-3">
+          <Button
+            type="button"
+            onClick={() => testAction(undefined)}
+            variant="outline"
+            size="sm"
+            disabled={testing || !endpointId}
+          >
             {testing ? "Sending" : "Send test event"}
           </Button>
           {!endpointId ? (
             <p className="mt-2 text-xs text-muted-foreground">Register the receiver first so the instance has a URL.</p>
           ) : null}
           <ActionFeedback state={testState} />
-        </form>
+        </div>
       </section>
 
       <section aria-labelledby="secret-title" className="border">
@@ -90,13 +98,15 @@ export function WebhookControls({ endpointId }: { endpointId: string | null }) {
             value, then the endpoint registered above.
           </p>
         </div>
-        <form action={secretAction} className="space-y-2 px-4 py-3">
+        <form method="post" onSubmit={submitForm(form)} className="space-y-2 px-4 py-3">
           <label htmlFor="webhook-secret" className="text-xs font-medium">
             Endpoint secret
           </label>
           <Input
             id="webhook-secret"
             name="secret"
+            value={secret}
+            onChange={(event) => form.setFieldValue("secret", event.target.value)}
             type="password"
             autoComplete="off"
             placeholder="whsec_..."
@@ -116,13 +126,13 @@ export function WebhookControls({ endpointId }: { endpointId: string | null }) {
           </h2>
           <p className="text-xs text-muted-foreground">Empty the in-memory list without touching the instance.</p>
         </div>
-        <form action={clearAction} className="px-4 py-3">
-          <Button type="submit" size="sm" variant="outline" disabled={clearing}>
+        <div className="px-4 py-3">
+          <Button type="button" onClick={() => clearAction(undefined)} size="sm" variant="outline" disabled={clearing}>
             {clearing ? "Clearing" : "Clear received events"}
           </Button>
           <ActionFeedback state={clearState} />
-        </form>
+        </div>
       </section>
-    </div>
+    </fieldset>
   );
 }

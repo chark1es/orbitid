@@ -94,7 +94,7 @@ export class OrbitID extends OrbitIDNavigation {
       navigate: (url, navigateOptions) => this.navigate(url, navigateOptions),
     });
     this.tokenCache = new TokenCache({
-      issuer: this.fapi.baseUrl,
+      issuer: options.issuer ?? this.fapi.baseUrl,
       onToken: (info) => this.authCookies.handleToken(info),
     });
     this.tokenRefresh = new TokenRefresh({

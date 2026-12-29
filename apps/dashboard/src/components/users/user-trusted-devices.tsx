@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@orbitid/ui";
 import { LaptopMinimal } from "lucide-react";
 import { toast } from "sonner";
@@ -7,7 +7,7 @@ import { api, useApi } from "../../lib/api";
 import { errorMessage } from "../../lib/errors";
 import { formatDateTime, formatRelativeTime } from "../../lib/format";
 import { ConfirmDialog } from "../shared/confirm-dialog";
-import { DataTable, type DataTableColumn } from "../shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../shared/data-table";
 import { EmptyState } from "../shared/empty-state";
 import { Section } from "../shared/section";
 
@@ -36,11 +36,11 @@ export function UserTrustedDevices({ userId }: { userId: string }) {
     }
   }
 
-  const columns: DataTableColumn<TrustedDeviceJSON>[] = [
+  const columns = useMemo<DataTableColumn<TrustedDeviceJSON>[]>(() => [
     {
       id: "label",
       header: "Label",
-      cell: (device) => (
+      cell: ({ row: { original: device } }) => (
         <div className="min-w-0">
           <p className="truncate text-sm">{device.label || "Trusted browser"}</p>
           <code className="block max-w-[34ch] truncate font-data text-[0.6875rem] text-muted-foreground">
@@ -52,16 +52,15 @@ export function UserTrustedDevices({ userId }: { userId: string }) {
     {
       id: "ip",
       header: "IP address",
-      cell: (device) => (
+      cell: ({ row: { original: device } }) => (
         <span className="font-data text-xs text-muted-foreground">{device.ip_address || "Unknown IP"}</span>
       ),
     },
     {
       id: "last_used",
       header: "Last used",
-      headerClassName: "hidden md:table-cell",
-      className: "hidden md:table-cell",
-      cell: (device) =>
+      meta: { headerClassName: "hidden md:table-cell", className: "hidden md:table-cell" },
+      cell: ({ row: { original: device } }) =>
         device.last_used_at ? (
           <span className="text-xs text-muted-foreground" title={formatDateTime(device.last_used_at)}>
             {formatRelativeTime(device.last_used_at)}
@@ -73,22 +72,24 @@ export function UserTrustedDevices({ userId }: { userId: string }) {
     {
       id: "expires",
       header: "Expires",
-      cell: (device) => (
+      cell: ({ row: { original: device } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDateTime(device.expires_at)}</span>
       ),
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-10 text-right",
-      headerClassName: "w-10",
-      cell: (device) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-10 text-right", headerClassName: "w-10" },
+      cell: ({ row: { original: device } }) => (
         <Button size="xs" variant="outline" disabled={pending} onClick={() => setSelected(device)}>
           Revoke
         </Button>
       ),
     },
-  ];
+  ], [pending]);
+  const grid = useDataTable({
+    columns, rows, rowKey: (device) => device.id,
+  });
 
   return (
     <Section
@@ -97,9 +98,7 @@ export function UserTrustedDevices({ userId }: { userId: string }) {
       className="border-t-0 pt-0"
     >
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(device) => device.id}
+        table={grid}
         isLoading={devices.isLoading}
         error={devices.error}
         onRetry={() => void devices.refetch()}

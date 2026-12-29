@@ -1,5 +1,5 @@
+import { TestRouter } from "../../test/router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AuthProvider, RequireAuth, useAuth } from "../../lib/auth";
@@ -32,14 +32,14 @@ function renderMenu() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <TestRouter>
         <AuthProvider>
           <RequireAuth>
             <SessionState />
             <UserMenu />
           </RequireAuth>
         </AuthProvider>
-      </MemoryRouter>
+      </TestRouter>
     </QueryClientProvider>,
   );
 }

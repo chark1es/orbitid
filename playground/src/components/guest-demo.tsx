@@ -1,7 +1,7 @@
-"use client";
-
+import { useForm, useSelector } from "@tanstack/react-form";
+import { submitForm } from "@/components/submit-form";
 import * as React from "react";
-import Link from "next/link";
+import { Link } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { Button, Input } from "@orbitid/ui";
 import { useAuth, useOrbitID, useSignUp, useUser } from "@orbitid/react";
@@ -75,8 +75,16 @@ export function GuestDemo({ emailTransport }: Props) {
     error: null,
   });
   const [upgrade, setUpgrade] = React.useState<UpgradePhase>({ kind: "idle" });
-  const [email, setEmail] = React.useState("");
-  const [code, setCode] = React.useState("");
+  const emailForm = useForm({
+    defaultValues: { email: "" },
+    onSubmit: ({ value }) => sendCode(value.email),
+  });
+  const codeForm = useForm({
+    defaultValues: { code: "" },
+    onSubmit: ({ value }) => verifyCode(value.code),
+  });
+  const email = useSelector(emailForm.store, (state) => state.values.email);
+  const code = useSelector(codeForm.store, (state) => state.values.code);
   const [refreshing, setRefreshing] = React.useState(false);
 
   /** Reads the `anonymous` claim from a freshly minted token, so the page shows what the server signed. */
@@ -128,8 +136,7 @@ export function GuestDemo({ emailTransport }: Props) {
     }
   }
 
-  async function sendCode(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function sendCode(email: string) {
     if (!user) return;
     const address = email.trim();
     if (!address) {
@@ -141,14 +148,13 @@ export function GuestDemo({ emailTransport }: Props) {
       const created = (await user.createEmailAddress({ email: address })) as unknown as VerifiableEmail;
       await created.prepareVerification();
       setUpgrade({ kind: "code-sent", email: address });
-      setCode("");
+      codeForm.reset();
     } catch (error) {
       setUpgrade({ kind: "error", message: describeError(error) });
     }
   }
 
-  async function verifyCode(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function verifyCode(code: string) {
     if (!user) return;
     const address = upgrade.kind === "code-sent" ? upgrade.email : email.trim();
     const target = (user.emailAddresses ?? []).find((entry) => entry.emailAddress === address) as
@@ -297,12 +303,12 @@ export function GuestDemo({ emailTransport }: Props) {
         </div>
         {!isSignedIn ? (
           <p className="px-4 py-4 text-sm text-muted-foreground">
-            Create a guest above, or <Link href="/sign-in" className="underline underline-offset-4 hover:text-foreground">sign in</Link>{" "}
+            Create a guest above, or <Link to="/sign-in" className="underline underline-offset-4 hover:text-foreground">sign in</Link>{" "}
             to upgrade a real account.
           </p>
         ) : (
           <div className="space-y-4 px-4 py-4">
-            <form onSubmit={sendCode} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <form onSubmit={submitForm(emailForm)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
               <div className="flex-1">
                 <label htmlFor="guest-email" className="text-xs font-medium">
                   Email address
@@ -311,7 +317,7 @@ export function GuestDemo({ emailTransport }: Props) {
                   id="guest-email"
                   type="email"
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={(event) => emailForm.setFieldValue("email", event.target.value)}
                   className="mt-1 h-8"
                   placeholder="ada@example.com"
                   autoComplete="email"
@@ -323,7 +329,7 @@ export function GuestDemo({ emailTransport }: Props) {
             </form>
 
             {upgrade.kind === "code-sent" || upgrade.kind === "verifying" ? (
-              <form onSubmit={verifyCode} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              <form onSubmit={submitForm(codeForm)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
                 <div className="flex-1">
                   <label htmlFor="guest-code" className="text-xs font-medium">
                     Code sent to {upgrade.kind === "code-sent" ? upgrade.email : email}
@@ -331,7 +337,7 @@ export function GuestDemo({ emailTransport }: Props) {
                   <Input
                     id="guest-code"
                     value={code}
-                    onChange={(event) => setCode(event.target.value)}
+                    onChange={(event) => codeForm.setFieldValue("code", event.target.value)}
                     className="font-data mt-1 h-8"
                     placeholder="123456"
                     inputMode="numeric"
@@ -376,7 +382,7 @@ export function GuestDemo({ emailTransport }: Props) {
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button asChild variant="outline" size="sm">
-                  <Link href="/account">Open the account page</Link>
+                  <Link to="/account">Open the account page</Link>
                 </Button>
                 {user?.id ? <CopyButton value={user.id} label="Copy user ID" /> : null}
               </div>

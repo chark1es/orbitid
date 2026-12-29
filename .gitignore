@@ -8,3 +8,6 @@ coverage
 data/
 /target
 /target-*
+.output
+.nitro
+.tanstack

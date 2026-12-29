@@ -14,7 +14,7 @@ bun run --filter orbitid-playground dev`;
 
 const ENV_ROWS: Array<{ name: string; meaning: string }> = [
   {
-    name: "NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY",
+    name: "VITE_ORBITID_PUBLISHABLE_KEY",
     meaning: "Required. The pk_test value printed by the server. Its decoded host is the Frontend API.",
   },
   {
@@ -36,7 +36,8 @@ const ENV_ROWS: Array<{ name: string; meaning: string }> = [
  * boundary) and let a pathological suffix wrap anywhere, so a 375px screen never splits `is / set`.
  */
 function EnvName({ value }: { value: string }) {
-  const parts = value.split("_");
+  const [name = "", ...description] = value.split(" ");
+  const parts = name.split("_");
   return (
     <code className="font-data break-words [overflow-wrap:anywhere]">
       {parts.map((part, index) => (
@@ -50,6 +51,7 @@ function EnvName({ value }: { value: string }) {
           ) : null}
         </span>
       ))}
+      {description.length ? <><wbr /> {description.join(" ")}</> : null}
     </code>
   );
 }

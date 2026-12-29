@@ -309,4 +309,5 @@ active encrypted signing key from the throwaway database, decrypts it with the k
 
 - Browser sign-in and components: use `@orbitid/js` and `@orbitid/react`.
 - Next.js middleware and server components: use `@orbitid/nextjs`.
+- TanStack Start middleware, loaders and server functions: use `@orbitid/tanstack-start`.
 - OIDC/SAML flows: the server implements them; this SDK consumes the resulting session tokens.

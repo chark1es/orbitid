@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import { StatusChip, type StatusKind } from "./status-chip";
 import { SocialStartButton } from "./social-start";
@@ -78,7 +78,7 @@ function FeatureTable({ section }: { section: FeatureSection }) {
                   <SocialStartButton strategy={row.strategy} provider={row.label} />
                 ) : (
                   <Link
-                    href={row.tryHref}
+                    to={row.tryHref}
                     className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-foreground underline-offset-4 hover:underline"
                   >
                     Try it

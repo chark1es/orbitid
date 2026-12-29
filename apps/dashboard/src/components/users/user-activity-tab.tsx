@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import { ActivityBoard, Button } from "@orbitid/ui";
 import type { AuditLogJSON, SessionJSON, UserJSON } from "@orbitid/shared";
 import { useApi } from "../../lib/api";

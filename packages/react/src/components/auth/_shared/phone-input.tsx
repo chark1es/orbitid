@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, cn } from "@orbitid/ui";
+import { useAutofill } from "./auth-form";
 import { useComponentElements, usePortalClass } from "./appearance";
 import { useAuthRuntime } from "./w6";
 
@@ -75,6 +76,7 @@ export function PhoneInput({
     onChange(cleaned.length > 0 ? `${dial}${cleaned}` : "");
   };
 
+  const autofill = useAutofill((digits) => emit(country.dial, digits));
   return (
     <div className={cn("flex items-center gap-2", className)}>
       <Select
@@ -98,6 +100,7 @@ export function PhoneInput({
         </SelectContent>
       </Select>
       <Input
+        ref={autofill}
         id={inputId}
         name={name}
         type="tel"

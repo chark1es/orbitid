@@ -1,10 +1,9 @@
+import { TestRouter } from "../test/router";
+import { useLocation } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
-import App from "../App";
-import { AuthProvider } from "../lib/auth";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { getRouter } from "../router";
 import { formLink } from "./_login/account-sign-in";
 
 // The real `AccountSignIn` runs; only the SDK under it is stubbed. Each stub form follows its link to the other the way
@@ -115,35 +114,22 @@ function mockServer() {
 let here = { pathname: "", search: "", state: null as unknown };
 function LocationProbe() {
   const location = useLocation();
-  here = { pathname: location.pathname, search: location.search, state: location.state };
+  here = { pathname: location.pathname, search: location.searchStr, state: { from: location.state.from } };
   return null;
 }
 
 function renderLogin({ browser = false } = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const tree = (
-    <>
-      <LocationProbe />
-      <AuthProvider>
-        <App />
-      </AuthProvider>
-    </>
-  );
-  if (browser) window.history.replaceState({ usr: { from: "/users" }, key: "start", idx: 0 }, "", "/login");
   return render(
-    <QueryClientProvider client={client}>
-      {browser ? (
-        <BrowserRouter>{tree}</BrowserRouter>
-      ) : (
-        <MemoryRouter initialEntries={[{ pathname: "/login", state: { from: "/users" } }]}>{tree}</MemoryRouter>
-      )}
-    </QueryClientProvider>,
+    <TestRouter dashboard={getRouter} initialEntries={["/login"]} browser={browser} from="/users">
+      <LocationProbe />
+    </TestRouter>,
   );
 }
 
 afterEach(() => {
   sdk.signedIn = false;
   sdk.signUpSawSearch = [];
+  cleanup();
   window.history.replaceState(null, "", "/");
 });
 

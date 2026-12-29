@@ -12,26 +12,11 @@ import {
 } from "@orbitid/ui";
 import { ArrowDown, ArrowUp, ArrowUpDown, TriangleAlert } from "lucide-react";
 import { EmptyState } from "./empty-state";
+import type { RowData } from "@tanstack/react-table";
+import { renderCell, stackedCell, type DashboardTable } from "./table-model";
+import { TableRows, VIRTUAL_THRESHOLD } from "./table-rows";
 
-export interface DataTableColumn<T> {
-  id: string;
-  header: ReactNode;
-  cell: (row: T, index: number) => ReactNode;
-  className?: string;
-  headerClassName?: string;
-  /** Backend `order_by` field; enables the sort toggle. */
-  sortKey?: string;
-}
-
-/**
- * A page can hand a column a cell that is a `<TableCell>` (some tables share cell markup with their
- * desktop row). The stacked layout is not a table, so unwrap it into a `<div>` carrying the cell's
- * class names and children: a `<td>` inside a `<div>`/`<dd>` is invalid HTML and React warns about it.
- */
-export function stackedCell(node: ReactNode): ReactNode {
-  if (!isValidElement<{ children?: ReactNode; className?: string }>(node) || node.type !== TableCell) return node;
-  return <div className={cn("min-w-0", node.props.className)}>{node.props.children}</div>;
-}
+export { useDataTable, stackedCell, type DataTableColumn } from "./table-model";
 
 /** An empty list inside the table frame gets the compact measure: a table is not a whole page. */
 function tableEmpty(node: ReactNode): ReactNode {
@@ -39,27 +24,6 @@ function tableEmpty(node: ReactNode): ReactNode {
     return cloneElement(node, { variant: "compact" });
   }
   return node;
-}
-
-/**
- * Where a column goes in the stacked rows below 640px. The first content column is the primary
- * block, an `actions` column sits at its right edge, and every other column becomes a labelled
- * field. Column visibility classes (`hidden md:table-cell`) only apply to the real table; the
- * stacked layout always shows the field so nothing disappears on a phone.
- */
-function mobileRole<T>(column: DataTableColumn<T>, primaryId: string | undefined): "leading" | "primary" | "action" | "field" {
-  if (column.id === "select") return "leading";
-  if (column.id === "actions") return "action";
-  if (column.id === primaryId) return "primary";
-  return "field";
-}
-
-function fieldLabel<T>(column: DataTableColumn<T>): string {
-  return typeof column.header === "string" ? column.header : column.id;
-}
-
-function sortLabel<T>(column: DataTableColumn<T>): string {
-  return typeof column.header === "string" ? column.header : (column.sortKey ?? column.id);
 }
 
 /** Shared arrow for the table header and the compact stacked sort control. */
@@ -74,40 +38,35 @@ function SortIcon({ active, descending }: { active: boolean; descending?: boolea
  * off-screen. `onRowClick` is a mouse convenience; the row's own link carries the same destination
  * for the keyboard.
  */
-export function DataTable<T>({
-  columns,
-  rows,
-  rowKey,
+export function DataTable<T extends RowData>({
+  table,
+  virtualize,
   isLoading = false,
   error,
   onRetry,
   empty,
-  sortKey,
-  sortDescending,
-  onSort,
   onRowClick,
   loadingRows = 8,
   className,
 }: {
-  columns: DataTableColumn<T>[];
-  rows: T[];
-  rowKey: (row: T) => string;
+  table: DashboardTable<T>;
+  virtualize?: boolean;
   isLoading?: boolean;
   error?: unknown;
   onRetry?: () => void;
   empty?: ReactNode;
-  sortKey?: string;
-  sortDescending?: boolean;
-  onSort?: (key: string) => void;
   onRowClick?: (row: T) => void;
   loadingRows?: number;
   className?: string;
 }) {
   const stacked = useMediaQuery("(max-width: 639px)");
-  const columnCount = columns.length;
-  const primaryId = columns.find((column) => column.id !== "select" && column.id !== "actions")?.id;
-  const selectColumn = columns.find((column) => column.id === "select");
-  const sortableColumns = onSort ? columns.filter((column) => !!column.sortKey) : [];
+  const headers = table.getHeaderGroups()[0].headers;
+  const rows = table.getRowModel().rows;
+  const virtual = !!virtualize && rows.length > VIRTUAL_THRESHOLD && !error && !isLoading;
+  const columnCount = headers.length;
+  const primaryId = headers.find(({ column }) => column.id !== "select" && column.id !== "actions")?.column.id;
+  const selectColumn = headers.find(({ column }) => column.id === "select");
+  const sortableColumns = headers.filter(({ column }) => column.getCanSort());
 
   const frame = "overflow-hidden rounded-[4px] border border-border";
 
@@ -119,7 +78,7 @@ export function DataTable<T>({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-3 py-1.5">
             {selectColumn ? (
               <label className="flex items-center gap-2">
-                {selectColumn.header}
+                <table.FlexRender header={selectColumn} />
                 <span className="text-[0.6875rem] font-medium text-muted-foreground">
                   Select all
                 </span>
@@ -131,23 +90,26 @@ export function DataTable<T>({
                   Sort
                 </span>
                 <div role="group" aria-label="Sort columns" className="flex flex-wrap items-center gap-1">
-                  {sortableColumns.map((column) => {
-                    const active = column.sortKey === sortKey;
+                  {sortableColumns.map((header) => {
+                    const { column } = header;
+                    const active = !!column.getIsSorted();
+                    const sortDescending = column.getIsSorted() === "desc";
                     const direction = sortDescending ? "descending" : "ascending";
+                    const label = typeof column.columnDef.header === "string" ? column.columnDef.header : column.id;
                     return (
                       <button
                         key={column.id}
                         type="button"
-                        onClick={() => onSort?.(column.sortKey ?? "")}
+                        onClick={column.getToggleSortingHandler()}
                         aria-pressed={active}
                         aria-label={
                           active
-                            ? `Sort by ${sortLabel(column)}, sorted ${direction}`
-                            : `Sort by ${sortLabel(column)}`
+                            ? `Sort by ${label}, sorted ${direction}`
+                            : `Sort by ${label}`
                         }
                         className="inline-flex min-h-6 items-center gap-1 rounded-sm px-1 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none aria-pressed:text-foreground"
                       >
-                        {column.header}
+                        <table.FlexRender header={header} />
                         <SortIcon active={active} descending={sortDescending} />
                       </button>
                     );
@@ -184,63 +146,63 @@ export function DataTable<T>({
           <div data-slot="data-table-stack">{tableEmpty(empty) ?? <EmptyState variant="compact" title="Nothing here yet" />}</div>
         ) : (
           <ul data-slot="data-table-stack" className="divide-y divide-border">
-            {rows.map((row, index) => {
-              const grouped = columns.map((column) => ({
-                column,
-                role: mobileRole(column, primaryId),
-              }));
-              const leading = grouped.filter((entry) => entry.role === "leading");
-              const primary = grouped.filter((entry) => entry.role === "primary");
-              const fields = grouped.filter((entry) => entry.role === "field");
-              const actions = grouped.filter((entry) => entry.role === "action");
-              return (
-                <li
-                  key={rowKey(row)}
-                  className={cn("min-w-0 px-3 py-3", onRowClick && "cursor-pointer")}
-                  onClick={
-                    onRowClick
-                      ? (event) => {
-                          const target = event.target as HTMLElement | null;
-                          if (target?.closest("a,button,input,label,select,textarea")) return;
-                          onRowClick(row);
-                        }
-                      : undefined
-                  }
-                >
-                  <div className="flex items-start gap-2">
-                    {leading.map(({ column }) => (
-                      <div key={column.id} className="pt-0.5">
-                        {stackedCell(column.cell(row, index))}
-                      </div>
-                    ))}
-                    <div className="min-w-0 flex-1 space-y-1 break-words">
-                      {primary.map(({ column }) => (
-                        <div key={column.id}>{stackedCell(column.cell(row, index))}</div>
-                      ))}
-                    </div>
-                    {actions.map(({ column }) => (
-                      <div key={column.id} className="shrink-0">
-                        {stackedCell(column.cell(row, index))}
-                      </div>
-                    ))}
-                  </div>
-                  {fields.length > 0 ? (
-                    // One explicit minmax track: an implicit auto column is sized by its content, so a
-                    // 200-character value would make the whole card wider than the phone.
-                    <dl className="mt-2.5 grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-2">
-                      {fields.map(({ column }) => (
-                        <div key={column.id} className="flex min-w-0 items-baseline justify-between gap-4">
-                          <dt className="text-[0.6875rem] font-medium text-muted-foreground">
-                            {fieldLabel(column)}
-                          </dt>
-                          <dd className="min-w-0 overflow-hidden text-right break-words [&_.font-data]:break-all [&_span]:align-baseline">{stackedCell(column.cell(row, index))}</dd>
+            <TableRows rows={rows} virtual={virtual} stacked>
+              {(row, props) => {
+                const cells = row.getAllCells();
+                const leading = cells.filter(({ column }) => column.id === "select");
+                const primary = cells.filter(({ column }) => column.id === primaryId);
+                const fields = cells.filter(({ column }) => !["select", "actions", primaryId].includes(column.id));
+                const actions = cells.filter(({ column }) => column.id === "actions");
+                return (
+                  <li
+                    key={row.id}
+                    {...props}
+                    className={cn("min-w-0 px-3 py-3", onRowClick && "cursor-pointer")}
+                    onClick={
+                      onRowClick
+                        ? (event) => {
+                            const target = event.target as HTMLElement | null;
+                            if (target?.closest("a,button,input,label,select,textarea")) return;
+                            onRowClick(row.original);
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-start gap-2">
+                      {leading.map((cell) => (
+                        <div key={cell.id} className="pt-0.5">
+                          {stackedCell(renderCell(cell))}
                         </div>
                       ))}
-                    </dl>
-                  ) : null}
-                </li>
-              );
-            })}
+                      <div className="min-w-0 flex-1 space-y-1 break-words">
+                        {primary.map((cell) => (
+                          <div key={cell.id}>{stackedCell(renderCell(cell))}</div>
+                        ))}
+                      </div>
+                      {actions.map((cell) => (
+                        <div key={cell.id} className="shrink-0">
+                          {stackedCell(renderCell(cell))}
+                        </div>
+                      ))}
+                    </div>
+                    {fields.length > 0 ? (
+                      // One explicit minmax track: an implicit auto column is sized by its content, so a
+                      // 200-character value would make the whole card wider than the phone.
+                      <dl className="mt-2.5 grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-2">
+                        {fields.map((cell) => (
+                          <div key={cell.id} className="flex min-w-0 items-baseline justify-between gap-4">
+                            <dt className="text-[0.6875rem] font-medium text-muted-foreground">
+                              {typeof cell.column.columnDef.header === "string" ? cell.column.columnDef.header : cell.column.id}
+                            </dt>
+                            <dd className="min-w-0 overflow-hidden text-right break-words [&_.font-data]:break-all [&_span]:align-baseline">{stackedCell(renderCell(cell))}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : null}
+                  </li>
+                );
+              }}
+            </TableRows>
           </ul>
         )}
         {isLoading && rows.length > 0 ? (
@@ -254,32 +216,34 @@ export function DataTable<T>({
 
   return (
     <div className={cn(frame, className)} aria-busy={isLoading || undefined}>
-      <Table>
+      <Table aria-rowcount={virtual ? rows.length + 1 : undefined}>
         <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            {columns.map((column) => {
-              const active = !!column.sortKey && sortKey === column.sortKey;
+          <TableRow aria-rowindex={virtual ? 1 : undefined} className="hover:bg-transparent">
+            {headers.map((header) => {
+              const { column } = header;
+              const active = !!column.getIsSorted();
+              const sortDescending = column.getIsSorted() === "desc";
               return (
                 <TableHead
                   key={column.id}
-                  aria-sort={column.sortKey && onSort ? (active ? (sortDescending ? "descending" : "ascending") : "none") : undefined}
+                  aria-sort={column.getCanSort() ? (active ? (sortDescending ? "descending" : "ascending") : "none") : undefined}
                   className={cn(
                     "h-9 whitespace-nowrap text-[0.75rem] font-medium text-muted-foreground",
-                    column.headerClassName,
+                    column.columnDef.meta?.headerClassName,
                   )}
                 >
-                  {column.sortKey && onSort ? (
+                  {column.getCanSort() ? (
                     <button
                       type="button"
-                      onClick={() => onSort(column.sortKey ?? "")}
+                      onClick={column.getToggleSortingHandler()}
                       className="-ml-1 inline-flex items-center gap-1 rounded-sm px-1 py-0.5 leading-none control-optical transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                      aria-label={`Sort by ${sortLabel(column)}`}
+                      aria-label={`Sort by ${typeof column.columnDef.header === "string" ? column.columnDef.header : column.id}`}
                     >
-                      {column.header}
+                      <table.FlexRender header={header} />
                       <SortIcon active={active} descending={sortDescending} />
                     </button>
                   ) : (
-                    column.header
+                    <table.FlexRender header={header} />
                   )}
                 </TableHead>
               );
@@ -308,8 +272,8 @@ export function DataTable<T>({
           ) : isLoading ? (
             Array.from({ length: loadingRows }).map((_, index) => (
               <TableRow key={`loading-${index}`} className="hover:bg-transparent">
-                {columns.map((column) => (
-                  <TableCell key={column.id} className={cn("h-10 py-0", column.className)}>
+                {headers.map(({ column }) => (
+                  <TableCell key={column.id} className={cn("h-10 py-0", column.columnDef.meta?.className)}>
                     <div className="h-2.5 w-full max-w-32 animate-pulse rounded-sm bg-muted" />
                   </TableCell>
                 ))}
@@ -322,27 +286,30 @@ export function DataTable<T>({
               </TableCell>
             </TableRow>
           ) : (
-            rows.map((row, index) => (
-              <TableRow
-                key={rowKey(row)}
-                onClick={
-                  onRowClick
-                    ? (event) => {
-                        const target = event.target as HTMLElement | null;
-                        if (target?.closest("a,button,input,label,select,textarea")) return;
-                        onRowClick(row);
-                      }
-                    : undefined
-                }
-                className={cn(onRowClick && "cursor-pointer")}
-              >
-                {columns.map((column) => (
-                  <TableCell key={column.id} className={cn("h-10 py-0", column.className)}>
-                    {column.cell(row, index)}
-                  </TableCell>
-                ))}
-              </TableRow>
-            ))
+            <TableRows rows={rows} virtual={virtual}>
+              {(row, props) => (
+                <TableRow
+                  key={row.id}
+                  {...props}
+                  onClick={
+                    onRowClick
+                      ? (event) => {
+                          const target = event.target as HTMLElement | null;
+                          if (target?.closest("a,button,input,label,select,textarea")) return;
+                          onRowClick(row.original);
+                        }
+                      : undefined
+                  }
+                  className={cn(onRowClick && "cursor-pointer")}
+                >
+                  {row.getAllCells().map((cell) => (
+                    <TableCell key={cell.id} className={cn("h-10 py-0", cell.column.columnDef.meta?.className)}>
+                      {renderCell(cell)}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              )}
+            </TableRows>
           )}
         </TableBody>
       </Table>

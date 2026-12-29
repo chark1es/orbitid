@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useRecordForm } from "../lib/form";
+import { organizationsQuery } from "../lib/page-queries";
+import { useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { Link, useNavigate } from "react-router-dom";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Dialog,
@@ -18,15 +20,14 @@ import { OVERLAY_WIDTH } from "../components/shared/overlay-sizes";
 import { Building2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { OrganizationJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { deleteOrganization } from "../lib/organizations";
 import { errorMessage } from "../lib/errors";
 import { formatNumber } from "../lib/format";
-import { buildListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
-import { DataTable, type DataTableColumn } from "../components/shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../components/shared/data-table";
 import { TablePagination } from "../components/shared/table-pagination";
 import { EmptyState } from "../components/shared/empty-state";
 import { UserAvatar } from "../components/shared/user-avatar";
@@ -45,15 +46,16 @@ function slugify(value: string): string {
 function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState("");
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const defaults = { name: "", slug: "", slugTouched: false };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: ({ name }) => !name.trim(),
+    onSubmit: submit,
+  });
+  const { values: { name, slug, slugTouched }, pending, reset } = editor;
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setPending(true);
+  async function submit({ name, slug }: typeof defaults) {
     setError(null);
     try {
       const created = await api<OrganizationJSON>("POST", "/organizations", {
@@ -63,14 +65,10 @@ function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpe
       await queryClient.invalidateQueries({ queryKey: ["organizations"] });
       toast.success("Organization created");
       onOpenChange(false);
-      setName("");
-      setSlug("");
-      setSlugTouched(false);
-      if (created?.id) navigate(`/organizations/${created.id}`);
+      reset();
+      if (created?.id) void navigate({ to: "/organizations/$id", params: { id: created.id } });
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -83,15 +81,15 @@ function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpe
             Organizations group members, roles, invitations and domains.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={(event) => { event.preventDefault(); void editor.submit(); }} className="space-y-4">
           <div className="space-y-1.5">
             <Label htmlFor="org-name">Name</Label>
             <Input
               id="org-name"
               value={name}
               onChange={(event) => {
-                setName(event.target.value);
-                if (!slugTouched) setSlug(slugify(event.target.value));
+                editor.setFieldValue("name", event.target.value);
+                if (!slugTouched) editor.setFieldValue("slug", slugify(event.target.value));
               }}
               required
             />
@@ -102,8 +100,8 @@ function CreateOrganizationDialog({ open, onOpenChange }: { open: boolean; onOpe
               id="org-slug"
               value={slug}
               onChange={(event) => {
-                setSlugTouched(true);
-                setSlug(slugify(event.target.value));
+                editor.setFieldValue("slugTouched", true);
+                editor.setFieldValue("slug", slugify(event.target.value));
               }}
               placeholder="acme"
               className="font-data"
@@ -138,27 +136,19 @@ export default function OrganizationsPage() {
   const [deletePending, setDeletePending] = useState(false);
   const queryClient = useQueryClient();
 
-  const path = buildListPath("/organizations", {
-    limit: table.limit,
-    page: table.page,
-    query: table.query,
-    orderBy: table.orderBy,
-  });
-  const organizations = useApi<{ data: OrganizationJSON[]; total_count: number }>(["organizations", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const organizations = useQuery({ ...organizationsQuery(table), placeholderData: keepPreviousData });
   const rows = organizations.data?.data ?? [];
 
-  const columns: DataTableColumn<OrganizationJSON>[] = [
+  const columns = useMemo<DataTableColumn<OrganizationJSON>[]>(() => [
     {
       id: "name",
       header: "Organization",
-      cell: (org) => (
+      cell: ({ row: { original: org } }) => (
         <div className="flex items-center gap-2.5">
           <UserAvatar name={org.name} imageUrl={org.image_url} size="sm" />
           <div className="min-w-0">
             <Link
-              to={`/organizations/${org.id}`}
+              to="/organizations/$id" params={{ id: org.id }}
               title={org.name}
               className="block max-w-[34ch] truncate text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -174,33 +164,30 @@ export default function OrganizationsPage() {
     {
       id: "members",
       header: "Members",
-      cell: (org) => (
+      cell: ({ row: { original: org } }) => (
         <span className="font-data text-xs tabular-nums">{formatNumber(org.members_count ?? 0)}</span>
       ),
     },
     {
       id: "invitations",
       header: "Pending invitations",
-      cell: (org) => (
+      cell: ({ row: { original: org } }) => (
         <span className="font-data text-xs tabular-nums text-muted-foreground">
           {formatNumber(org.pending_invitations_count ?? 0)}
         </span>
       ),
     },
     {
-      id: "created",
+      accessorKey: "created_at",
       header: "Created",
-      sortKey: "created_at",
-      headerClassName: "hidden lg:table-cell",
-      className: "hidden lg:table-cell",
-      cell: (org) => <TimeAgo value={org.created_at} className="font-data text-xs text-muted-foreground" />,
+      meta: { headerClassName: "hidden lg:table-cell", className: "hidden lg:table-cell" },
+      cell: ({ row: { original: org } }) => <TimeAgo value={org.created_at} className="font-data text-xs text-muted-foreground" />,
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-9 text-right",
-      headerClassName: "w-9",
-      cell: (org) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-9 text-right", headerClassName: "w-9" },
+      cell: ({ row: { original: org } }) => (
         <Button
           size="icon-sm"
           variant="ghost"
@@ -214,7 +201,11 @@ export default function OrganizationsPage() {
         </Button>
       ),
     },
-  ];
+  ], []);
+  const grid = useDataTable({
+    columns, rows, rowKey: (org) => org.id,
+    controls: table, total: organizations.data?.total_count ?? 0,
+  });
 
   return (
     <PageLayout>
@@ -239,16 +230,11 @@ export default function OrganizationsPage() {
       </div>
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(org) => org.id}
+        table={grid}
         isLoading={organizations.isLoading}
         error={organizations.error}
         onRetry={() => void organizations.refetch()}
-        sortKey={table.sortKey}
-        sortDescending={table.sortDescending}
-        onSort={table.toggleSort}
-        onRowClick={(org) => navigate(`/organizations/${org.id}`)}
+        onRowClick={(org) => void navigate({ to: "/organizations/$id", params: { id: org.id } })}
         empty={
           <EmptyState
             icon={Building2}
@@ -273,14 +259,7 @@ export default function OrganizationsPage() {
         }
       />
 
-      <TablePagination
-        page={table.page}
-        limit={table.limit}
-        total={organizations.data?.total_count ?? 0}
-        onPageChange={table.setPage}
-        onLimitChange={table.setLimit}
-        disabled={organizations.isFetching}
-      />
+      <TablePagination table={grid} disabled={organizations.isFetching} />
 
       <CreateOrganizationDialog open={createOpen} onOpenChange={setCreateOpen} />
       <ConfirmDialog

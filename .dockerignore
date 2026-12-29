@@ -34,3 +34,6 @@ uploads
 **/*.log
 **/coverage
 .DS_Store
+**/.output
+**/.nitro
+**/.tanstack

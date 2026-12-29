@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Button, Input, Textarea } from "@orbitid/ui";
 import { CheckboxRow, DetailSheet, Field, ValidationSummary } from "../_config/ui";
 import type { RolesPermissionsController } from "./use-roles-permissions";
@@ -7,21 +6,15 @@ export function RoleSheet({ ctl }: { ctl: RolesPermissionsController }) {
   const {
     roleOpen,
     setRoleOpen,
-    roleForm,
-    setRoleForm,
-    roleSaving,
+    roleEditor,
     scope,
     prefix,
     roleGroups,
     roleErrors,
     keyError,
-    saveRole,
     togglePermission,
   } = ctl;
-  const [attempted, setAttempted] = useState(false);
-  useEffect(() => {
-    if (!roleOpen) setAttempted(false);
-  }, [roleOpen]);
+  const { values: roleForm, setFieldValue, pending: roleSaving, submit: saveRole, attempted } = roleEditor;
 
   return (
     <DetailSheet
@@ -35,10 +28,7 @@ export function RoleSheet({ ctl }: { ctl: RolesPermissionsController }) {
             Cancel
           </Button>
           <Button
-            onClick={() => {
-              setAttempted(true);
-              if (roleErrors.length === 0) void saveRole();
-            }}
+            onClick={() => void saveRole()}
             disabled={roleSaving}
           >
             {roleSaving ? "Saving…" : roleForm.id ? "Save changes" : "Create role"}
@@ -55,7 +45,8 @@ export function RoleSheet({ ctl }: { ctl: RolesPermissionsController }) {
               value={roleForm.organizationId === null ? "all" : roleForm.organizationId ?? ""}
               onChange={(event) => {
                 const organizationId = event.target.value === "all" ? null : event.target.value;
-                setRoleForm((current) => ({ ...current, organizationId, creatorEligible: false }));
+                setFieldValue("organizationId", organizationId);
+                setFieldValue("creatorEligible", false);
               }}
             >
               <option value="" disabled>Choose an organization</option>
@@ -70,38 +61,26 @@ export function RoleSheet({ ctl }: { ctl: RolesPermissionsController }) {
           </Field>
         ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Role key" htmlFor="role-key" required error={roleForm.key !== "org:" && keyError ? keyError : null}>
-            <Input
-              id="role-key"
-              value={roleForm.key}
-              disabled={Boolean(roleForm.id)}
-              onChange={(event) => setRoleForm((current) => ({ ...current, key: event.target.value }))}
-              placeholder={`${prefix}auditor`}
-              className="font-data text-xs"
-            />
-          </Field>
-          <Field label="Name" htmlFor="role-name" required>
-            <Input
-              id="role-name"
-              value={roleForm.name}
-              onChange={(event) => setRoleForm((current) => ({ ...current, name: event.target.value }))}
-              placeholder="Auditor"
-            />
-          </Field>
+          <roleEditor.AppField name="key">{(field) => (
+            <field.TextField label="Role key" id="role-key" required error={roleForm.key !== "org:" && keyError ? keyError : null} disabled={Boolean(roleForm.id)} placeholder={`${prefix}auditor`} className="font-data text-xs" />
+          )}</roleEditor.AppField>
+          <roleEditor.AppField name="name">{(field) => (
+            <field.TextField label="Name" id="role-name" required placeholder="Auditor" />
+          )}</roleEditor.AppField>
         </div>
         <Field label="Description" htmlFor="role-description">
           <Textarea
             id="role-description"
             rows={2}
             value={roleForm.description}
-            onChange={(event) => setRoleForm((current) => ({ ...current, description: event.target.value }))}
+            onChange={(event) => setFieldValue("description", event.target.value)}
           />
         </Field>
         {scope === "org" && roleForm.organizationId === null ? <CheckboxRow
           label="Creator eligible"
           description="Mark this role as suitable for organization creators. Choose the default in Organization settings."
           checked={roleForm.creatorEligible}
-          onCheckedChange={(creatorEligible) => setRoleForm((current) => ({ ...current, creatorEligible }))}
+          onCheckedChange={(creatorEligible) => setFieldValue("creatorEligible", creatorEligible)}
         /> : null}
         <Field label="Permissions" description="Choose the permissions this role grants.">
           <div className="max-h-72 space-y-3 overflow-y-auto border border-border p-3">
@@ -132,18 +111,12 @@ export function PermissionSheet({ ctl }: { ctl: RolesPermissionsController }) {
   const {
     permissionOpen,
     setPermissionOpen,
-    permissionForm,
-    setPermissionForm,
-    permissionSaving,
+    permissionEditor,
     prefix,
     permissionErrors,
     permissionError,
-    savePermission,
   } = ctl;
-  const [attempted, setAttempted] = useState(false);
-  useEffect(() => {
-    if (!permissionOpen) setAttempted(false);
-  }, [permissionOpen]);
+  const { values: permissionForm, setFieldValue, pending: permissionSaving, submit: savePermission, attempted } = permissionEditor;
 
   return (
     <DetailSheet
@@ -157,10 +130,7 @@ export function PermissionSheet({ ctl }: { ctl: RolesPermissionsController }) {
             Cancel
           </Button>
           <Button
-            onClick={() => {
-              setAttempted(true);
-              if (permissionErrors.length === 0) void savePermission();
-            }}
+            onClick={() => void savePermission()}
             disabled={permissionSaving}
           >
             {permissionSaving ? "Saving…" : permissionForm.id ? "Save changes" : "Create permission"}
@@ -179,25 +149,20 @@ export function PermissionSheet({ ctl }: { ctl: RolesPermissionsController }) {
             id="permission-key"
             value={permissionForm.key}
             disabled={Boolean(permissionForm.id)}
-            onChange={(event) => setPermissionForm((current) => ({ ...current, key: event.target.value }))}
+            onChange={(event) => setFieldValue("key", event.target.value)}
             placeholder={`${prefix}reports:export`}
             className="font-data text-xs"
           />
         </Field>
-        <Field label="Name" htmlFor="permission-name" required>
-          <Input
-            id="permission-name"
-            value={permissionForm.name}
-            onChange={(event) => setPermissionForm((current) => ({ ...current, name: event.target.value }))}
-            placeholder="Export reports"
-          />
-        </Field>
+        <permissionEditor.AppField name="name">{(field) => (
+          <field.TextField label="Name" id="permission-name" required placeholder="Export reports" />
+        )}</permissionEditor.AppField>
         <Field label="Description" htmlFor="permission-description">
           <Textarea
             id="permission-description"
             rows={2}
             value={permissionForm.description}
-            onChange={(event) => setPermissionForm((current) => ({ ...current, description: event.target.value }))}
+            onChange={(event) => setFieldValue("description", event.target.value)}
           />
         </Field>
         <ValidationSummary errors={attempted ? permissionErrors : []} title="Fix these before saving" />

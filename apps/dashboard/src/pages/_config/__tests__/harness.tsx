@@ -1,7 +1,7 @@
+import { TestRouter } from "../../../test/router";
 import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import { defaultInstanceSettings, type InstanceSettings } from "@orbitid/shared";
 import { AuthProvider } from "../../../lib/auth";
@@ -98,12 +98,12 @@ export function pendingApi(): void {
   vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise<Response>(() => {}));
 }
 
-export function renderPage(ui: ReactElement, initialEntries: string[] = ["/"]) {
+export function renderPage(ui: ReactElement, initialEntries: string[] = ["/"], detail = false) {
   sessionStorage.setItem("orbitid.apiUrl", "http://localhost:4000");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={initialEntries}>{ui}</MemoryRouter>
+      <TestRouter detail={detail} initialEntries={initialEntries}>{ui}</TestRouter>
     </QueryClientProvider>,
   );
 }
@@ -114,9 +114,9 @@ export function renderAuthedPage(ui: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
+      <TestRouter>
         <AuthProvider>{ui}</AuthProvider>
-      </MemoryRouter>
+      </TestRouter>
     </QueryClientProvider>,
   );
 }

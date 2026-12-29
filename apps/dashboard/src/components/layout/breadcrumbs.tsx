@@ -1,4 +1,4 @@
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation } from "@tanstack/react-router";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -8,7 +8,7 @@ import {
   BreadcrumbSeparator,
 } from "@orbitid/ui";
 import { shortId, useRegisteredBreadcrumbLabel } from "./breadcrumb-label";
-import { ROUTE_LABELS, SETTINGS_LABELS } from "./nav";
+import { ALL_NAV_ITEMS, ROUTE_LABELS, SETTINGS_LABELS } from "./nav";
 
 function isIdSegment(segment: string): boolean {
   return segment.includes("_") || segment.length > 24 || /^[a-z]+_[A-Za-z0-9]/.test(segment);
@@ -26,6 +26,7 @@ function labelFor(segment: string, parent: string | undefined): string {
 
 export function Breadcrumbs() {
   const { pathname } = useLocation();
+  const registered = useRegisteredBreadcrumbLabel(pathname);
   const segments = pathname.split("/").filter(Boolean);
 
   if (segments.length === 0) {
@@ -40,7 +41,6 @@ export function Breadcrumbs() {
     );
   }
 
-  const registered = useRegisteredBreadcrumbLabel(pathname);
   const lastSegment = segments[segments.length - 1] ?? "";
   // A detail route carries an id in the URL. While its record loads the crumb shows a short id; once
   // the page registers the record's display name that name wins, also for long ids that look like slugs.
@@ -48,7 +48,7 @@ export function Breadcrumbs() {
 
   const crumbs = segments.map((segment, index) => ({
     label: index === segments.length - 1 ? lastLabel : labelFor(segment, segments[index - 1]),
-    href: `/${segments.slice(0, index + 1).join("/")}`,
+    path: segments.slice(0, index + 1).join("/"),
   }));
 
   return (
@@ -63,9 +63,10 @@ export function Breadcrumbs() {
         </BreadcrumbItem>
         <BreadcrumbSeparator className="hidden lg:block" />
         {crumbs.map((crumb, index) => {
+          const parent = ALL_NAV_ITEMS.find((item) => item.href.slice(1) === crumb.path);
           const isLast = index === crumbs.length - 1;
           return (
-            <span key={crumb.href} className={isLast ? "flex min-w-0 flex-1 items-center gap-1.5" : "flex shrink-0 items-center gap-1.5"}>
+            <span key={crumb.path} className={isLast ? "flex min-w-0 flex-1 items-center gap-1.5" : "flex shrink-0 items-center gap-1.5"}>
               <BreadcrumbItem
                 className={isLast ? "block min-w-0 flex-1 truncate" : "hidden shrink-0 md:inline-flex"}
               >
@@ -76,7 +77,11 @@ export function Breadcrumbs() {
                   <BreadcrumbPage className="block max-w-[32ch] truncate font-medium">{crumb.label}</BreadcrumbPage>
                 ) : (
                   <BreadcrumbLink asChild>
-                    <Link to={crumb.href}>{crumb.label}</Link>
+                    {parent ? (
+                      <Link to={parent.href}>{crumb.label}</Link>
+                    ) : (
+                      <Link to="/$" params={{ _splat: crumb.path }}>{crumb.label}</Link>
+                    )}
                   </BreadcrumbLink>
                 )}
               </BreadcrumbItem>

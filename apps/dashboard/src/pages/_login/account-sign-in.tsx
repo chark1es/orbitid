@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { parseSearch } from "../../lib/search";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { OrbitID } from "@orbitid/js";
 import {
   OAuthConsent,
@@ -153,14 +154,16 @@ export default function AccountSignIn({
     (to, options) => {
       const link = formLink(to);
       if (!link) {
-        navigate(to, options);
+        void navigate({ href: to, ...options });
         return;
       }
       const { location: here, onFormChange: report } = latest.current;
       // The sign-up form reads what it carries over from the address bar when it mounts, so set that first. Same
       // page, same history entry, and the state that says where to go after signing in is kept.
-      if (here.search !== link.search) {
-        navigate({ pathname: here.pathname, search: link.search, hash: here.hash }, { replace: true, state: here.state });
+      if (here.searchStr !== link.search) {
+        void navigate({ to: ".", search: parseSearch(link.search), hash: true, replace: true, state: true })
+          .then(() => report?.(link.form));
+        return;
       }
       report?.(link.form);
     },

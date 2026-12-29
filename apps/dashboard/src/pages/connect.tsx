@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { Link } from "react-router-dom";
+import { Link } from "@tanstack/react-router";
 import type { EnvironmentJSON, InstanceSettings } from "@orbitid/shared";
 import {
   Button,

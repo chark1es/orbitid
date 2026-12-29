@@ -124,10 +124,7 @@ export interface HandledOrbitError {
   globalError: string | null;
 }
 
-/**
- * Wire an API failure into a react-hook-form form: field errors go to `setFieldErrors`,
- * everything else to `setGlobalError`.
- */
+/** Send field errors to `setFieldErrors` and everything else to `setGlobalError`. */
 export function handleOrbitError(
   error: unknown,
   setFieldErrors?: SetFieldErrors,

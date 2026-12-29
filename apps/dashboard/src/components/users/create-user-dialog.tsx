@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useRecordForm } from "../../lib/form";
+import { useEffect, useState } from "react";
 import {
   Button,
   Dialog,
@@ -29,16 +30,32 @@ import {
 import { JsonEditor } from "../shared/json-editor";
 
 export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const [form, setForm] = useState<CreateUserForm>(emptyCreateUserForm);
   const [error, setError] = useState<string | null>(null);
   const mutation = useApiMutation("POST", "/users", { invalidate: [["users"], ["stats"]] });
   const instance = useInstance();
   const required = requiredUserFields(instance.data);
-  const [attempted, setAttempted] = useState(false);
-  const missing = missingRequiredFields(
-    { email: form.email, phone: form.phone, username: form.username, firstName: form.firstName, lastName: form.lastName },
-    required,
-  );
+  const editor = useRecordForm({
+    defaultValues: emptyCreateUserForm(),
+    validate,
+    onInvalid: setError,
+    onSubmit: async (value) => {
+      setError(null);
+      try {
+        await mutation.mutateAsync(buildCreateUserPayload(value));
+        close(false);
+      } catch (cause) {
+        setError(errorMessage(cause));
+      }
+    },
+  });
+  const { values: form, attempted, reset } = editor;
+  useEffect(() => {
+    if (open) {
+      reset();
+      setError(null);
+    }
+  }, [open, reset]);
+  const missing = missingRequiredFields(form, required);
   const isMissing = (field: RequiredUserField) => attempted && missing.includes(field);
   const requiredMark = (field: RequiredUserField) =>
     required.has(field) ? <span className="text-muted-foreground"> (required)</span> : null;
@@ -47,46 +64,27 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
     "aria-invalid": isMissing(field) || undefined,
   });
 
-  const set = <K extends keyof CreateUserForm>(key: K) => (value: CreateUserForm[K]) =>
-    setForm((current) => ({ ...current, [key]: value }));
-
   const metadataInvalid = [form.publicMetadata, form.privateMetadata, form.unsafeMetadata].some(
     (text) => text.trim() !== "" && !parseJsonObject(text).ok,
   );
 
   function close(next: boolean) {
     if (!next) {
-      setForm(emptyCreateUserForm());
+      reset();
       setError(null);
-      setAttempted(false);
     }
     onOpenChange(next);
   }
 
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setError(null);
-    setAttempted(true);
-    if (!instance.data) { setError("Load the instance settings before creating a user."); return; }
+  function validate(value: CreateUserForm) {
+    if (!instance.data) return "Load the instance settings before creating a user.";
+    const missing = missingRequiredFields(value, required);
     if (missing.length > 0) {
-      setError(`${missing.map((field) => REQUIRED_FIELD_LABELS[field]).join(", ")} ${missing.length === 1 ? "is" : "are"} required by this instance's settings.`);
-      return;
+      return `${missing.map((field) => REQUIRED_FIELD_LABELS[field]).join(", ")} ${missing.length === 1 ? "is" : "are"} required by this instance's settings.`;
     }
-    if (!form.email.trim() && !form.phone.trim() && !form.username.trim()) {
-      setError("Provide at least one identifier: email, phone number or username.");
-      return;
+    if (!value.email.trim() && !value.phone.trim() && !value.username.trim()) {
+      return "Provide at least one identifier: email, phone number or username.";
     }
-    let payload;
-    try {
-      payload = buildCreateUserPayload(form);
-    } catch (cause) {
-      setError(errorMessage(cause));
-      return;
-    }
-    mutation.mutate(payload, {
-      onSuccess: () => close(false),
-      onError: (cause) => setError(errorMessage(cause)),
-    });
   }
 
   return (
@@ -98,7 +96,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
             Creates a user through the Backend API. Passwords are checked against the instance policy unless skipped.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={onSubmit} className="space-y-5">
+        <form onSubmit={(event) => { event.preventDefault(); void editor.submit(); }} className="space-y-5">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="create-email">Email address{requiredMark("email")}</Label>
@@ -106,7 +104,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
                 id="create-email"
                 type="email"
                 value={form.email}
-                onChange={(event) => set("email")(event.target.value)}
+                onChange={(event) => editor.setFieldValue("email", event.target.value)}
                 placeholder="ada@example.com"
                 autoComplete="off"
                 {...missingProps("email")}
@@ -117,7 +115,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
               <Input
                 id="create-phone"
                 value={form.phone}
-                onChange={(event) => set("phone")(event.target.value)}
+                onChange={(event) => editor.setFieldValue("phone", event.target.value)}
                 placeholder="+15551234567"
                 autoComplete="off"
                 {...missingProps("phone")}
@@ -128,7 +126,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
               <Input
                 id="create-username"
                 value={form.username}
-                onChange={(event) => set("username")(event.target.value)}
+                onChange={(event) => editor.setFieldValue("username", event.target.value)}
                 autoComplete="off"
                 {...missingProps("username")}
               />
@@ -139,24 +137,24 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
                 id="create-password"
                 type="password"
                 value={form.password}
-                onChange={(event) => set("password")(event.target.value)}
+                onChange={(event) => editor.setFieldValue("password", event.target.value)}
                 autoComplete="new-password"
               />
             </div>
             <div className="space-y-2">
               <Label htmlFor="create-first-name">First name{requiredMark("firstName")}</Label>
-              <Input id="create-first-name" value={form.firstName} onChange={(event) => set("firstName")(event.target.value)} {...missingProps("firstName")} />
+              <Input id="create-first-name" value={form.firstName} onChange={(event) => editor.setFieldValue("firstName", event.target.value)} {...missingProps("firstName")} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="create-last-name">Last name{requiredMark("lastName")}</Label>
-              <Input id="create-last-name" value={form.lastName} onChange={(event) => set("lastName")(event.target.value)} {...missingProps("lastName")} />
+              <Input id="create-last-name" value={form.lastName} onChange={(event) => editor.setFieldValue("lastName", event.target.value)} {...missingProps("lastName")} />
             </div>
             <div className="space-y-2 sm:col-span-2">
               <Label htmlFor="create-external-id">External ID</Label>
               <Input
                 id="create-external-id"
                 value={form.externalId}
-                onChange={(event) => set("externalId")(event.target.value)}
+                onChange={(event) => editor.setFieldValue("externalId", event.target.value)}
                 placeholder="Your system's user id"
                 autoComplete="off"
               />
@@ -168,7 +166,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
               <Label htmlFor="create-skip-checks">Skip password checks</Label>
               <p className="text-xs text-muted-foreground">Bypass length, complexity and pwned-password validation.</p>
             </div>
-            <Switch id="create-skip-checks" checked={form.skipPasswordChecks} onCheckedChange={set("skipPasswordChecks")} />
+            <Switch id="create-skip-checks" checked={form.skipPasswordChecks} onCheckedChange={(value) => editor.setFieldValue("skipPasswordChecks", value)} />
           </div>
 
           <div className="border-t border-border" />
@@ -179,7 +177,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
               label="Public metadata"
               description="Readable from the Frontend API and included in the session token."
               value={form.publicMetadata}
-              onChange={set("publicMetadata")}
+              onChange={(value) => editor.setFieldValue("publicMetadata", value)}
               rows={4}
             />
             <JsonEditor
@@ -187,7 +185,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
               label="Private metadata"
               description="Backend API only."
               value={form.privateMetadata}
-              onChange={set("privateMetadata")}
+              onChange={(value) => editor.setFieldValue("privateMetadata", value)}
               rows={4}
             />
             <JsonEditor
@@ -195,7 +193,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
               label="Unsafe metadata"
               description="Writable by the user from the client SDK."
               value={form.unsafeMetadata}
-              onChange={set("unsafeMetadata")}
+              onChange={(value) => editor.setFieldValue("unsafeMetadata", value)}
               rows={4}
             />
           </div>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SocialProviderConfig } from "@orbitid/shared";
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Textarea } from "@orbitid/ui";
-import { toast } from "sonner";
+import { useForm, useSelector } from "@tanstack/react-form";
 import { api } from "../../lib/api";
 import { errorMessage, listToText, providerLabel, secretInputValue, secretIsConfigured, textToList } from "../_config/settings";
 import {
@@ -28,43 +28,23 @@ interface PreviewResult {
   errors: string[];
 }
 
-function ScopesInput({ value, onChange }: { value: string[]; onChange: (scopes: string[]) => void }) {
-  const [text, setText] = useState(() => listToText(value));
-  useEffect(() => {
-    if (textToList(text).join("\u0000") !== value.join("\u0000")) setText(listToText(value));
-    // Resync only on external changes (save or discard) so typing is preserved.
-  }, [value.join("\u0000")]);
+function ScopesInput({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   return (
     <Input
-      value={text}
-      onChange={(event) => {
-        setText(event.target.value);
-        onChange(textToList(event.target.value));
-      }}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
       placeholder="openid, email, profile"
       className="font-data text-xs"
     />
   );
 }
 
-function TestPanel({ config }: { config: SocialProviderConfig }) {
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<PreviewResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const run = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setResult(await api<PreviewResult>("POST", "/instance/social/test", previewBody(config)));
-    } catch (caught) {
-      setResult(null);
-      setError(errorMessage(caught));
-    } finally {
-      setBusy(false);
-    }
-  };
-
+function TestPanel({ busy, result, error, run }: {
+  busy: boolean;
+  result: PreviewResult | null;
+  error: string | null;
+  run: () => void;
+}) {
   return (
     <div className="space-y-3 border-y border-border py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -72,7 +52,7 @@ function TestPanel({ config }: { config: SocialProviderConfig }) {
           <p className="text-sm font-medium">Test connection</p>
           <p className="text-xs text-muted-foreground">Checks the discovery document or the endpoints you entered. Nothing is saved.</p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => void run()} disabled={busy}>
+        <Button variant="outline" size="sm" onClick={run} disabled={busy}>
           {busy ? "Checking…" : "Test connection"}
         </Button>
       </div>
@@ -133,18 +113,46 @@ export function ProviderSheet({
   const custom = providerKey.startsWith("custom_");
   const protocol = protocolOf(config);
   const usesManual = Boolean(config.authorizationUrl?.trim() || config.tokenUrl?.trim()) && !config.discoveryUrl?.trim();
-  const [source, setSource] = useState<"discovery" | "manual">(usesManual ? "manual" : "discovery");
-  const [draftKey, setDraftKey] = useState(providerKey);
+  const [result, setResult] = useState<PreviewResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => setDraftKey(providerKey), [providerKey]);
-  useEffect(() => setSource(usesManual ? "manual" : "discovery"), [usesManual, providerKey]);
+  // Edits go straight to the page form. Only the endpoint mode and unparsed scopes
+  // belong to the sheet, whose sole submit action tests the current endpoints.
+  const form = useForm({
+    defaultValues: {
+      source: usesManual ? "manual" : "discovery",
+      scopes: listToText(config.scopes),
+    },
+    onSubmit: async () => {
+      setError(null);
+      try {
+        setResult(await api<PreviewResult>("POST", "/instance/social/test", previewBody(config)));
+      } catch (caught) {
+        setResult(null);
+        setError(errorMessage(caught));
+      }
+    },
+  });
+  const source = useSelector(form.store, (state) => state.values.source);
+  const busy = useSelector(form.store, (state) => state.isSubmitting);
+
+  useEffect(() => {
+    const next = usesManual ? "manual" : "discovery";
+    if (form.getFieldValue("source") !== next) form.setFieldValue("source", next);
+  }, [form, usesManual, providerKey]);
+
+  useEffect(() => {
+    // Keep separators while typing. A save or discard can replace the parsed list.
+    if (textToList(form.getFieldValue("scopes")).join("\u0000") !== config.scopes.join("\u0000")) {
+      form.setFieldValue("scopes", listToText(config.scopes), { dontRunListeners: true });
+    }
+  }, [form, config.scopes]);
 
   const apple = providerKey === "apple";
-  const appleKey = apple && Boolean(config.appleTeamId?.trim() || config.appleKeyId?.trim() || secretIsConfigured(config.applePrivateKey));
   const errors = customProviderErrors(providerKey, { ...config, enabled: true });
 
   const switchSource = (next: "discovery" | "manual") => {
-    setSource(next);
+    form.setFieldValue("source", next);
     if (next === "discovery") onChange({ authorizationUrl: "", tokenUrl: "", userinfoUrl: "", jwksUrl: "", issuer: "" });
     else onChange({ discoveryUrl: "" });
   };
@@ -195,7 +203,7 @@ export function ProviderSheet({
             />
           </Field>
           <Field label="Provider key" htmlFor={`${providerKey}-key`} description={custom ? "Fixed once created: it is part of the strategy and callback URL." : undefined}>
-            <Input id={`${providerKey}-key`} value={draftKey} disabled className="font-data text-xs" onChange={(event) => setDraftKey(event.target.value)} />
+            <Input id={`${providerKey}-key`} value={providerKey} disabled className="font-data text-xs" />
           </Field>
         </div>
 
@@ -369,9 +377,13 @@ export function ProviderSheet({
           </>
         ) : null}
 
-        <Field label="Scopes" description="Comma-separated OAuth scopes requested from the provider.">
-          <ScopesInput value={config.scopes} onChange={(scopes) => onChange({ scopes })} />
-        </Field>
+        <form.Field name="scopes" listeners={{ onChange: ({ value }) => onChange({ scopes: textToList(value) }) }}>
+          {(field) => (
+            <Field label="Scopes" description="Comma-separated OAuth scopes requested from the provider.">
+              <ScopesInput value={field.state.value} onChange={field.handleChange} />
+            </Field>
+          )}
+        </form.Field>
 
         <div className="flex items-center justify-between gap-4 border-y border-border py-2">
           <div className="min-w-0">
@@ -381,7 +393,14 @@ export function ProviderSheet({
           <CopyButton value={callbackUrl} size="sm" variant="outline" label="Copy" />
         </div>
 
-        {custom ? <TestPanel config={config} /> : null}
+        {custom ? (
+          <TestPanel
+            busy={busy}
+            result={result}
+            error={error}
+            run={() => { if (!form.state.isSubmitting) void form.handleSubmit(); }}
+          />
+        ) : null}
 
         <CheckboxRow
           label="Authenticatable at sign-in"

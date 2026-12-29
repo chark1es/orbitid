@@ -1,6 +1,9 @@
-import { useState } from "react";
+import { useRecordForm } from "../lib/form";
+import { statusFilters } from "../lib/table-search";
+import { invitationsQuery } from "../lib/page-queries";
+import { useMemo, useState } from "react";
 import { Page as PageLayout } from "../components/shared/page";
-import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Dialog,
@@ -24,14 +27,13 @@ import { OVERLAY_WIDTH } from "../components/shared/overlay-sizes";
 import { Ban, MailPlus } from "lucide-react";
 import { toast } from "sonner";
 import type { InvitationJSON } from "@orbitid/shared";
-import { api, useApi } from "../lib/api";
+import { api } from "../lib/api";
 import { errorMessage } from "../lib/errors";
 import { formatDate } from "../lib/format";
-import { buildListPath } from "../lib/query";
 import { useTableState } from "../lib/use-table-state";
 import { useUrlSyncedInput } from "../lib/hooks";
 import { PageHeader } from "../components/shared/page-header";
-import { DataTable, type DataTableColumn } from "../components/shared/data-table";
+import { DataTable, useDataTable, type DataTableColumn } from "../components/shared/data-table";
 import { TablePagination } from "../components/shared/table-pagination";
 import { EmptyState } from "../components/shared/empty-state";
 import { StatusBadge } from "../components/shared/status-badge";
@@ -48,17 +50,19 @@ function parseEmails(text: string): string[] {
 
 function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient();
-  const [mode, setMode] = useState<"single" | "bulk">("single");
-  const [email, setEmail] = useState("");
-  const [emails, setEmails] = useState("");
-  const [expiresInDays, setExpiresInDays] = useState("30");
-  const [notify, setNotify] = useState(true);
-  const [pending, setPending] = useState(false);
+  const defaults = { mode: "single" as "single" | "bulk", email: "", emails: "", expiresInDays: "30", notify: true };
+  const validInvitation = ({ mode, email, emails }: typeof defaults) =>
+    mode === "single" ? !!email.trim() : parseEmails(emails).length > 0;
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: (values) => !validInvitation(values),
+    onSubmit: submit,
+  });
+  const { values: { mode, email, emails, expiresInDays, notify }, pending } = editor;
   const [error, setError] = useState<string | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
 
-  async function submit() {
-    setPending(true);
+  async function submit({ mode, email, emails, expiresInDays, notify }: typeof defaults) {
     setError(null);
     const days = Number(expiresInDays) || undefined;
     try {
@@ -81,16 +85,15 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
       }
       await queryClient.invalidateQueries({ queryKey: ["invitations"] });
       onOpenChange(false);
-      setEmail("");
-      setEmails("");
+      // The mode, expiry and email choice carry over to the next invitation.
+      editor.setFieldValue("email", "");
+      editor.setFieldValue("emails", "");
     } catch (cause) {
       setError(errorMessage(cause));
-    } finally {
-      setPending(false);
     }
   }
 
-  const valid = mode === "single" ? !!email.trim() : parseEmails(emails).length > 0;
+  const valid = validInvitation(editor.values);
 
   return (
     <>
@@ -106,7 +109,7 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
           <div className="space-y-4">
             <div className="space-y-1.5">
               <Label>Mode</Label>
-              <Select value={mode} onValueChange={(value) => setMode(value as "single" | "bulk")}>
+              <Select value={mode} onValueChange={(value) => editor.setFieldValue("mode", value as "single" | "bulk")}>
                 <SelectTrigger aria-label="Invitation mode">
                   <SelectValue />
                 </SelectTrigger>
@@ -123,7 +126,7 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
                   id="invitation-email"
                   type="email"
                   value={email}
-                  onChange={(event) => setEmail(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("email", event.target.value)}
                   placeholder="new-user@example.com"
                 />
               </div>
@@ -133,7 +136,7 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
                 <Textarea
                   id="invitation-emails"
                   value={emails}
-                  onChange={(event) => setEmails(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("emails", event.target.value)}
                   rows={5}
                   placeholder={"one@example.com\ntwo@example.com"}
                   className="font-data text-xs leading-6"
@@ -151,13 +154,13 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
                   type="number"
                   min={1}
                   value={expiresInDays}
-                  onChange={(event) => setExpiresInDays(event.target.value)}
+                  onChange={(event) => editor.setFieldValue("expiresInDays", event.target.value)}
                   className="font-data"
                 />
               </div>
               <div className="flex items-center justify-between gap-3 sm:pt-6">
                 <Label htmlFor="invitation-notify">Send email</Label>
-                <Switch id="invitation-notify" checked={notify} onCheckedChange={setNotify} />
+                <Switch id="invitation-notify" checked={notify} onCheckedChange={(next) => editor.setFieldValue("notify", next)} />
               </div>
             </div>
             {error ? (
@@ -170,7 +173,7 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button onClick={() => void submit()} disabled={!valid || pending}>
+            <Button onClick={() => void editor.submit()} disabled={!valid || pending}>
               <MailPlus aria-hidden /> Create {mode === "bulk" ? "invitations" : "invitation"}
             </Button>
           </DialogFooter>
@@ -190,23 +193,14 @@ function CreateInvitationsDialog({ open, onOpenChange }: { open: boolean; onOpen
 }
 
 export default function InvitationsPage() {
-  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: ["status"] });
+  const table = useTableState({ limit: 20, orderBy: "-created_at", filterKeys: statusFilters });
   const [search, setSearch] = useUrlSyncedInput(table.query, table.setQuery, 300);
   const [createOpen, setCreateOpen] = useState(false);
   const [revoking, setRevoking] = useState<InvitationJSON | null>(null);
   const [pending, setPending] = useState(false);
 
   const status = table.filter("status") || "all";
-  const path = buildListPath("/invitations", {
-    limit: table.limit,
-    page: table.page,
-    query: table.query,
-    orderBy: table.orderBy,
-    extra: { status: status === "all" ? undefined : status },
-  });
-  const invitations = useApi<{ data: InvitationJSON[]; total_count: number }>(["invitations", path], path, {
-    placeholderData: keepPreviousData,
-  });
+  const invitations = useQuery({ ...invitationsQuery(table), placeholderData: keepPreviousData });
   const rows = invitations.data?.data ?? [];
 
   async function revoke() {
@@ -224,11 +218,11 @@ export default function InvitationsPage() {
     }
   }
 
-  const columns: DataTableColumn<InvitationJSON>[] = [
+  const columns = useMemo<DataTableColumn<InvitationJSON>[]>(() => [
     {
       id: "email",
       header: "Email",
-      cell: (invitation) => (
+      cell: ({ row: { original: invitation } }) => (
         <span className="block max-w-[36ch] truncate text-[0.8125rem]" title={invitation.email_address}>
           {invitation.email_address}
         </span>
@@ -237,28 +231,27 @@ export default function InvitationsPage() {
     {
       id: "status",
       header: "Status",
-      cell: (invitation) => <StatusBadge status={invitation.status} />,
+      cell: ({ row: { original: invitation } }) => <StatusBadge status={invitation.status} />,
     },
     {
-      id: "created",
+      accessorKey: "created_at",
       header: "Created",
-      sortKey: "created_at",
-      cell: (invitation) => (
+      cell: ({ row: { original: invitation } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(invitation.created_at)}</span>
       ),
     },
     {
       id: "expires",
       header: "Expires",
-      cell: (invitation) => (
+      cell: ({ row: { original: invitation } }) => (
         <span className="font-data text-xs text-muted-foreground">{formatDate(invitation.expires_at)}</span>
       ),
     },
     {
       id: "actions",
-      header: <span className="sr-only">Actions</span>,
-      className: "w-32 text-right",
-      cell: (invitation) => (
+      header: () => <span className="sr-only">Actions</span>,
+      meta: { className: "w-32 text-right" },
+      cell: ({ row: { original: invitation } }) => (
         <div className="flex justify-end gap-1">
           {invitation.url ? <CopyButton value={invitation.url} label="Copy invitation URL" size="icon-sm" /> : null}
           <Button
@@ -273,7 +266,11 @@ export default function InvitationsPage() {
         </div>
       ),
     },
-  ];
+  ], []);
+  const grid = useDataTable({
+    columns, rows, rowKey: (invitation) => invitation.id,
+    controls: table, total: invitations.data?.total_count ?? 0,
+  });
 
   return (
     <PageLayout>
@@ -310,15 +307,10 @@ export default function InvitationsPage() {
       </div>
 
       <DataTable
-        columns={columns}
-        rows={rows}
-        rowKey={(invitation) => invitation.id}
+        table={grid}
         isLoading={invitations.isLoading}
         error={invitations.error}
         onRetry={() => void invitations.refetch()}
-        sortKey={table.sortKey}
-        sortDescending={table.sortDescending}
-        onSort={table.toggleSort}
         empty={
           <EmptyState
             icon={MailPlus}
@@ -337,14 +329,7 @@ export default function InvitationsPage() {
         }
       />
 
-      <TablePagination
-        page={table.page}
-        limit={table.limit}
-        total={invitations.data?.total_count ?? 0}
-        onPageChange={table.setPage}
-        onLimitChange={table.setLimit}
-        disabled={invitations.isFetching}
-      />
+      <TablePagination table={grid} disabled={invitations.isFetching} />
 
       <CreateInvitationsDialog open={createOpen} onOpenChange={setCreateOpen} />
       <ConfirmDialog

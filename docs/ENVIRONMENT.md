@@ -5,7 +5,7 @@ Three different programs read environment variables, and each one needs a differ
 | Label | Where it is set | Who can see it |
 | --- | --- | --- |
 | **SERVER** | The machine or container that runs OrbitID | Only you |
-| **WEBSITE · BACKEND (secret)** | The server side of the website or API that uses OrbitID (Next.js server, Express, a worker) | Only you. Never ship it to a browser |
+| **WEBSITE · BACKEND (secret)** | The server side of the website or API that uses OrbitID (Next.js or TanStack Start server, Express, a worker) | Only you. Never ship it to a browser |
 | **WEBSITE · BROWSER (public)** | Your website's build, where the framework inlines it into client code | Everyone who loads the site |
 
 Rule of thumb: a value that can read or change users (the secret key, the encryption key, an email provider key) never goes under BROWSER. The dashboard's **Connect your app** page prints copy-ready blocks for each label from your running instance.
@@ -58,16 +58,17 @@ settings can live in either place; an environment value fills in when the dashbo
 
 ## WEBSITE · BACKEND (secret)
 
-Set these on the server side of your own app: the Next.js server, an Express or Fastify process, a worker. They authorize calls to the Backend API and verify tokens. Never expose them to the browser, and never prefix them with `NEXT_PUBLIC_`.
+Set these on the server side of your own app: the Next.js or TanStack Start server, an Express or Fastify process, a worker. They authorize calls to the Backend API and verify tokens. Never expose them to the browser, and never prefix them with `NEXT_PUBLIC_` or `VITE_`.
 
 | Variable | Required | Read by | Meaning |
 | --- | --- | --- | --- |
-| `ORBITID_SECRET_KEY` | **yes** | `@orbitid/nextjs`, `@orbitid/node`, `@orbitid/backend` | Backend API key (`sk_…`). Retrieve it explicitly with `orbitid keys` (from source: `cargo run -q -p orbitid-server -- keys`). The dashboard and startup logs do not reveal it. |
+| `ORBITID_SECRET_KEY` | **yes**, except in `@orbitid/tanstack-start` apps that only verify sessions | `@orbitid/nextjs`, `@orbitid/tanstack-start`, `@orbitid/node`, `@orbitid/backend` | Backend API key (`sk_…`). Retrieve it explicitly with `orbitid keys` (from source: `cargo run -q -p orbitid-server -- keys`). The dashboard and startup logs do not reveal it. |
 | `ORBITID_API_URL` | **yes**, unless a publishable key is given | `@orbitid/node`, `@orbitid/backend` | URL of your OrbitID server (`https://auth.example.com`). There is no hosted default, so the SDK refuses to start without it (or `ORBITID_PUBLISHABLE_KEY`, which carries the URL). |
+| `ORBITID_API_URL` | no | `@orbitid/tanstack-start` | Internal URL for backend calls and the key set. Defaults to `VITE_ORBITID_API_URL`, then the URL in `VITE_ORBITID_PUBLISHABLE_KEY`, then `http://localhost:4000`. |
 | `ORBITID_WEBHOOK_SECRET` | only to receive webhooks | all backend SDKs | Signing secret (`whsec_…`) of the webhook endpoint you registered in the dashboard. |
-| `ORBITID_JWT_KEY` | no | `@orbitid/nextjs` | PEM public key (SPKI, X.509 certificate or a private key, whose public half is used) to verify session tokens without fetching the key set. A bare string without a PEM header is refused rather than treated as an HMAC secret; for HMAC, opt in explicitly with the `hs256:` prefix (`hs256:<secret>`, ≥16 characters). |
+| `ORBITID_JWT_KEY` | no | `@orbitid/nextjs`, `@orbitid/tanstack-start` | PEM public key (SPKI, X.509 certificate or a private key, whose public half is used) to verify session tokens without fetching the key set. A bare string without a PEM header is refused rather than treated as an HMAC secret; for HMAC, opt in explicitly with the `hs256:` prefix (`hs256:<secret>`, ≥16 characters). |
 | `ORBITID_JWKS_URL` | no | `@orbitid/node` | Key set URL when it is not `<api url>/.well-known/jwks.json`. |
-| `ORBITID_AUTHORIZED_PARTIES` | no | `@orbitid/nextjs` | Comma-separated origins accepted in the token's `azp` claim. |
+| `ORBITID_AUTHORIZED_PARTIES` | no | `@orbitid/nextjs`, `@orbitid/tanstack-start` | Comma-separated origins accepted in the token's `azp` claim. |
 | `ORBITID_ISSUER` | no | `@orbitid/node` | The server's public URL, which tokens carry as `iss`. Defaults to the URL in the publishable key, else `ORBITID_API_URL`. Set it when this process reaches the server on an internal address (`http://orbitid:4000`) but tokens are issued for the public one. |
 | `ORBITID_AUDIENCE` | no | `@orbitid/node` | Required token audience, if you set one. |
 | `ORBITID_PUBLISHABLE_KEY` | no | `@orbitid/node` | A stand-in for `ORBITID_API_URL`: the server URL is read from it. |
@@ -75,6 +76,8 @@ Set these on the server side of your own app: the Next.js server, an Express or 
 ## WEBSITE · BROWSER (public)
 
 These are compiled into your site's client code, so everyone can read them. They contain no secrets: the publishable key only says which OrbitID instance to talk to. Next.js inlines variables that start with `NEXT_PUBLIC_`; other frameworks have their own prefix (`VITE_`, `PUBLIC_`) and the React SDK accepts the key as a prop.
+
+`@orbitid/tanstack-start` reads the same six variables with the `VITE_` prefix instead of `NEXT_PUBLIC_`, for example `VITE_ORBITID_PUBLISHABLE_KEY`.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
@@ -84,7 +87,7 @@ These are compiled into your site's client code, so everyone can read them. They
 | `NEXT_PUBLIC_ORBITID_SIGN_UP_URL` | no (`/sign-up`) | Where your sign-up page lives. |
 | `NEXT_PUBLIC_ORBITID_AFTER_SIGN_IN_URL` | no (`/`) | Where users land after signing in. |
 | `NEXT_PUBLIC_ORBITID_AFTER_SIGN_UP_URL` | no (`/`) | Where users land after signing up. |
-| `VITE_ORBITID_API_URL` | no | API origin the dashboard bundle calls. Leave it empty: the dashboard is same-origin with the instance it serves, which its operator session cookie requires. Only a Vite development server sets it (with a matching proxy). See [DASHBOARD.md](DASHBOARD.md). |
+| `VITE_ORBITID_API_URL`, when building OrbitID's own dashboard | no | API origin the dashboard bundle calls. Leave it empty: the dashboard is same-origin with the instance it serves, which its operator session cookie requires. Only a Vite development server sets it (with a matching proxy). See [DASHBOARD.md](DASHBOARD.md). |
 
 ## Which file does each label go in?
 
@@ -92,6 +95,7 @@ These are compiled into your site's client code, so everyone can read them. They
 | --- | --- | --- | --- |
 | OrbitID in Docker | `.env` next to `docker-compose.yml` | – | – |
 | Next.js app | – | `.env.local` (server only) | `.env.local` (`NEXT_PUBLIC_*`) |
+| TanStack Start app | – | the server process environment | `.env.local` (`VITE_*`), read when the app is built |
 | Express, Fastify, Hono | – | process environment or `.env` | – (the browser SDK takes the key as an option) |
 | Single page app with the React SDK | – | on your API server | the build's public variables |
 
