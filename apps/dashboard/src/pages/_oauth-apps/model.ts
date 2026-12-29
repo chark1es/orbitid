@@ -12,6 +12,8 @@ export interface AppForm {
   name: string;
   redirectUris: string[];
   postLogoutRedirectUris: string[];
+  originalRedirectUris: string[];
+  originalPostLogoutRedirectUris: string[];
   scopes: string;
   publicClient: boolean;
   applicationType?: "web" | "native";
@@ -40,6 +42,8 @@ export const EMPTY_FORM: AppForm = {
   name: "",
   redirectUris: [""],
   postLogoutRedirectUris: [""],
+  originalRedirectUris: [],
+  originalPostLogoutRedirectUris: [],
   scopes: DEFAULT_OAUTH_APPLICATION_SCOPES,
   // Most self-hosted integrations (Tinyauth, Authentik, Grafana, oauth2-proxy…) are confidential clients.
   publicClient: false,
@@ -81,7 +85,7 @@ const UNSAFE_REDIRECT_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "f
  * A redirect URI is any absolute URL: http(s), or a custom scheme such as `com.example.app:/callback` for native apps
  * (RFC 8252 §7.1). It must not carry a fragment (RFC 6749 §3.1.2).
  */
-export function isRedirectUri(value: string, applicationType?: "web" | "native"): boolean {
+export function isRedirectUri(value: string, applicationType?: "web" | "native", original: readonly string[] = []): boolean {
   let url: URL;
   try {
     url = new URL(value);
@@ -91,8 +95,12 @@ export function isRedirectUri(value: string, applicationType?: "web" | "native")
   if (url.username || url.password || value.includes("#") || UNSAFE_REDIRECT_SCHEMES.has(url.protocol)) return false;
   if (url.protocol === "https:") return true;
   if (url.protocol === "http:") return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (!applicationType) return true; // Existing registrations may predate classification.
-  return applicationType === "native" && /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+:\/(?!\/)/i.test(value);
+  if (!applicationType) return original.includes(value);
+  if (applicationType !== "native" || !/^[^:]+:\/(?!\/)/.test(value)) return false;
+  const labels = url.protocol.slice(0, -1).split(".");
+  return labels.length > 1 && labels.every((label) =>
+    /^[a-z0-9-]{1,63}$/i.test(label) && !label.startsWith("-") && !label.endsWith("-")
+  );
 }
 
 export const LIFETIME_LIMITS = {

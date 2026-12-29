@@ -40,6 +40,8 @@ export function useOAuthApps() {
       name: application.name,
       redirectUris: application.redirect_uris.length > 0 ? application.redirect_uris : [""],
       postLogoutRedirectUris: application.post_logout_redirect_uris?.length ? application.post_logout_redirect_uris : [""],
+      originalRedirectUris: application.redirect_uris,
+      originalPostLogoutRedirectUris: application.post_logout_redirect_uris ?? [],
       scopes: application.scopes,
       publicClient: application.public,
       applicationType: application.application_type ?? undefined,
@@ -65,9 +67,9 @@ export function useOAuthApps() {
     const formErrors: string[] = [];
     if (!form.name.trim()) formErrors.push("Application name is required.");
     if (uris.length === 0) formErrors.push("Add at least one redirect URI.");
-    if (uris.some((uri) => !isRedirectUri(uri, form.applicationType)))
+    if (uris.some((uri) => !isRedirectUri(uri, form.applicationType, form.originalRedirectUris)))
       formErrors.push("Every redirect URI must be an absolute URL, like https://app.example.com/callback or com.example.app:/callback, with no #fragment.");
-    if (logoutUris.some((uri) => !isRedirectUri(uri, form.applicationType)))
+    if (logoutUris.some((uri) => !isRedirectUri(uri, form.applicationType, form.originalPostLogoutRedirectUris)))
       formErrors.push("Every post-logout redirect URI must be an absolute URL, like https://app.example.com/signed-out or com.example.app:/signed-out, with no #fragment.");
     if (form.publicClient && !form.pkceRequired) formErrors.push("Public clients must require PKCE (S256).");
     if (!form.scopes.trim()) formErrors.push("At least one scope is required.");
