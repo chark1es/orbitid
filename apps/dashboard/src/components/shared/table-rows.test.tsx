@@ -32,7 +32,7 @@ function Example({ ruled, large }: { ruled: boolean; large: boolean }) {
 
 describe.each([true, false])("virtual tables (ruled=%s)", (ruled) => {
   it.each([false, true])("keeps normal lists complete, then windows measured rows (stacked=%s)", async (stacked) => {
-    const height = stacked ? 180 : 40;
+    const height = stacked ? 112 : 40;
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(height);
     const matchMedia = window.matchMedia;
     vi.spyOn(window, "matchMedia").mockImplementation((query) => ({

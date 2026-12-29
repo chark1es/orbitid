@@ -3,7 +3,7 @@ import { useLocation } from "@tanstack/react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getRouter } from "./router";
 import { TestRouter } from "./test/router";
-import { mockApi } from "./pages/_config/__tests__/harness";
+import { instanceBody, mockApi } from "./pages/_config/__tests__/harness";
 
 vi.mock("./pages/_login/account-sign-in", () => ({
   prepareAccountSignIn: () => {},
@@ -58,6 +58,13 @@ describe("console routing", () => {
     expect(users[0].url).toContain("limit=20&offset=20&order_by=-created_at&query=123&paginated=true&is_anonymous=false");
     expect(document.title).toBe("Users · OrbitID");
     expect(screen.getByRole("link", { name: "Users" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it.each(["/users", "/organizations"])("keeps %s free of a trailing slash when a table control edits the query", async (path) => {
+    mockApi({ instance: instanceBody((settings) => { settings.organizations.enabled = true; }) });
+    renderAt(`${path}?extra=1`);
+    fireEvent.change((await screen.findAllByLabelText(/^Search( organizations)?$/))[0]!, { target: { value: "ada" } });
+    await waitFor(() => expect(screen.getByTestId("location").textContent).toBe(`${path}?extra=1&query=ada`));
   });
 
   it("keeps unknown routes in the console and allows navigation back to the overview", async () => {

@@ -61,7 +61,8 @@ function VirtualRows<T extends { id: string }>({ rows, stacked, children }: Rows
   const virtualizer = useWindowVirtualizer<HTMLElement>({
     count: rows.length,
     getItemKey: useCallback((index: number) => rows[index].id, [rows]),
-    estimateSize: () => stacked ? 180 : 40,
+    // Close to a two-field card, so the scrollbar barely moves as real heights replace the estimate.
+    estimateSize: () => stacked ? 112 : 40,
     scrollMargin: margin,
     overscan: 8,
     rangeExtractor,
