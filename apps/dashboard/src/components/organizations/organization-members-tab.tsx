@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRecordForm } from "../../lib/form";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Button,
@@ -47,9 +48,13 @@ function AddMemberDialog({
 }) {
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search.trim(), 250);
-  const [selected, setSelected] = useState<UserJSON | null>(null);
-  const [role, setRole] = useState("org:member");
-  const [pending, setPending] = useState(false);
+  const defaults = { selected: null as UserJSON | null, role: "org:member" };
+  const editor = useRecordForm({
+    defaultValues: defaults,
+    validate: ({ selected }) => !selected,
+    onSubmit: submit,
+  });
+  const { values: { selected, role }, pending, reset } = editor;
   const { roles } = useOrganizationRoles(org.id);
   const users = useApi<{ data: UserJSON[] }>(
     ["member-user-search", debounced],
@@ -57,20 +62,22 @@ function AddMemberDialog({
     { enabled: open && debounced.length >= 1 },
   );
 
-  async function submit() {
+  useEffect(() => {
+    if (open) {
+      reset();
+      setSearch("");
+    }
+  }, [open, org.id, reset]);
+
+  async function submit({ selected, role }: typeof defaults) {
     if (!selected) return;
-    setPending(true);
     try {
       await api("POST", `/organizations/${org.id}/memberships`, { user_id: selected.id, role });
       toast.success(`${userLabel(selected)} added`);
       onAdded();
       onOpenChange(false);
-      setSearch("");
-      setSelected(null);
     } catch (error) {
       toast.error(errorMessage(error));
-    } finally {
-      setPending(false);
     }
   }
 
@@ -89,7 +96,7 @@ function AddMemberDialog({
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value);
-                setSelected(null);
+                editor.setFieldValue("selected", null);
               }}
               placeholder="Search email, username or user ID…"
             />
@@ -99,7 +106,7 @@ function AddMemberDialog({
                   <li key={user.id}>
                     <button
                       type="button"
-                      onClick={() => setSelected(user)}
+                      onClick={() => editor.setFieldValue("selected", user)}
                       aria-pressed={selected?.id === user.id}
                       className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${
                         selected?.id === user.id ? "bg-accent" : ""
@@ -118,7 +125,7 @@ function AddMemberDialog({
           </div>
           <div className="space-y-2">
             <Label>Role</Label>
-            <Select value={role} onValueChange={setRole}>
+            <Select value={role} onValueChange={(value) => editor.setFieldValue("role", value)}>
               <SelectTrigger aria-label="Role">
                 <SelectValue />
               </SelectTrigger>
@@ -132,7 +139,7 @@ function AddMemberDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={!selected || pending}>
+          <Button onClick={() => void editor.submit()} disabled={!selected || pending}>
             <UserPlus aria-hidden /> Add member
           </Button>
         </DialogFooter>

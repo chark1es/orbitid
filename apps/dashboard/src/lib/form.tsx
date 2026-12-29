@@ -33,7 +33,7 @@ export function useRecordForm<T>({
   recordId?: string;
   validate: (value: T) => string[] | string | boolean | null | undefined;
   onSubmit: (value: T) => void | Promise<void>;
-  onInvalid?: (value: T) => void;
+  onInvalid?: (message: string) => void;
 }) {
   const form = useAppForm({
     defaultValues,
@@ -44,7 +44,10 @@ export function useRecordForm<T>({
       },
     },
     onSubmit: ({ value }) => onSubmit(value),
-    onSubmitInvalid: ({ value }) => onInvalid?.(value),
+    onSubmitInvalid: ({ formApi }) => {
+      const message = formApi.state.errorMap.onSubmit;
+      if (typeof message === "string") onInvalid?.(message);
+    },
   });
   const values = useSelector(form.store, (state) => state.values);
   const attempted = useSelector(form.store, (state) => state.submissionAttempts > 0);

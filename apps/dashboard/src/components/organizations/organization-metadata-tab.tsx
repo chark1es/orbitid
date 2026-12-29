@@ -23,6 +23,7 @@ export function OrganizationMetadataTab({ org, onChanged }: { org: OrganizationJ
 
   return (
     <MetadataEditors
+      key={org.id}
       title="Metadata"
       description="Deep-merged server-side. Public metadata is visible to members; private metadata stays in the Backend API."
       pending={pending}
@@ -40,7 +41,7 @@ export function OrganizationMetadataTab({ org, onChanged }: { org: OrganizationJ
           value: org.private_metadata,
         },
       ]}
-      onSubmit={(patch) => void save(patch)}
+      onSubmit={save}
     />
   );
 }
