@@ -1061,3 +1061,29 @@ async fn stored_consent_does_not_silently_grant_offline_access() {
         }
     }
 }
+
+#[tokio::test]
+async fn all_jwks_routes_expose_only_the_same_public_fields() {
+    let h = harness().await;
+    let kid = orbitid_credentials::rotate_signing_key(h.state())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE signing_keys SET public_jwk=public_jwk || '{\"d\":\"private\",\"extra\":true}'::jsonb")
+        .execute(&h.state().pool).await.unwrap();
+    let keys = orbitid_credentials::get_jwks(h.state()).await.unwrap();
+    assert_eq!(keys.len(), 2);
+    assert!(keys.iter().any(|key| key["kid"] == kid));
+    for key in &keys {
+        assert_eq!(key["alg"], "RS256");
+        assert!(key
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|field| matches!(field.as_str(), "e" | "n" | "kty" | "kid" | "alg" | "use")));
+    }
+    for path in ["/.well-known/jwks.json", "/v1/jwks", "/oauth/jwks"] {
+        let response = h.client.get(path, &[]).await;
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        assert_eq!(response.value()["keys"], json!(keys));
+    }
+}

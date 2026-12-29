@@ -15,7 +15,7 @@ use orbitid_core::resources::{M2mMachineJson, M2mTokenJson};
 use orbitid_core::state::AppState;
 
 use orbitid_credentials::jwt::{verify_jws, Jwk, JwkSet, JwsAlgorithm, VerifyOptions};
-use orbitid_credentials::keys::get_jwks;
+use orbitid_credentials::keys::verification_keys;
 use orbitid_credentials::session::SignJwtOptions;
 use orbitid_credentials::sign_jwt;
 
@@ -330,7 +330,7 @@ pub async fn issue_machine_token(
 
 /// Resolves the instance signing key (by kid when the JWT names one).
 async fn instance_verify_key(state: &AppState, kid: Option<&str>) -> Result<JwkSet> {
-    let keys = get_jwks(state).await?;
+    let keys = verification_keys(state).await?;
     let parsed: Vec<Jwk> = keys
         .iter()
         .filter_map(|value| Jwk::from_value(value).ok())

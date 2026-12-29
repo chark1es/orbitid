@@ -145,8 +145,44 @@ async fn rotation_keeps_old_public_keys_and_marks_them_inactive() {
     let context = test_state().await;
     let state = &context.state;
     let first = get_active_signing_key(state).await.unwrap().row.kid;
-    let new_kid = rotate_signing_key(state).await.unwrap();
+    let before = sign_jwt(
+        state,
+        &Default::default(),
+        SignJwtOptions {
+            expires_in_seconds: 315_360_000,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let (a, b) = tokio::join!(rotate_signing_key(state), rotate_signing_key(state));
+    let new_kid = a.unwrap();
+    assert_eq!(b.unwrap(), new_kid);
     assert_ne!(first, new_kid);
+    assert_eq!(get_active_signing_key(state).await.unwrap().row.kid, first);
+    assert_eq!(
+        orbitid_credentials::keys::verification_keys(state)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let published = get_jwks(state).await.unwrap();
+    assert_eq!(published.len(), 2);
+    let warmed = JwkSet::new(
+        published
+            .iter()
+            .map(|value| Jwk::from_value(value).unwrap())
+            .collect(),
+    );
+    sqlx::query("UPDATE signing_keys SET activate_at=0 WHERE kid=$1")
+        .bind(&new_kid)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(get_active_signing_key(state), get_active_signing_key(state));
+    assert_eq!(a.unwrap().row.kid, new_kid);
+    assert_eq!(b.unwrap().row.kid, new_kid);
     let rows: Vec<SigningKeyRow> =
         sqlx::query_as("SELECT * FROM signing_keys ORDER BY created_at ASC")
             .fetch_all(&state.pool)
@@ -156,6 +192,31 @@ async fn rotation_keeps_old_public_keys_and_marks_them_inactive() {
     let old = rows.iter().find(|row| row.kid == first).unwrap();
     assert!(!old.active);
     assert!(old.rotated_at.is_some());
+    assert!(old.private_jwk_enc.is_empty());
+    assert!(old.retire_at.unwrap() >= old.rotated_at.unwrap() + 315_360_000_000);
+    let verify = VerifyOptions {
+        algorithms: vec![orbitid_credentials::JwsAlgorithm::RS256],
+        ..Default::default()
+    };
+    let after = JwkSet::new(
+        get_jwks(state)
+            .await
+            .unwrap()
+            .iter()
+            .map(|value| Jwk::from_value(value).unwrap())
+            .collect(),
+    );
+    orbitid_credentials::jwt::verify_jws(&before, &after, &verify).unwrap();
+    assert!(sign_jwt(
+        state,
+        &Default::default(),
+        SignJwtOptions {
+            kid: Some(first.clone()),
+            ..Default::default()
+        }
+    )
+    .await
+    .is_err());
     let new = rows.iter().find(|row| row.kid == new_kid).unwrap();
     assert!(new.active);
     assert_eq!(get_jwks(state).await.unwrap().len(), 2);
@@ -190,6 +251,16 @@ async fn rotation_keeps_old_public_keys_and_marks_them_inactive() {
     )
     .unwrap();
     assert_eq!(payload["role"], "rotation");
+    orbitid_credentials::jwt::verify_jws(&jwt, &warmed, &verify).unwrap();
+    sqlx::query("UPDATE signing_keys SET retire_at=0 WHERE kid=$1")
+        .bind(&first)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let keys = get_jwks(state).await.unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0]["kid"], new_kid);
+    assert_signing_keys_readable(state).await.unwrap();
 }
 
 #[tokio::test]
@@ -280,4 +351,40 @@ async fn instance_policy_is_checked_even_after_cache_warmup() {
         .unwrap();
     assert!(get_active_signing_key(state).await.is_err());
     assert!(get_jwks(state).await.is_err());
+}
+
+#[tokio::test]
+async fn emergency_withdrawal_cannot_resurrect_a_cached_key() {
+    use orbitid_credentials::keys::revoke_signing_key;
+    let context = test_state().await;
+    let state = &context.state;
+    insert_fixture_key(state).await;
+    let old = get_active_signing_key(state).await.unwrap();
+    let fixture = fixture();
+    let jwt = fixture["session_jwt_rs256"].as_str().unwrap();
+    verify_session_token(state, jwt, Default::default())
+        .await
+        .unwrap();
+    let pending = rotate_signing_key(state).await.unwrap();
+    revoke_signing_key(state, &old.row.kid).await.unwrap();
+    assert_eq!(
+        get_active_signing_key(state).await.unwrap().row.kid,
+        pending
+    );
+    assert!(verify_session_token(state, jwt, Default::default())
+        .await
+        .is_err());
+    revoke_signing_key(state, &pending).await.unwrap();
+    let fresh = get_active_signing_key(state).await.unwrap();
+    assert_ne!(fresh.row.kid, pending);
+    assert_ne!(fresh.row.kid, old.row.kid);
+    assert_eq!(get_jwks(state).await.unwrap().len(), 1);
+    assert_signing_keys_readable(state).await.unwrap();
+    sqlx::query(
+        "UPDATE signing_keys SET active=false,revoked_at=1,private_jwk_enc='' WHERE active",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    assert!(get_active_signing_key(state).await.is_err());
 }

@@ -7,7 +7,7 @@ use serde_json::Value;
 use orbitid_credentials::jwt::{
     decode_jwt_payload, verify_jws, Jwk, JwkError, JwkSet, JwsAlgorithm, VerifyOptions,
 };
-use orbitid_credentials::keys::get_jwks;
+use orbitid_credentials::keys::verification_keys;
 
 use super::applications::{
     assert_post_logout_redirect_uri, get_application_by_client_id, ApplicationRow,
@@ -66,14 +66,13 @@ fn claims_of(payload: &Value) -> HintClaims {
     }
 }
 
-/// Verifies the signature (not the expiry: an expired hint is still valid for
-/// logout) and returns its claims.
+/// Allow a signed ID token to outlive its expiry only for the logout grace period.
 async fn verify_hint(
     state: &AppState,
     hint: &str,
     issuer: &str,
 ) -> std::result::Result<HintClaims, OAuthError> {
-    let keys = get_jwks(state).await.map_err(|_| {
+    let keys = verification_keys(state).await.map_err(|_| {
         OAuthError::invalid_request("id_token_hint is not a token signed by this instance")
     })?;
     let keyset = JwkSet::new(
@@ -114,7 +113,10 @@ async fn verify_hint(
         || !payload["aud"].is_string()
         || !payload["sub"].is_string()
         || !payload["iat"].is_number()
-        || !payload["exp"].is_number()
+        || payload["exp"].as_i64().is_none_or(|exp| {
+            exp.saturating_add(orbitid_credentials::keys::LOGOUT_HINT_GRACE_SECONDS)
+                < orbitid_core::http::now() / 1000
+        })
     {
         return Err(OAuthError::invalid_request("Expected an OrbitID ID token"));
     }

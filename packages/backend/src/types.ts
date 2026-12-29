@@ -107,6 +107,8 @@ export interface Stats {
 
 /** A session-signing key returned by `POST /v1/instance/signing_keys/rotate`. */
 export interface SigningKey {
+  /** Scheduled activation time in epoch milliseconds. */
+  activateAt: number | null;
   object: "signing_key";
   kid: string;
   algorithm: string;

@@ -194,9 +194,15 @@ export function createInstanceApi(http: BackendHttp) {
     updateInstance(params: Record<string, unknown>) {
       return http.patch<Stats>("/v1/instance", { body: params });
     },
-    /** Starts signing new session tokens with a fresh key; old keys stay in the JWKS until their tokens expire. */
+    /** Publishes a replacement before scheduled activation. Repeated requests return the staged key. */
     rotateSigningKey() {
       return http.post<SigningKey>("/v1/instance/signing_keys/rotate");
+    },
+    /** Immediately withdraw a key, invalidating even unexpired tokens signed with it. */
+    revokeSigningKey(kid: string) {
+      return http.post<{ object: "signing_key"; kid: string; revoked: true }>(
+        `/v1/instance/signing_keys/${encodeURIComponent(kid)}/revoke`,
+      );
     },
   };
 }

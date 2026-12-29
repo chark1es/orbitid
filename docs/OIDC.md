@@ -291,7 +291,7 @@ Send the browser to `/oauth/end_session` with:
 
 | Parameter | Meaning |
 |---|---|
-| `id_token_hint` | An ID token OrbitID issued for the user. Its signature and issuer are checked; expiry is deliberately ignored so an old hint still works. |
+| `id_token_hint` | An ID token OrbitID issued for the user. Its signature and issuer are checked; expiry has a 30-day grace period for logout only. |
 | `client_id` | Alternative to `id_token_hint` for identifying the application. |
 | `post_logout_redirect_uri` | Must be one of the application's `post_logout_redirect_uris`. An unregistered value is refused with `invalid_request` rather than redirected. |
 | `state` | Returned on the post-logout URI unchanged. |
@@ -480,6 +480,9 @@ the expected issuer and signed `iat` and `exp` claims. Set `issuer` or `apiUrl` 
 a JWKS URL to the backend SDK. An explicit JWT template verification can select
 `tokenType: "jwt_template", templateAlgorithm: "ES256"` for an EC template key. The default is RS256.
 Use the template's own verification key for custom signatures. HMAC secrets do not belong in JWKS.
+
+See [Signing key rotation and withdrawal](SIGNING-KEYS.md) for the staged activation window,
+key retention, migration checks and emergency revocation procedure.
 
 ### Upstream login providers
 

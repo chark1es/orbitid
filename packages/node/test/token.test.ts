@@ -178,15 +178,16 @@ describe("verifyToken against the real instance JWKS", () => {
     await expect(strict.verifyToken(user.token)).rejects.toMatchObject({ reason: "invalid-authorized-party" });
   });
 
-  it("still verifies tokens minted before a signing-key rotation", async () => {
+  it("still verifies tokens minted before staging a signing key", async () => {
     server = await startRealServer();
     const user = await createUserWithSession(server);
     const orbit = sdkFor(server);
     await orbit.verifyToken(user.token);
 
-    // Rotate through the Backend API, exactly as an operator would from the dashboard.
+    // Stage a replacement while this verifier has the existing key cached.
     const rotated = await backend(server, "POST", "/v1/instance/signing_keys/rotate");
     expect(rotated.status).toBe(200);
+    expect(rotated.body).toMatchObject({ active: false, activate_at: expect.any(Number) });
     await expect(orbit.verifyToken(user.token)).resolves.toMatchObject({ sub: user.userId });
   });
 });
@@ -275,15 +276,17 @@ describe("JwksCache", () => {
     expect(fetches).toBe(1);
   });
 
-  it("keeps serving stale keys when a refresh fails", async () => {
+  it("bounds stale key fallback during a JWKS outage", async () => {
     let fail = false;
+    let now = 1_000_000;
     const { publicKey } = await generateKeyPair("RS256");
     const { exportJWK } = await import("jose");
     const jwk = { ...(await exportJWK(publicKey)), kid: "kid_1", alg: "RS256", use: "sig" };
     const cache = new JwksCache({
       url: "https://auth.example.com/.well-known/jwks.json",
       maxAgeMs: 1,
-      cooldownMs: 60_000,
+      now: () => now,
+      cooldownMs: 120_000,
       fetch: async () => {
         if (fail) return new Response(null, { status: 500 });
         return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
@@ -291,9 +294,11 @@ describe("JwksCache", () => {
     });
     await expect(cache.getKey("kid_1", "RS256")).resolves.toBeTruthy();
     fail = true;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    // Past maxAge the cache tries to refresh, fails, and keeps the previous key material.
+    now += 5;
     await expect(cache.getKey("kid_1", "RS256")).resolves.toBeTruthy();
+    now += 60_000;
+    await expect(cache.getKey("kid_1", "RS256")).rejects.toMatchObject({ code: "jwks_fetch_failed" });
+    expect(cache.size).toBe(0);
   });
 
   it("reports an unreachable JWKS endpoint as jwks_fetch_failed", async () => {
@@ -407,3 +412,23 @@ async function signTestToken(privateKey: KeyLike, kid: string): Promise<string> 
     .setExpirationTime(now + 60)
     .sign(privateKey);
 }
+
+it("keeps instance keys separate from explicitly configured ES256 template keys", async () => {
+  const { privateKey, publicKey } = await generateKeyPair("ES256");
+  const { exportJWK } = await import("jose");
+  const jwk = { ...(await exportJWK(publicKey)), kid: "template", alg: "ES256", use: "sig" };
+  const jwks = new JwksCache({
+    url: "https://auth.example.com/template-keys",
+    fetch: async () => Response.json({ keys: [jwk] }),
+  });
+  const verifier = { issuer: "https://auth.example.com", jwks };
+  const { verifySessionToken } = await import("../src/token");
+  const token = await new SignJWT({ sub: "u", sid: "s", token_type: "jwt_template" })
+    .setProtectedHeader({ alg: "ES256", kid: "template" }).setIssuer(verifier.issuer)
+    .setIssuedAt().setExpirationTime("2m").sign(privateKey);
+  await expect(verifySessionToken({ token, templateAlgorithm: "ES256" }, verifier))
+    .rejects.toMatchObject({ reason: "invalid-algorithm" });
+  await expect(verifySessionToken({ token, tokenType: "jwt_template", templateAlgorithm: "ES256" }, verifier))
+    .resolves.toMatchObject({ sid: "s" });
+  await expect(jwks.getKey("template", "RS256")).rejects.toMatchObject({ reason: "no-matching-key" });
+});

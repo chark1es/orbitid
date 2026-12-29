@@ -20,7 +20,7 @@ use orbitid_core::resources::UserJson;
 use orbitid_core::AppState;
 
 use crate::jwt::{JwkSet, JwsAlgorithm, VerifyOptions};
-use crate::keys::{get_jwks, sign_with_instance_key};
+use crate::keys::{sign_with_instance_key, verification_keys};
 use crate::templates::{render_template_claims, TemplateRenderInput};
 
 mod shortcode;
@@ -293,7 +293,7 @@ pub async fn verify_session_token(
 ) -> Result<SessionClaims> {
     let generic =
         || OrbitError::unauthorized(error_codes::AUTHENTICATION_INVALID, "Invalid session token");
-    let keys = get_jwks(state).await?;
+    let keys = verification_keys(state).await?;
     let keyset = JwkSet::new(
         keys.iter()
             .filter_map(|value| crate::jwt::Jwk::from_value(value).ok())

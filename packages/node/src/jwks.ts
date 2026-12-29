@@ -33,13 +33,13 @@ export interface JwksCacheOptions {
   now?: () => number;
 }
 
-function algorithmFor(jwk: z.infer<typeof jwkSchema>): string {
-  if (jwk.alg) return jwk.alg;
-  if (jwk.kty === "RSA") return "RS256";
-  if (jwk.kty === "EC") return jwk.crv === "P-384" ? "ES384" : jwk.crv === "P-521" ? "ES512" : "ES256";
-  if (jwk.kty === "OKP") return "EdDSA";
-  throw new OrbitIdError({ code: "jwks_invalid", reason: "jwks-fetch-failed", message: "The instance JWKS contains an unsupported key type" });
+interface CachedKey {
+  key: PublicKey;
+  algorithm: "RS256" | "ES256";
 }
+
+// Limit outage fallback so a withdrawn key does not stay usable indefinitely.
+const STALE_GRACE_MS = 60_000;
 
 /**
  * Caches the instance JWKS.
@@ -55,8 +55,8 @@ export class JwksCache {
   private readonly maxAgeMs: number;
   private readonly cooldownMs: number;
   private readonly now: () => number;
-  private keys = new Map<string, PublicKey>();
-  private onlyKey: PublicKey | null = null;
+  private keys = new Map<string, CachedKey>();
+  private onlyKey: CachedKey | null = null;
   private fetchedAt = 0;
   private lastUnknownKidRefreshAt = 0;
   private lastFailureAt = 0;
@@ -77,12 +77,15 @@ export class JwksCache {
   }
 
   async getKey(kid: string | undefined, alg: string): Promise<PublicKey> {
-    if (!this.keys.size || this.now() - this.fetchedAt >= this.maxAgeMs) {
+    if ((!this.keys.size && !this.onlyKey) || this.now() - this.fetchedAt >= this.maxAgeMs) {
       try {
         await this.refresh();
       } catch (error) {
-        // Stale keys still verify tokens signed before the outage; only fail when nothing is cached.
-        if (!this.keys.size) throw error;
+        if ((!this.keys.size && !this.onlyKey) || this.now() - this.fetchedAt >= this.maxAgeMs + STALE_GRACE_MS) {
+          this.keys.clear();
+          this.onlyKey = null;
+          throw error;
+        }
       }
     }
 
@@ -108,16 +111,14 @@ export class JwksCache {
   }
 
   private lookup(kid: string | undefined, alg: string): PublicKey | null {
-    if (kid) return this.keys.get(kid) ?? null;
-    // Tokens minted by a JWT template may omit `kid`; one key on the instance makes the choice unambiguous.
-    return this.keys.size === 1 ? this.onlyKey : null;
+    const entry = kid ? this.keys.get(kid) : this.onlyKey;
+    return entry?.algorithm === alg ? entry.key : null;
   }
 
   private async refresh(): Promise<void> {
     if (this.pending) return this.pending;
     if (this.lastFailure && this.now() - this.lastFailureAt < this.cooldownMs) {
-      // Still serving stale keys after a failed refresh: only fail when nothing is cached.
-      if (this.keys.size) return;
+      // Let getKey enforce the stale limit even when the fetch is throttled.
       throw this.lastFailure;
     }
     this.pending = this.load().finally(() => {
@@ -161,26 +162,27 @@ export class JwksCache {
       throw this.fail(new OrbitIdError({ code: "jwks_fetch_failed", reason: "jwks-fetch-failed", message: "The instance JWKS endpoint returned an invalid key set" }));
     }
 
-    const keys = new Map<string, PublicKey>();
-    let only: PublicKey | null = null;
+    const keys = new Map<string, CachedKey>();
+    let only: CachedKey | null = null;
     for (const jwk of parsed.data.keys) {
       if (jwk.use && jwk.use !== "sig") continue;
-      const algorithm = algorithmFor(jwk);
+      const algorithm = jwk.kty === "RSA" ? "RS256" : jwk.kty === "EC" && jwk.crv === "P-256" ? "ES256" : null;
+      if (!algorithm || (jwk.alg && jwk.alg !== algorithm)) continue;
       let key: PublicKey;
       try {
         key = await importJWK(jwk as unknown as JWK, algorithm);
       } catch {
         continue; // A key this runtime cannot import is skipped; others may still verify the token.
       }
-      if (jwk.kid) keys.set(jwk.kid, key);
-      else only = key;
+      if (jwk.kid) keys.set(jwk.kid, { algorithm, key });
+      if (parsed.data.keys.length === 1) only = { algorithm, key };
     }
     if (!keys.size && !only) {
       throw this.fail(new OrbitIdError({ code: "jwks_fetch_failed", reason: "jwks-fetch-failed", message: "The instance JWKS contains no usable signing keys" }));
     }
 
     this.keys = keys;
-    this.onlyKey = keys.size === 1 ? [...keys.values()][0]! : only;
+    this.onlyKey = only;
     this.fetchedAt = this.now();
     this.lastFailure = null;
   }

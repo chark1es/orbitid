@@ -3,16 +3,18 @@
 //!
 //! Private JWKs are sealed with `ORBITID_ENCRYPTION_KEY` in exactly the format
 //! the TypeScript server uses, so keys created before the port keep working.
-//! Decrypted keys are cached per process keyed by `(kid, ciphertext)`: a kid's
-//! key material never changes, so the cache cannot go stale. The *active* key
+//! The process caches only one decrypted signer, scoped to the instance
+//! environment and stored key material. The active key
 //! is always read from Postgres, and creation/rotation runs under a Postgres
 //! advisory lock so replicas booting together cannot create two active keys.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, Weak};
 
+use orbitid_core::http::now;
 use serde_json::Value;
-use sqlx::PgPool;
+
+mod lifecycle;
+pub use lifecycle::{revoke_signing_key, rotate_signing_key};
 
 use orbitid_core::crypto::{decrypt, encrypt, random_token};
 use orbitid_core::error::{error_codes, OrbitError, Result};
@@ -34,16 +36,20 @@ struct LoadedKey {
     key: Jwk,
 }
 
-fn key_cache() -> &'static Mutex<HashMap<String, Arc<LoadedKey>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Arc<LoadedKey>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+struct CachedSigner {
+    env: Weak<orbitid_core::config::Env>,
+    ciphertext: String,
+    public: Value,
+    loaded: Arc<LoadedKey>,
 }
+
+static SIGNER: Mutex<Option<CachedSigner>> = Mutex::new(None);
 
 /// The currently active instance signing key.
 #[derive(Clone, Debug)]
 pub struct ActiveSigningKey {
     pub row: SigningKeyRow,
-    /// Public JWK exactly as stored (includes `alg`, `use`, `kid`).
+    /// Sanitized public RSA verification key.
     pub public_jwk: Value,
 }
 
@@ -58,7 +64,6 @@ struct PreparedKey {
     kid: String,
     public_jwk: Value,
     encrypted_private_jwk: String,
-    created_at: i64,
 }
 
 /// Only these public RSA fields may cross the JWKS boundary. A stored
@@ -131,26 +136,34 @@ fn parse_key(encryption_key: &str, row: &SigningKeyRow) -> Result<LoadedKey> {
 /// Validate an imported key inside the restore transaction, before committing.
 pub fn validate_imported_key(encryption_key: &str, row: &SigningKeyRow) -> Result<()> {
     public_key(row)?;
-    parse_key(encryption_key, row)?;
+    if row.active || row.activate_at.is_some() {
+        parse_key(encryption_key, row)?;
+    }
     Ok(())
 }
 
 fn load_key(state: &AppState, row: &SigningKeyRow) -> Result<Arc<LoadedKey>> {
     let public = public_key(row)?;
-    let cache_key = format!("{}\0{}\0{}", row.kid, row.private_jwk_enc, public);
-    if let Some(cached) = key_cache()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .get(&cache_key)
-        .cloned()
+    let env = Arc::downgrade(&state.env);
     {
-        return Ok(cached);
+        let cache = SIGNER.lock().unwrap_or_else(|poison| poison.into_inner());
+        if let Some(cached) = cache.as_ref() {
+            if cached.env.ptr_eq(&env)
+                && cached.ciphertext == row.private_jwk_enc
+                && cached.public == public
+            {
+                return Ok(Arc::clone(&cached.loaded));
+            }
+        }
     }
     let loaded = Arc::new(parse_key(&state.env.encryption_key, row)?);
-    let mut cache = key_cache()
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-    cache.insert(cache_key, Arc::clone(&loaded));
+    let mut cache = SIGNER.lock().unwrap_or_else(|poison| poison.into_inner());
+    *cache = Some(CachedSigner {
+        env,
+        ciphertext: row.private_jwk_enc.clone(),
+        public,
+        loaded: Arc::clone(&loaded),
+    });
     Ok(loaded)
 }
 
@@ -182,166 +195,83 @@ async fn prepare_key(state: &AppState) -> Result<PreparedKey> {
             kid: generation_kid,
             public_jwk,
             encrypted_private_jwk: encrypted,
-            created_at: orbitid_core::http::now(),
         })
     })
     .await?
 }
 
-async fn insert_prepared(pool: &PgPool, prepared: &PreparedKey, active: bool) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO signing_keys \
-         (kid, alg, public_jwk, private_jwk_enc, active, created_at) \
-         VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(&prepared.kid)
-    .bind(INSTANCE_KEY_ALGORITHM)
-    .bind(sqlx::types::Json(&prepared.public_jwk))
-    .bind(&prepared.encrypted_private_jwk)
-    .bind(active)
-    .bind(prepared.created_at)
-    .execute(pool)
-    .await?;
-    Ok(())
+fn clear_cache() {
+    *SIGNER.lock().unwrap_or_else(|poison| poison.into_inner()) = None;
 }
 
-async fn active_row(pool: &PgPool) -> Result<Option<SigningKeyRow>> {
-    Ok(sqlx::query_as::<_, SigningKeyRow>(
-        "SELECT * FROM signing_keys WHERE active = true ORDER BY created_at DESC LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await?)
-}
-
-/// Generates and persists a new signing key. The caller chooses whether it
-/// becomes the active key (rotation inserts it active in the same transaction).
+/// Ensure the first signer exists or request a staged replacement. A second
+/// signer can never be made active directly through this compatibility API.
 pub async fn generate_signing_key(state: &AppState, active: bool) -> Result<GeneratedSigningKey> {
-    let prepared = prepare_key(state).await?;
-    insert_prepared(&state.pool, &prepared, active).await?;
+    let row = if active {
+        lifecycle::current(state).await?
+    } else {
+        let kid = rotate_signing_key(state).await?;
+        sqlx::query_as("SELECT * FROM signing_keys WHERE kid=$1")
+            .bind(kid)
+            .fetch_one(&state.pool)
+            .await?
+    };
     Ok(GeneratedSigningKey {
-        kid: prepared.kid,
-        public_jwk: prepared.public_jwk,
+        public_jwk: public_key(&row)?,
+        kid: row.kid,
     })
 }
 
-/// Returns the active signing key, creating the instance's first key on first
-/// boot. Concurrent first boots are serialized by a transaction-scoped advisory
-/// lock; the generated key of a loser is discarded.
 pub async fn get_active_signing_key(state: &AppState) -> Result<ActiveSigningKey> {
-    if let Some(row) = active_row(&state.pool).await? {
-        let public_jwk = public_key(&row)?;
-        let _ = load_key(state, &row)?;
-        return Ok(ActiveSigningKey { row, public_jwk });
-    }
-    let prepared = prepare_key(state).await?;
-    let mut tx = state.pool.begin().await?;
-    let outcome: Result<SigningKeyRow> = async {
-        sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(ADVISORY_LOCK)
-            .execute(&mut *tx)
-            .await?;
-        let existing = sqlx::query_as::<_, SigningKeyRow>(
-            "SELECT * FROM signing_keys WHERE active = true ORDER BY created_at DESC LIMIT 1",
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
-        let row = if let Some(row) = existing {
-            row
-        } else {
-            let latest = sqlx::query_as::<_, SigningKeyRow>(
-                "SELECT * FROM signing_keys ORDER BY created_at DESC LIMIT 1",
-            )
-            .fetch_optional(&mut *tx)
-            .await?;
-            if let Some(mut latest) = latest {
-                sqlx::query("UPDATE signing_keys SET active = true WHERE kid = $1")
-                    .bind(&latest.kid)
-                    .execute(&mut *tx)
-                    .await?;
-                latest.active = true;
-                latest
-            } else {
-                insert_prepared_tx(&mut tx, &prepared).await?;
-                sqlx::query_as::<_, SigningKeyRow>("SELECT * FROM signing_keys WHERE kid = $1")
-                    .bind(&prepared.kid)
-                    .fetch_one(&mut *tx)
-                    .await?
-            }
-        };
-        Ok(row)
-    }
-    .await;
-    let row = orbitid_core::db::finish_transaction(tx, outcome).await?;
-    let public_jwk = public_key(&row)?;
-    let _ = load_key(state, &row)?;
-    Ok(ActiveSigningKey { row, public_jwk })
+    let row = lifecycle::current(state).await?;
+    load_key(state, &row)?;
+    Ok(ActiveSigningKey {
+        public_jwk: public_key(&row)?,
+        row,
+    })
 }
 
-async fn insert_prepared_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    prepared: &PreparedKey,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO signing_keys \
-         (kid, alg, public_jwk, private_jwk_enc, active, created_at) \
-         VALUES ($1, $2, $3, $4, true, $5)",
+async fn visible_keys(state: &AppState, publish: bool) -> Result<Vec<Value>> {
+    let active = lifecycle::current(state).await?;
+    {
+        let mut cache = SIGNER.lock().unwrap_or_else(|poison| poison.into_inner());
+        if cache
+            .as_ref()
+            .is_some_and(|cached| cached.public["kid"] != active.kid)
+        {
+            *cache = None;
+        }
+    }
+    let rows = sqlx::query_as::<_, SigningKeyRow>(
+        "SELECT * FROM signing_keys
+        WHERE revoked_at IS NULL AND (retire_at IS NULL OR retire_at > $1)
+        AND ($2 OR activate_at IS NULL) ORDER BY created_at,kid",
     )
-    .bind(&prepared.kid)
-    .bind(INSTANCE_KEY_ALGORITHM)
-    .bind(sqlx::types::Json(&prepared.public_jwk))
-    .bind(&prepared.encrypted_private_jwk)
-    .bind(prepared.created_at)
-    .execute(&mut **tx)
+    .bind(now())
+    .bind(publish)
+    .fetch_all(&state.pool)
     .await?;
-    Ok(())
-}
-
-/// Marks every active key rotated and mints a new active key in one
-/// transaction. Old public keys remain in the JWKS.
-pub async fn rotate_signing_key(state: &AppState) -> Result<String> {
-    let prepared = prepare_key(state).await?;
-    let now = orbitid_core::http::now();
-    let mut tx = state.pool.begin().await?;
-    let outcome: Result<()> = async {
-        sqlx::query("SELECT pg_advisory_xact_lock($1)")
-            .bind(ADVISORY_LOCK)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("UPDATE signing_keys SET active = false, rotated_at = $1 WHERE active = true")
-            .bind(now)
-            .execute(&mut *tx)
-            .await?;
-        insert_prepared_tx(&mut tx, &prepared).await
-    }
-    .await;
-    orbitid_core::db::finish_transaction(tx, outcome).await?;
-    Ok(prepared.kid)
-}
-
-/// Every stored public JWK, minting the first key when the table is empty.
-/// Used by `.well-known/jwks.json` and the OIDC discovery document.
-pub async fn get_jwks(state: &AppState) -> Result<Vec<Value>> {
-    let mut rows =
-        sqlx::query_as::<_, SigningKeyRow>("SELECT * FROM signing_keys ORDER BY created_at ASC")
-            .fetch_all(&state.pool)
-            .await?;
-    if rows.is_empty() {
-        get_active_signing_key(state).await?;
-        rows = sqlx::query_as::<_, SigningKeyRow>(
-            "SELECT * FROM signing_keys ORDER BY created_at ASC",
-        )
-        .fetch_all(&state.pool)
-        .await?;
-    }
     rows.iter().map(public_key).collect()
 }
 
-/// Boot-time guard: every stored key must decrypt and parse with the configured
+/// All JWKS routes include staged verification material.
+pub async fn get_jwks(state: &AppState) -> Result<Vec<Value>> {
+    visible_keys(state, true).await
+}
+
+/// Local verifiers only accept keys that have already signed.
+pub async fn verification_keys(state: &AppState) -> Result<Vec<Value>> {
+    visible_keys(state, false).await
+}
+
+/// Boot-time guard: active and staged keys must decrypt with the configured
 /// encryption key. Runs before the server accepts traffic.
 pub async fn assert_signing_keys_readable(state: &AppState) -> Result<()> {
-    let rows = sqlx::query_as::<_, SigningKeyRow>("SELECT * FROM signing_keys")
-        .fetch_all(&state.pool)
-        .await?;
+    let rows = sqlx::query_as::<_, SigningKeyRow>(
+        "SELECT * FROM signing_keys WHERE active OR activate_at IS NOT NULL",
+    )
+    .fetch_all(&state.pool)
+    .await?;
     for row in rows {
         if let Err(cause) = validate_imported_key(&state.env.encryption_key, &row) {
             return Err(OrbitError::internal(format!(
@@ -353,19 +283,63 @@ pub async fn assert_signing_keys_readable(state: &AppState) -> Result<()> {
     Ok(())
 }
 
-/// Signs arbitrary claims with the active instance key (or a specific kid).
+/// An expired ID token remains usable for RP logout for thirty days.
+pub const LOGOUT_HINT_GRACE_SECONDS: i64 = 30 * 86_400;
+
+/// Account for the actual signed expiry, including long-lived template and
+/// machine tokens. Reserve one extra hour to avoid writing on every signature.
+/// NULL is deliberately unbounded for keys imported without issuance history.
+async fn reserve_expiry(state: &AppState, row: &SigningKeyRow, claims: &Value) -> Result<bool> {
+    let exp = claims["exp"]
+        .as_i64()
+        .ok_or_else(|| OrbitError::internal("Missing JWT expiry"))?;
+    let hint = if claims.get("at_hash").is_some() {
+        LOGOUT_HINT_GRACE_SECONDS
+    } else {
+        0
+    };
+    let until = exp.saturating_add(hint + 60).saturating_mul(1000);
+    if row.retain_until.is_some_and(|previous| previous < until) {
+        return Ok(sqlx::query(
+            "UPDATE signing_keys SET retain_until=GREATEST(retain_until,$2)
+            WHERE kid=$1 AND active AND revoked_at IS NULL AND retain_until IS NOT NULL",
+        )
+        .bind(&row.kid)
+        .bind(until.saturating_add(3_600_000))
+        .execute(&state.pool)
+        .await?
+        .rows_affected()
+            == 1);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM signing_keys WHERE kid=$1 AND active AND revoked_at IS NULL)",
+    )
+    .bind(&row.kid)
+    .fetch_one(&state.pool)
+    .await?)
+}
+
+/// A rotation between lookup and the final database check discards the
+/// signature. A caller pinning a specific kid never gets a different one.
 pub(crate) async fn sign_with_instance_key(
     state: &AppState,
     claims: &Value,
     kid: Option<&str>,
 ) -> Result<String> {
-    let active = get_active_signing_key(state).await?;
-    let row = active.row;
-    if kid.is_some_and(|kid| kid != row.kid) {
-        return Err(OrbitError::internal("Requested signing key is not active"));
+    for _ in 0..2 {
+        let row = lifecycle::current(state).await?;
+        if kid.is_some_and(|kid| kid != row.kid) {
+            return Err(OrbitError::internal("Requested signing key is not active"));
+        }
+        let loaded = load_key(state, &row)?;
+        let signed = crate::jwt::sign_jws(claims, loaded.algorithm, &loaded.key, Some(&row.kid))
+            .map_err(jwt_error)?;
+        if reserve_expiry(state, &row, claims).await? {
+            return Ok(signed);
+        }
+        clear_cache();
     }
-    let loaded = load_key(state, &row)?;
-    crate::jwt::sign_jws(claims, loaded.algorithm, &loaded.key, Some(&row.kid)).map_err(jwt_error)
+    Err(OrbitError::internal("Signing key changed during issuance"))
 }
 
 pub(crate) fn jwt_error(error: JwkError) -> OrbitError {

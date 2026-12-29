@@ -9,7 +9,7 @@ use orbitid_core::models::{OauthGrantRow, UserRow};
 use orbitid_core::state::AppState;
 
 use orbitid_credentials::jwt::{verify_jws, Jwk, JwkSet, JwsAlgorithm, VerifyOptions};
-use orbitid_credentials::keys::get_jwks;
+use orbitid_credentials::keys::verification_keys;
 
 use super::applications::{pkce_challenge_for, ApplicationRow};
 use super::claims::{preferred_username, primary_email};
@@ -453,7 +453,7 @@ async fn verify_jwt_access_token(
     token: &str,
     issuer: Option<&str>,
 ) -> bool {
-    let Ok(keys) = get_jwks(state).await else {
+    let Ok(keys) = verification_keys(state).await else {
         return false;
     };
     let keyset = JwkSet::new(
