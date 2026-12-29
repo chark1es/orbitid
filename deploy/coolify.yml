@@ -1,6 +1,6 @@
 # OrbitID for Coolify, as a "Docker Compose" resource: paste this file into a "Docker Compose Empty"
 # resource, or point a Git-based Docker Compose resource at /deploy/coolify.yml. It pulls the prebuilt image
-# from GitHub Container Registry; the only build is a two-line Postgres image derived from the official one.
+# from GitHub Container Registry; the only build is a small Postgres image derived from the official one.
 #
 # Coolify fills in the magic variables below on the first deploy and keeps them across redeploys
 # (https://coolify.io/docs/knowledge-base/docker/compose):
@@ -17,14 +17,16 @@
 # exactly one proxy hop for the client address and scheme.
 services:
   postgres:
-    # The official image with gosu removed. The entrypoint uses gosu only to drop from root, and running as
-    # `postgres` from the start makes that unnecessary. gosu is built on an old Go release that scanners flag
-    # for stdlib CVEs gosu never reaches. Pinned to an exact tag so a stale cached `17-alpine` is never reused.
+    # Pin the multi-platform digest so a cached tag cannot select older Alpine packages.
+    # Starting as postgres lets us remove gosu and its bundled Go standard library.
     build:
       dockerfile_inline: |
-        FROM postgres:17.12-alpine3.25
-        RUN rm /usr/local/bin/gosu
+        FROM postgres:17.12-alpine3.25@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        # Alpine 3.25 fixes CVE-2026-124747 in BusyBox 1.38.0-r12.
+        RUN rm /usr/local/bin/gosu \
+         && apk add --no-cache 'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12'
         USER postgres
+    # Rebuild on up when the digest changes.
     pull_policy: build
     restart: unless-stopped
     environment:
