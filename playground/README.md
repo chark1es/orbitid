@@ -1,8 +1,8 @@
 # OrbitID test site
 
-A test console for a running OrbitID instance. It reads the instance's public environment from the publishable key and renders what that instance supports: sign-in and sign-up, account, organizations, API keys, waitlist, a session inspector, route protection, webhooks, and seed data.
+A server-rendered TanStack Start test console for a running OrbitID instance. It reads the instance's public environment from the publishable key and renders what that instance supports: sign-in and sign-up, account, organizations, API keys, waitlist, a session inspector, route protection, webhooks, and seed data.
 
-This site is not for production. It exposes the Backend API actions it is configured for and stores webhook events in dev server memory.
+This site is not for production. It exposes the Backend API actions it is configured for and stores webhook events in server memory.
 
 ## Start
 
@@ -24,7 +24,7 @@ cargo run -q -p orbitid-server -- keys
 bun run --filter orbitid-playground dev
 ```
 
-Open http://localhost:3300, not http://127.0.0.1:3300: the instance's cross-site session cookie is scoped to `localhost`, so the IP form looks signed out.
+Open http://localhost:3300. The instance's cross-site session cookie is scoped to `localhost`, so the IP form looks signed out.
 
 The publishable key carries the Frontend API URL, so `ORBITID_API_URL` is optional. When the key is missing or the server does not answer, the Setup page shows the variables to set and the commands above.
 
@@ -32,16 +32,19 @@ The publishable key carries the Frontend API URL, so `ORBITID_API_URL` is option
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY` | yes | Frontend API key. Its decoded host is the instance URL. |
+| `VITE_ORBITID_PUBLISHABLE_KEY` | yes | Frontend API key. Its decoded host is the instance URL. |
 | `ORBITID_SECRET_KEY` | no | Backend API key. Unlocks seed data, webhook endpoint registration and deliveries, session and provider settings in the matrix, and the OAuth application used by the device flow. |
-| `ORBITID_API_URL` | no | Overrides the API host decoded from the key. |
+| `ORBITID_API_URL` | no | Overrides the server API host decoded from the key. |
+| `VITE_ORBITID_API_URL` | no | Public API URL override for the SDK. |
 | `ORBITID_WEBHOOK_SECRET` | no | Endpoint secret used by the webhook receiver. Without it, register the receiver on the Webhooks page or paste the secret there. |
-| `NEXT_PUBLIC_ORBITID_SIGN_IN_URL` | no | Defaults to `/sign-in`. |
-| `NEXT_PUBLIC_ORBITID_SIGN_UP_URL` | no | Defaults to `/sign-up`. |
+| `VITE_ORBITID_SIGN_IN_URL` | no | Defaults to `/sign-in`. |
+| `VITE_ORBITID_SIGN_UP_URL` | no | Defaults to `/sign-up`. |
 
 `playground/.env.local` is gitignored. The test site never writes keys to disk.
 
-`NEXT_PUBLIC_*` values are inlined when you run `next build`. Set them before the build, or use the dev server, which reads the file at startup.
+When upgrading from Next.js, rename each `NEXT_PUBLIC_ORBITID_*` variable to `VITE_ORBITID_*` in `playground/.env.local`. For example, change `NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY` to `VITE_ORBITID_PUBLISHABLE_KEY`. Setup flags old names that still need to be changed.
+
+Vite includes public `VITE_*` values in the browser bundle. Restart the dev server or rebuild after changing them. Keep secrets unprefixed. Both Vite development and the built Nitro server read server variables from `.env.local` at startup.
 
 ## Pages
 
@@ -65,17 +68,23 @@ The middleware protects `/account`, `/organizations`, `/api-keys` and `/inspecto
 Organization widgets and routes remain locked while organizations are disabled. User API keys stay available
 without an organization. Light/dark mode applies to both the site shell and embedded authentication widgets.
 
-## Tests and checks
+## Commands
+
+Use Bun and a recent Node.js release (tested with Node 24). The production build runs through Nitro on Node.
 
 ```bash
 cd playground
-../node_modules/.bin/tsc -p tsconfig.json --noEmit
-../node_modules/.bin/next build
-../node_modules/.bin/vitest run
+bun run dev        # Start the Vite dev server
+bun run test
+bun run typecheck
+bun run build
+bun run start      # Serve the build on localhost:3300
 ```
 
 The unit tests cover the feature matrix builder against an `EnvironmentJSON` fixture, the mail transport resolution, the device-flow response and poll parsing, the raw session skip marker, the JWT decoder and countdown, and the `has()` probe helpers.
 
 ## Local only
 
-The playground holds your secret key and calls Backend API helpers (seed data, webhook registration, email test), so it is meant to run on your own machine. `bun run dev` and `bun run start` bind to `localhost` (`next -H localhost`), which resolves to loopback only, so nothing on your network can reach it and the browser origin matches the `localhost` cookie the instance sets. As a second guard it answers only when the request's `Host` header is `localhost`, `127.0.0.1` or `[::1]`; that header is client-controlled, so it protects against mistakes (a reverse proxy, a changed bind address), not against someone who can already reach the port. To expose it anyway, change the bind address yourself and set `ORBITID_PLAYGROUND_ALLOW_REMOTE=true` (WEBSITE · BACKEND), and only on a network you trust.
+The playground holds your secret key and exposes Backend API operations such as seeding users, registering webhooks and sending test emails without requiring a login. Both `bun run dev` and `bun run start` bind to `localhost` on port 3300.
+
+Start checks the Host header before handling pages, API routes or server functions. It accepts `localhost`, subdomains of `localhost`, `127.0.0.1` and `[::1]`. Server functions also require same-origin requests. The client controls the Host header, so keep the loopback binding. Only on a trusted network, you can change the bind address and set `ORBITID_PLAYGROUND_ALLOW_REMOTE=true` to allow other hosts.
