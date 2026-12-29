@@ -47,7 +47,15 @@ export function useAutofill(onChange: (value: string) => void) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const node = input.current;
-    if (node && node.value !== node.defaultValue) onChange(node.value);
-  }, []);
+    if (!node) return;
+    const sync = () => {
+      if (node.value !== node.defaultValue) onChange(node.value);
+    };
+    sync();
+    // Some password managers fill silently. Read the DOM before React handles submit.
+    const form = node.form;
+    form?.addEventListener("submit", sync);
+    return () => form?.removeEventListener("submit", sync);
+  }, [onChange]);
   return input;
 }

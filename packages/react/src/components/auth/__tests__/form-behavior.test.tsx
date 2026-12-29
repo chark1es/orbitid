@@ -214,3 +214,83 @@ it("checks a nonempty continuation password on submit and sends trimmed missing 
   fireEvent.submit(first.form!);
   await waitFor(() => expect(update).toHaveBeenCalledWith({ firstName: "Grace", password: "Another-password1" }));
 });
+
+it.each(["", "/enterprise-sso", "/forgot-password"])("validates the email on %s and keeps the error on blur", async (slug) => {
+  const original = window.location.href;
+  window.history.pushState({}, "", `/sign-in${slug}`);
+  try {
+    const harness = setupAuth({ signedIn: false });
+    const signIn = makeSignIn(harness.instance);
+    renderAuth(<SignIn routing="path" path="/sign-in" initialValues={{ emailAddress: "ada@example.org" }} />, harness);
+    const email = screen.getByLabelText<HTMLInputElement>("Email address");
+    expect(email.value).toBe("ada@example.org");
+    expect(email.name).toBe(slug ? "email" : "identifier");
+    fireEvent.change(email, { target: { value: "" } });
+    fireEvent.blur(email);
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.submit(email.form!);
+    expect((await screen.findByRole("alert")).textContent).toBe("This field is required.");
+    fireEvent.blur(email);
+    expect(email.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(email, { target: { value: "grace@example.org" } });
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(signIn.create).not.toHaveBeenCalled();
+    expect(signIn.authenticateWithRedirect).not.toHaveBeenCalled();
+  } finally {
+    window.history.replaceState({}, "", original);
+  }
+});
+
+it("submits the full international number while editing only the national number", async () => {
+  const environment = authEnvironment();
+  environment.userSettings.attributes.phoneNumber = {
+    ...environment.userSettings.attributes.emailAddress!,
+    verifications: ["phone_code"],
+  };
+  const harness = setupAuth({ signedIn: false, environment });
+  const signUp = makeSignUp(harness.instance);
+  const initialValues = { emailAddress: "ada@example.org", phoneNumber: "+441234", password: "Ada-Password1" };
+  renderAuth(<SignUp routing="virtual" initialValues={initialValues} />, harness);
+  const phone = screen.getByLabelText<HTMLInputElement>("Phone number", { selector: "input" });
+  expect(phone.name).toBe("phoneNumber");
+  expect(phone.autocomplete).toBe("tel-national");
+  expect(phone.value).toBe("1234");
+  fireEvent.change(phone, { target: { value: "" } });
+  fireEvent.submit(phone.form!);
+  expect((await screen.findByRole("alert")).textContent).toBe("This field is required.");
+  expect(phone.getAttribute("aria-invalid")).toBe("true");
+  fireEvent.change(phone, { target: { value: "567 890" } });
+  fireEvent.submit(phone.form!);
+  await waitFor(() => expect(signUp.create).toHaveBeenCalledWith(expect.objectContaining({ phoneNumber: "+44567890" })));
+});
+
+it("retains an existing password warning if consent is revoked before resubmission", async () => {
+  const environment = authEnvironment();
+  environment.authConfig.legalConsentRequired = true;
+  const harness = setupAuth({ signedIn: false, environment });
+  makeSignUp(harness.instance);
+  renderAuth(<SignUp routing="virtual" initialValues={{ emailAddress: "ada@example.org" }} />, harness);
+  const consent = screen.getByRole("checkbox");
+  const submit = screen.getByRole("button", { name: "Create account" });
+  fireEvent.click(consent);
+  fireEvent.click(submit);
+  expect((await screen.findByRole("alert")).textContent).toMatch(/^Password must be between/);
+  fireEvent.click(consent);
+  fireEvent.click(submit);
+  await screen.findByText("This field is required.");
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+});
+
+it("reads a password manager edit even if it sends no input event", async () => {
+  const harness = setupAuth({ signedIn: false });
+  const signIn = makeSignIn(harness.instance);
+  Object.assign(signIn, { status: "needs_first_factor", supportedFirstFactors: [{ strategy: "password" }] });
+  Object.assign(harness.instance.client!, { signIn });
+  renderAuth(<SignIn routing="virtual" />, harness);
+  const password = screen.getByLabelText<HTMLInputElement>("Password");
+  password.value = "silent password fill";
+  fireEvent.submit(password.form!);
+  await waitFor(() => expect(signIn.attemptFirstFactor).toHaveBeenCalledWith({
+    strategy: "password", password: "silent password fill",
+  }));
+});

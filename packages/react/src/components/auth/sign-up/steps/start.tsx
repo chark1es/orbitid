@@ -53,11 +53,18 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
     defaultValues,
     onSubmit: async ({ value: values }) => {
       const payload: Record<string, unknown> = {};
-      if (attributes.email_address.enabled && values.emailAddress.trim()) payload.emailAddress = values.emailAddress.trim();
-      if (attributes.phone_number.enabled && values.phoneNumber.trim()) payload.phoneNumber = values.phoneNumber.trim();
-      if (attributes.username.enabled && values.username.trim()) payload.username = values.username.trim();
-      if (attributes.first_name.enabled && values.firstName.trim()) payload.firstName = values.firstName.trim();
-      if (attributes.last_name.enabled && values.lastName.trim()) payload.lastName = values.lastName.trim();
+      for (const [name, attribute] of [
+        ["emailAddress", attributes.email_address],
+        ["phoneNumber", attributes.phone_number],
+        ["username", attributes.username],
+        ["firstName", attributes.first_name],
+        ["lastName", attributes.last_name],
+      ] as const) {
+        const text = values[name].trim();
+        // An inconsistent environment can require a field it does not render.
+        if (attribute.required && !text) return;
+        if (attribute.enabled && text) payload[name] = text;
+      }
       if (attributes.password.enabled && values.password) payload.password = values.password;
       if (environment.signUp.legalConsentRequired) payload.legalAccepted = values.legalAccepted;
       await flow.create(payload);
@@ -70,7 +77,12 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
       required && !needsConsent() && !value.trim() ? t("formFieldError__required") : undefined,
   });
   const validatePassword = ({ value }: { value: string }) => {
-    if (needsConsent() || (!attributes.password.required && !value)) return;
+    // Withdrawing consent skips password validation without dismissing an existing warning.
+    if (needsConsent()) {
+      const previous = form.getFieldMeta("password")?.errorMap.onSubmit;
+      return typeof previous === "string" ? previous : undefined;
+    }
+    if (!attributes.password.required && !value) return;
     if (!passwordMeetsPolicy(value, environment.password)) {
       return t("formFieldError__passwordLength", {
         min: environment.password.minLength,
