@@ -1,5 +1,5 @@
-"use client";
-
+import { useForm, useSelector } from "@tanstack/react-form";
+import { submitForm } from "@/components/submit-form";
 import * as React from "react";
 import { Button, Input } from "@orbitid/ui";
 import { useAuth } from "@orbitid/react";
@@ -14,7 +14,12 @@ export function HasTester({
 }) {
   const auth = useAuth({ treatPendingAsSignedOut: false });
   const [kind, setKind] = React.useState<HasProbeKind>("permission");
-  const [value, setValue] = React.useState("org:sys_memberships:manage");
+  const form = useForm({
+    defaultValues: { value: "org:sys_memberships:manage" },
+    onSubmit: () => check(),
+  });
+  const value = useSelector(form.store, (state) => state.values.value);
+  const setValue = (next: string) => form.setFieldValue("value", next);
   const [checked, setChecked] = React.useState<string | null>(null);
 
   const probe = buildHasProbe(kind, value);
@@ -66,10 +71,7 @@ export function HasTester({
         </div>
         <form
           className="flex flex-col gap-2 sm:flex-row sm:items-end"
-          onSubmit={(event) => {
-            event.preventDefault();
-            check();
-          }}
+          onSubmit={submitForm(form)}
         >
           <div className="flex-1">
             <label htmlFor="has-value" className="text-xs font-medium">

@@ -1,16 +1,8 @@
-"use server";
-
-import { revalidatePath } from "next/cache";
 import { WEBHOOK_EVENT_TYPES } from "@orbitid/shared";
 import type { ActionResult } from "@/lib/action-state";
 import { createBackend, currentOrigin, readSecretKey, resolveApiUrl } from "@/lib/env";
 import { describeError } from "@/lib/errors";
-import {
-  clearWebhookEvents,
-  getEndpoint,
-  rememberEndpoint,
-  setManualSecret,
-} from "@/lib/webhook-store";
+import { clearWebhookEvents, getEndpoint, rememberEndpoint, setManualSecret } from "@/lib/webhook-store";
 
 const NO_SECRET: ActionResult = {
   ok: false,
@@ -18,7 +10,7 @@ const NO_SECRET: ActionResult = {
   detail: "Add it to playground/.env.local, restart the dev server, then reload this page.",
 };
 
-export async function registerReceiver(_previous: ActionResult, _formData: FormData): Promise<ActionResult> {
+export async function registerReceiver(): Promise<ActionResult> {
   if (!readSecretKey()) return NO_SECRET;
   try {
     const receiverUrl = `${await currentOrigin()}/api/webhooks`;
@@ -34,7 +26,6 @@ export async function registerReceiver(_previous: ActionResult, _formData: FormD
       eventTypes: endpoint.eventTypes,
       registeredAt: Date.now(),
     });
-    revalidatePath("/webhooks");
     return {
       ok: true,
       message: `Registered this site as an endpoint for ${endpoint.eventTypes.length} event types.`,
@@ -48,7 +39,7 @@ export async function registerReceiver(_previous: ActionResult, _formData: FormD
   }
 }
 
-export async function sendTestEvent(_previous: ActionResult, _formData: FormData): Promise<ActionResult> {
+export async function sendTestEvent(): Promise<ActionResult> {
   const endpoint = getEndpoint();
   const secretKey = readSecretKey();
   if (!secretKey) return NO_SECRET;
@@ -83,7 +74,6 @@ export async function sendTestEvent(_previous: ActionResult, _formData: FormData
       };
     }
     const status = (body as { status?: string } | null)?.status;
-    revalidatePath("/webhooks");
     return {
       ok: true,
       message: `Test event sent to ${endpoint.url}.`,
@@ -94,11 +84,10 @@ export async function sendTestEvent(_previous: ActionResult, _formData: FormData
   }
 }
 
-export async function saveWebhookSecret(_previous: ActionResult, formData: FormData): Promise<ActionResult> {
-  const value = String(formData.get("secret") ?? "").trim();
+export async function saveWebhookSecret(data: { secret: string }): Promise<ActionResult> {
+  const value = data.secret.trim();
   if (!value) {
     setManualSecret(null);
-    revalidatePath("/webhooks");
     return {
       ok: true,
       message: "Cleared the pasted secret.",
@@ -113,7 +102,6 @@ export async function saveWebhookSecret(_previous: ActionResult, formData: FormD
     };
   }
   setManualSecret(value);
-  revalidatePath("/webhooks");
   return {
     ok: true,
     message: "The receiver will verify signatures with the pasted secret.",
@@ -121,8 +109,7 @@ export async function saveWebhookSecret(_previous: ActionResult, formData: FormD
   };
 }
 
-export async function clearReceivedEvents(_previous: ActionResult, _formData: FormData): Promise<ActionResult> {
+export async function clearReceivedEvents(): Promise<ActionResult> {
   clearWebhookEvents();
-  revalidatePath("/webhooks");
   return { ok: true, message: "Cleared the received event list." };
 }

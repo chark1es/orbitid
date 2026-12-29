@@ -1,6 +1,3 @@
-"use server";
-
-import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/lib/action-state";
 import { describeError } from "@/lib/errors";
 import { createBackend, currentOrigin, readSecretKey, resolveApiUrl } from "@/lib/env";
@@ -58,9 +55,9 @@ export async function listDeviceApplications(): Promise<{
  * Registers a public application for this site and returns its client id. Public means no secret, and the
  * device grant does not use PKCE, so the browser can poll with client_id alone.
  */
-export async function createDeviceApplication(_previous: ActionResult, formData: FormData): Promise<ActionResult> {
+export async function createDeviceApplication(data: { name: string }): Promise<ActionResult> {
   if (!readSecretKey()) return NO_SECRET;
-  const name = String(formData.get("name") ?? "").trim() || "Playground device flow";
+  const name = data.name.trim() || "Playground device flow";
   try {
     const application = await createBackend().oauthApplications.createOAuthApplication({
       name,
@@ -70,7 +67,6 @@ export async function createDeviceApplication(_previous: ActionResult, formData:
       consentScreenEnabled: true,
       pkceRequired: false,
     });
-    revalidatePath("/device");
     return {
       ok: true,
       message: `Created application ${application.name}.`,
@@ -85,11 +81,16 @@ export async function createDeviceApplication(_previous: ActionResult, formData:
  * Starts the grant from the server: `POST /oauth/device_authorization` with the application's client id.
  * The device code stays in dev-server memory; only the user code and the link go to the page.
  */
-export async function startDeviceFlow(_previous: ActionResult, formData: FormData): Promise<ActionResult> {
-  const clientId = String(formData.get("clientId") ?? "").trim();
-  const applicationId = String(formData.get("applicationId") ?? "").trim();
-  const applicationName = String(formData.get("applicationName") ?? "").trim() || "Device flow";
-  const scopes = String(formData.get("scopes") ?? "").trim() || "openid profile email";
+export async function startDeviceFlow(data: {
+  clientId: string;
+  applicationId: string;
+  applicationName: string;
+  scopes: string;
+}): Promise<ActionResult> {
+  const clientId = data.clientId.trim();
+  const applicationId = data.applicationId.trim();
+  const applicationName = data.applicationName.trim() || "Device flow";
+  const scopes = data.scopes.trim() || "openid profile email";
   if (!clientId) {
     return {
       ok: false,
@@ -146,7 +147,6 @@ export async function startDeviceFlow(_previous: ActionResult, formData: FormDat
       polls: [],
     };
     rememberDeviceFlow(flow);
-    revalidatePath("/device");
     return {
       ok: true,
       message: `Code ${parsed.userCode} for ${applicationName}.`,
@@ -162,7 +162,7 @@ export async function startDeviceFlow(_previous: ActionResult, formData: FormDat
  * One poll of `POST /oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:device_code`.
  * Every answer is recorded so the page can show pending, slow_down, denial and the final token set.
  */
-export async function pollDeviceFlow(_previous: ActionResult, _formData: FormData): Promise<ActionResult> {
+export async function pollDeviceFlow(): Promise<ActionResult> {
   const flow = getDeviceFlow();
   if (!flow) {
     return {
@@ -192,12 +192,13 @@ export async function pollDeviceFlow(_previous: ActionResult, _formData: FormDat
     }
     const outcome = readPollOutcome(response.status, body);
     recordDevicePoll({ at: Date.now(), state: outcome.state, message: outcome.message });
-    revalidatePath("/device");
 
     if (outcome.state === "complete") {
       const tokens = outcome.tokens;
       const lines = [
-        tokens?.expiresIn !== null && tokens?.expiresIn !== undefined ? `Expires in ${tokens.expiresIn} seconds.` : null,
+        tokens?.expiresIn !== null && tokens?.expiresIn !== undefined
+          ? `Expires in ${tokens.expiresIn} seconds.`
+          : null,
         tokens?.scope ? `Scope ${tokens.scope}.` : null,
         tokens?.hasRefreshToken ? "A refresh token came with it." : null,
         tokens?.hasIdToken ? "An ID token came with it." : null,
@@ -225,8 +226,7 @@ export async function pollDeviceFlow(_previous: ActionResult, _formData: FormDat
   }
 }
 
-export async function resetDeviceFlow(_previous: ActionResult, _formData: FormData): Promise<ActionResult> {
+export async function resetDeviceFlow(): Promise<ActionResult> {
   clearDeviceFlow();
-  revalidatePath("/device");
   return { ok: true, message: "Cleared the device request from this dev server." };
 }

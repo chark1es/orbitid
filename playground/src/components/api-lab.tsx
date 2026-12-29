@@ -1,5 +1,5 @@
-"use client";
-
+import { useForm, useSelector } from "@tanstack/react-form";
+import { submitForm } from "@/components/submit-form";
 import * as React from "react";
 import { useAuth } from "@orbitid/react";
 import { Button, Input } from "@orbitid/ui";
@@ -7,10 +7,9 @@ import { CopyButton } from "./copy-button";
 import { StatusChip } from "./status-chip";
 
 interface EndpointInput {
-  name: string;
+  name: "client_id" | "scope" | "to";
   label: string;
   placeholder: string;
-  defaultValue?: string;
 }
 
 interface Endpoint {
@@ -81,7 +80,7 @@ const ENDPOINTS: Endpoint[] = [
       "Posts client_id and scope to the instance and returns the raw device code response. Start a real, pollable request on the Device flow page.",
     inputs: [
       { name: "client_id", label: "client_id", placeholder: "oa_…" },
-      { name: "scope", label: "scope", placeholder: "openid profile email", defaultValue: "openid profile email" },
+      { name: "scope", label: "scope", placeholder: "openid profile email" },
     ],
     session: false,
     upstream: "POST /oauth/device_authorization",
@@ -186,26 +185,45 @@ function ResultBlock({ state, path }: { state: CallState; path: string }) {
   );
 }
 
-function BodyFields({ endpoint }: { endpoint: Endpoint }) {
-  if (!endpoint.inputs) return null;
+function BodyFields({
+  endpoint,
+  id,
+  call,
+}: {
+  endpoint: Endpoint;
+  id: string;
+  call: (payload: Record<string, string>) => Promise<void>;
+}) {
+  const inputs = endpoint.inputs ?? [];
+  const form = useForm({
+    defaultValues: { client_id: "", scope: "openid profile email", to: "" },
+    onSubmit: ({ value }) => call(Object.fromEntries(inputs.map(({ name }) => [name, value[name].trim()]))),
+  });
+  const values = useSelector(form.store, (state) => state.values);
   return (
-    <div className="flex flex-col gap-2 pb-1 sm:flex-row sm:items-end">
-      {endpoint.inputs.map((input) => (
-        <div key={input.name} className="flex-1">
-          <label htmlFor={`${endpoint.path}-${input.name}`} className="font-data text-[0.6875rem] text-muted-foreground">
-            {input.label}
-          </label>
-          <Input
-            id={`${endpoint.path}-${input.name}`}
-            name={input.name}
-            defaultValue={input.defaultValue}
-            placeholder={input.placeholder}
-            className="font-data mt-1 h-8"
-            autoComplete="off"
-          />
-        </div>
-      ))}
-    </div>
+    <form id={id} method="post" className="px-4 pb-3" onSubmit={submitForm(form)}>
+      <div className="flex flex-col gap-2 pb-1 sm:flex-row sm:items-end">
+        {inputs.map((input) => (
+          <div key={input.name} className="flex-1">
+            <label
+              htmlFor={`${endpoint.path}-${input.name}`}
+              className="font-data text-[0.6875rem] text-muted-foreground"
+            >
+              {input.label}
+            </label>
+            <Input
+              id={`${endpoint.path}-${input.name}`}
+              name={input.name}
+              value={values[input.name]}
+              onChange={(event) => form.setFieldValue(input.name, event.target.value)}
+              placeholder={input.placeholder}
+              className="font-data mt-1 h-8"
+              autoComplete="off"
+            />
+          </div>
+        ))}
+      </div>
+    </form>
   );
 }
 
@@ -217,7 +235,7 @@ export function ApiLab() {
     setStates((current) => ({ ...current, [key]: state }));
   }
 
-  async function call(endpoint: Endpoint, withToken: boolean, form?: HTMLFormElement | null) {
+  async function call(endpoint: Endpoint, withToken: boolean, payload?: Record<string, string>) {
     const key = ENDPOINT_LABEL(endpoint);
     const started = performance.now();
     setState(key, { kind: "loading", tokenSent: withToken });
@@ -234,17 +252,7 @@ export function ApiLab() {
           return;
         }
       }
-      let body: string | undefined;
-      if (endpoint.method === "POST") {
-        const payload: Record<string, string> = {};
-        if (form) {
-          for (const input of endpoint.inputs ?? []) {
-            const field = form.elements.namedItem(input.name);
-            if (field instanceof HTMLInputElement) payload[input.name] = field.value.trim();
-          }
-        }
-        body = JSON.stringify(payload);
-      }
+      const body = endpoint.method === "POST" ? JSON.stringify(payload ?? {}) : undefined;
       const response = await fetch(endpoint.path, {
         method: endpoint.method,
         cache: "no-store",
@@ -328,13 +336,11 @@ export function ApiLab() {
                     </>
                   ) : (
                     <Button
-                      type="button"
+                      type={endpoint.inputs ? "submit" : "button"}
+                      form={endpoint.inputs ? formId : undefined}
                       size="sm"
                       disabled={loading}
-                      onClick={() => {
-                        const form = document.getElementById(formId);
-                        void call(endpoint, false, form instanceof HTMLFormElement ? form : null);
-                      }}
+                      onClick={endpoint.inputs ? undefined : () => void call(endpoint, false)}
                     >
                       {loading ? "Calling" : "Call"}
                     </Button>
@@ -343,16 +349,7 @@ export function ApiLab() {
               </div>
             </div>
             {endpoint.inputs ? (
-              <form
-                id={formId}
-                className="px-4 pb-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void call(endpoint, false, event.currentTarget);
-                }}
-              >
-                <BodyFields endpoint={endpoint} />
-              </form>
+              <BodyFields id={formId} endpoint={endpoint} call={(payload) => call(endpoint, false, payload)} />
             ) : null}
             <ResultBlock state={state} path={endpoint.path} />
           </section>

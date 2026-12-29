@@ -1,6 +1,3 @@
-"use server";
-
-import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/lib/action-state";
 import { createBackend, readSecretKey } from "@/lib/env";
 import { describeError } from "@/lib/errors";
@@ -21,14 +18,19 @@ function slugify(value: string): string {
     .slice(0, 48);
 }
 
-export async function createTestUsers(_previous: ActionResult, formData: FormData): Promise<ActionResult> {
+export async function createTestUsers(data: {
+  count: string;
+  password: string;
+  organizationName: string;
+  withOrganization: boolean;
+}): Promise<ActionResult> {
   const secretKey = readSecretKey();
   if (!secretKey) return NO_SECRET;
 
-  const count = Number(formData.get("count"));
-  const password = String(formData.get("password") ?? "");
-  const organizationName = String(formData.get("organizationName") ?? "").trim();
-  const withOrganization = formData.get("withOrganization") === "on";
+  const count = Number(data.count);
+  const password = data.password;
+  const organizationName = data.organizationName.trim();
+  const withOrganization = data.withOrganization;
 
   if (!Number.isInteger(count) || count < 1 || count > 10) {
     return {
@@ -94,7 +96,6 @@ export async function createTestUsers(_previous: ActionResult, formData: FormDat
     }
   }
 
-  revalidatePath("/seed");
   const summary = `Created ${created.length} of ${count} users`;
   return {
     ok: created.length > 0 && failures.length === 0,
@@ -106,9 +107,9 @@ export async function createTestUsers(_previous: ActionResult, formData: FormDat
   };
 }
 
-export async function deletePlaygroundUser(_previous: ActionResult, formData: FormData): Promise<ActionResult> {
+export async function deletePlaygroundUser(data: { userId: string }): Promise<ActionResult> {
   if (!readSecretKey()) return NO_SECRET;
-  const userId = String(formData.get("userId") ?? "").trim();
+  const userId = data.userId.trim();
   if (!userId) return { ok: false, message: "No user id was sent." };
 
   try {
@@ -122,14 +123,13 @@ export async function deletePlaygroundUser(_previous: ActionResult, formData: Fo
       };
     }
     await backend.users.deleteUser(userId);
-    revalidatePath("/seed");
     return { ok: true, message: `Deleted ${primaryEmailOf(user) ?? userId}.` };
   } catch (error) {
     return { ok: false, message: describeError(error) };
   }
 }
 
-export async function deleteAllPlaygroundUsers(_previous: ActionResult, _formData: FormData): Promise<ActionResult> {
+export async function deleteAllPlaygroundUsers(): Promise<ActionResult> {
   if (!readSecretKey()) return NO_SECRET;
   try {
     const backend = createBackend();
@@ -145,7 +145,6 @@ export async function deleteAllPlaygroundUsers(_previous: ActionResult, _formDat
         failures.push(`${user.id}: ${describeError(error)}`);
       }
     }
-    revalidatePath("/seed");
     return {
       ok: failures.length === 0,
       message: `Deleted ${deleted} of ${targets.length} playground users.`,

@@ -22,17 +22,18 @@ export function formatDuration(seconds: number | null | undefined): string {
 }
 
 /** Clock time with seconds for tables. `14:02:31`. */
-export function formatClock(value: number | string | Date): string {
+export function formatClock(value: number | string | Date, timeZone?: string): string {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "Unknown";
-  return date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return date.toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 /** Date and clock time, for rows that may come from another day. */
-export function formatDateTime(value: number | string | Date): string {
+export function formatDateTime(value: number | string | Date, timeZone?: string): string {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "Unknown";
   return date.toLocaleString("en-GB", {
+    timeZone,
     day: "2-digit",
     month: "short",
     hour: "2-digit",
