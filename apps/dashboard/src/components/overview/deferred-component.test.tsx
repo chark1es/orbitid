@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { lazyPage, PageFallback } from "./lazy-page";
+import { deferredComponent, DeferredFallback } from "./deferred-component";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -15,16 +15,16 @@ function deferred<T>() {
 
 const Hello = ({ name }: { name: string }) => <p>Hello {name}</p>;
 
-describe("lazyPage", () => {
+describe("deferredComponent", () => {
   it("shows the layout's fallback, never a Suspense one, until the code arrives", async () => {
     const chunk = deferred<{ default: typeof Hello }>();
-    const Page = lazyPage(() => chunk.promise);
+    const Page = deferredComponent(() => chunk.promise);
     render(
-      <PageFallback.Provider value={<p>Loading page</p>}>
+      <DeferredFallback.Provider value={<p>Loading page</p>}>
         <Suspense fallback={<p>Suspended</p>}>
           <Page name="Ada" />
         </Suspense>
-      </PageFallback.Provider>,
+      </DeferredFallback.Provider>,
     );
     expect(screen.getByText("Loading page")).toBeTruthy();
     expect(screen.queryByText("Suspended")).toBeNull();
@@ -34,15 +34,15 @@ describe("lazyPage", () => {
 
   it("renders a preloaded page on the first render", async () => {
     const load = vi.fn(() => Promise.resolve({ default: Hello }));
-    const Page = lazyPage(load);
+    const Page = deferredComponent(load);
     Page.preload();
     Page.preload();
     await Promise.resolve();
     await Promise.resolve();
     render(
-      <PageFallback.Provider value={<p>Loading page</p>}>
+      <DeferredFallback.Provider value={<p>Loading page</p>}>
         <Page name="Grace" />
-      </PageFallback.Provider>,
+      </DeferredFallback.Provider>,
     );
     expect(screen.getByText("Hello Grace")).toBeTruthy();
     expect(screen.queryByText("Loading page")).toBeNull();
@@ -54,7 +54,7 @@ describe("lazyPage", () => {
       .fn<() => Promise<{ default: typeof Hello }>>()
       .mockRejectedValueOnce(new Error("chunk missing"))
       .mockResolvedValue({ default: Hello });
-    const Page = lazyPage(load);
+    const Page = deferredComponent(load);
     Page.preload();
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
     await Promise.resolve();

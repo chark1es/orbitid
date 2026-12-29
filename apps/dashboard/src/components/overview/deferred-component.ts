@@ -1,24 +1,14 @@
 import { createContext, createElement, useContext, useEffect, useState, type ComponentType, type ReactNode } from "react";
 
-export type LazyPage<P extends object = object> = ((props: P) => ReactNode) & {
-  /** Starts downloading the page's code; safe to call any number of times. */
+export type DeferredComponent<P extends object = object> = ((props: P) => ReactNode) & {
+  /** Starts downloading the component's code; safe to call any number of times. */
   preload: () => void;
 };
 
-/** What a page shows while its code downloads; set by the layout that renders it. */
-export const PageFallback = createContext<ReactNode>(null);
+export const DeferredFallback = createContext<ReactNode>(null);
 
-/**
- * A code-split page that never suspends.
- *
- * With `lazy()` the page suspends on its first render, and once React has shown a Suspense fallback it holds the real
- * content back until the fallback has been visible for ~300 ms, so it does not flash. Every reload and every first
- * visit to a page paid that, even with the chunk in cache, and the page's own data requests waited behind it. This
- * renders the layout's {@link PageFallback} while the code loads and the page the moment it is ready.
- *
- * The current route is preloaded at boot and sidebar links preload on hover, so the fallback is rarely seen at all.
- */
-export function lazyPage<P extends object = object>(load: () => Promise<{ default: ComponentType<P> }>): LazyPage<P> {
+/** Load the chart without React's minimum Suspense display time, keeping the rest of Overview interactive. */
+export function deferredComponent<P extends object = object>(load: () => Promise<{ default: ComponentType<P> }>): DeferredComponent<P> {
   let loaded: ComponentType<P> | null = null;
   let loading: Promise<ComponentType<P>> | null = null;
   const start = () =>
@@ -31,8 +21,8 @@ export function lazyPage<P extends object = object>(load: () => Promise<{ defaul
       },
     ));
 
-  function Page(props: P) {
-    const fallback = useContext(PageFallback);
+  function Deferred(props: P) {
+    const fallback = useContext(DeferredFallback);
     const [component, setComponent] = useState<ComponentType<P> | null>(() => loaded);
     const [failure, setFailure] = useState<{ error: unknown } | null>(null);
     useEffect(() => {
@@ -51,7 +41,7 @@ export function lazyPage<P extends object = object>(load: () => Promise<{ defaul
     return component ? createElement(component, props) : fallback;
   }
 
-  return Object.assign(Page, {
+  return Object.assign(Deferred, {
     preload: () => {
       start().catch(() => {});
     },
