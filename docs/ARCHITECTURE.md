@@ -1,6 +1,6 @@
 # OrbitID architecture
 
-OrbitID is open-source authentication and user management you run yourself: an auth server, a browser SDK, React components (shadcn/ui), Next.js and backend SDKs, and an admin dashboard. The server is a Rust process backed exclusively by your Postgres. This document describes how the pieces fit and the contracts between them. For running an instance, see [SELF_HOSTING.md](SELF_HOSTING.md).
+OrbitID is open-source authentication and user management you run yourself: an auth server, a browser SDK, React components (shadcn/ui), Next.js, TanStack Start and backend SDKs, and an admin dashboard. The server is a Rust process backed exclusively by your Postgres. This document describes how the pieces fit and the contracts between them. For running an instance, see [SELF_HOSTING.md](SELF_HOSTING.md).
 
 ## Repository (Cargo workspace + bun workspaces)
 
@@ -18,9 +18,10 @@ The server is a Cargo workspace at the repository root; the SDKs, dashboard and 
 | `packages/ui` | `@orbitid/ui` | shadcn/ui primitives in `src/components/ui`, the activity board, and `src/styles.css` (Tailwind v4 tokens) |
 | `packages/react` | `@orbitid/react` | `<OrbitIDProvider>`, hooks, control components, and the prebuilt UI components built from `@orbitid/ui` |
 | `packages/nextjs` | `@orbitid/nextjs` | Next.js (App Router) integration: middleware, `auth()`, `currentUser()`, provider wrapper |
-| `apps/dashboard` | `@orbitid/dashboard` | Vite + React admin dashboard over the Backend API |
+| `packages/tanstack-start` | `@orbitid/tanstack-start` | TanStack Start integration: request middleware, `auth()`, `currentUser()`, Router-aware provider |
+| `apps/dashboard` | `@orbitid/dashboard` | TanStack Start (SPA mode) admin dashboard over the Backend API |
 | `apps/example-next` | `example-next` | Next.js demo app |
-| `playground` | `orbitid-playground` | Test site that fills itself in from the running instance; not shipped |
+| `playground` | `orbitid-playground` | TanStack Start test site that fills itself in from the running instance; not shipped |
 
 Libraries are consumed as TypeScript source (`exports` point at `./src/index.ts`); there is no build step. Import siblings as `@orbitid/shared` and so on.
 
@@ -133,8 +134,11 @@ Prebuilt components (all built with `@orbitid/ui` shadcn primitives, react-hook-
 ### `@orbitid/nextjs`
 `orbitIdMiddleware((auth, req) => …, options)` + `createRouteMatcher`, `auth()` (async, returns AuthObject + `protect()`), `currentUser()`, `<OrbitIDProvider>` server wrapper (reads env `NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY`, `ORBITID_SECRET_KEY`, `NEXT_PUBLIC_ORBITID_SIGN_IN_URL` …), `@orbitid/nextjs/server` exports (`orbitIdClient`, `verifyWebhook`), route-handler/server-action helpers, Pages-router `getAuth(req)`.
 
+### `@orbitid/tanstack-start`
+The same surface for TanStack Start, ported from `@orbitid/nextjs` and independent of `next`. `orbitIdMiddleware` is global request middleware for `createStart`; auth travels in Start's request context instead of internal headers. Browser values use `VITE_ORBITID_*`. Server functions never start a handshake redirect and are not covered by page matchers, so each one authorizes itself. See its [README](../packages/tanstack-start/README.md).
+
 ## Dashboard (`apps/dashboard`)
-Vite + React + react-router + TanStack Query + `@orbitid/ui` shadcn. The dashboard is served by the Rust server and talks to the same origin. Login is the instance's own account sign-in; an account with the Owner or Administrator role opens an httpOnly, same-origin console session (`POST /v1/operator_sessions/from_user`, or `/setup` for the first owner) → pages: Overview (stats + recharts sign-up chart + recent activity), Users (table, search/filter/sort/pagination, detail drawer/page: profile, identifiers, metadata editors, sessions, organizations, read-only MFA status, ban/lock, instance roles, delete), Organizations (list, detail: members/invitations/domains/roles), Roles & Permissions, Sessions, Invitations, Waitlist, Allow/Block lists, User & Auth settings (identifiers, password policy, social providers, MFA, sign-up mode, session lifetime), JWT templates (editor + shortcode help), Webhooks (endpoints, delivery log, retry, test), API Keys, M2M machines, OAuth apps, Enterprise SSO connections, Email/SMS settings, Appearance/branding, Audit logs. Dark mode. Same-origin with the server by default; the Vite dev server proxies the API (`ORBITID_DEV_API_URL`, default `http://localhost:4000`).
+TanStack Start in SPA mode (Router, Query, Form, Table) + `@orbitid/ui` shadcn. The build is static: there is no Node process in production. The dashboard is served by the Rust server and talks to the same origin. Login is the instance's own account sign-in; an account with the Owner or Administrator role opens an httpOnly, same-origin console session (`POST /v1/operator_sessions/from_user`, or `/setup` for the first owner) → pages: Overview (stats + recharts sign-up chart + recent activity), Users (table, search/filter/sort/pagination, detail drawer/page: profile, identifiers, metadata editors, sessions, organizations, read-only MFA status, ban/lock, instance roles, delete), Organizations (list, detail: members/invitations/domains/roles), Roles & Permissions, Sessions, Invitations, Waitlist, Allow/Block lists, User & Auth settings (identifiers, password policy, social providers, MFA, sign-up mode, session lifetime), JWT templates (editor + shortcode help), Webhooks (endpoints, delivery log, retry, test), API Keys, M2M machines, OAuth apps, Enterprise SSO connections, Email/SMS settings, Appearance/branding, Audit logs. Dark mode. Same-origin with the server by default; the Vite dev server proxies the API (`ORBITID_DEV_API_URL`, default `http://localhost:4000`).
 
 ## Horizontal scaling
 

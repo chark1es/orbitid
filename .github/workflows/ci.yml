@@ -171,6 +171,10 @@ jobs:
         run: bun run --filter '*' --filter '!@orbitid/node' test
       - name: Dashboard build
         run: bun run --filter @orbitid/dashboard build
+      - name: Playground build
+        run: bun run --filter orbitid-playground build
+        env:
+          VITE_ORBITID_PUBLISHABLE_KEY: pk_test_aHR0cDovL2xvY2FsaG9zdDo0MDAw
       - name: Example app build
         run: bun run --filter example-next build
         env:
