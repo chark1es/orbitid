@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { expect, it } from "vitest"
-import { useForm } from "react-hook-form"
+import { useForm } from "@tanstack/react-form"
 import {
+  useAppForm,
   Form,
   FormControl,
   FormDescription,
@@ -14,23 +15,30 @@ import {
 function Example() {
   const form = useForm({ defaultValues: { email: "" } })
   return (
-    <Form {...form}>
-      <FormField
-        control={form.control}
+    <Form form={form}>
+      <form.Field
         name="email"
-        rules={{ required: "Enter an email" }}
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>Email</FormLabel>
-            <FormControl>
-              <input {...field} />
-            </FormControl>
-            <FormDescription>Account email</FormDescription>
-            <FormMessage />
-          </FormItem>
+        validators={{ onSubmit: ({ value }) => value ? undefined : "Enter an email" }}
+      >
+        {(field) => (
+          <FormField field={field}>
+            <FormItem>
+              <FormLabel>Email</FormLabel>
+              <FormControl>
+                <input
+                  name={field.name}
+                  value={field.state.value}
+                  onBlur={field.handleBlur}
+                  onChange={(event) => field.handleChange(event.target.value)}
+                />
+              </FormControl>
+              <FormDescription>Account email</FormDescription>
+              <FormMessage />
+            </FormItem>
+          </FormField>
         )}
-      />
-      <button onClick={() => void form.trigger()}>Validate</button>
+      </form.Field>
+      <button onClick={() => void form.handleSubmit()}>Validate</button>
     </Form>
   )
 }
@@ -57,4 +65,40 @@ it("preserves the field slots, accessible names and message links on validation"
   expect(input.getAttribute("aria-invalid")).toBe("true")
   expect(input.getAttribute("aria-describedby")).toBe(`${hint.id} ${error.id}`)
   expect(label.getAttribute("data-error")).toBe("true")
+})
+
+function Composed() {
+  const form = useAppForm({ defaultValues: { email: "" } })
+  return (
+    <form.AppForm>
+      <form.AppField
+        name="email"
+        validators={{ onChange: ({ value }) => value.includes("@") ? undefined : { message: "Missing @" } }}
+      >
+        {(field) => (
+          <field.FormItem>
+            <field.FormLabel>Email</field.FormLabel>
+            <field.FormControl>
+              <input
+                name={field.name}
+                value={field.state.value}
+                onChange={(event) => field.handleChange(event.target.value)}
+              />
+            </field.FormControl>
+            <field.FormMessage />
+          </field.FormItem>
+        )}
+      </form.AppField>
+    </form.AppForm>
+  )
+}
+
+it("subscribes the composed controls to object errors and clears the message on correction", () => {
+  render(<Composed />)
+  const input = screen.getByLabelText("Email")
+  fireEvent.change(input, { target: { value: "ada" } })
+  expect(screen.getByRole("alert").textContent).toBe("Missing @")
+  fireEvent.change(input, { target: { value: "ada@example.org" } })
+  expect(screen.queryByRole("alert")).toBeNull()
+  expect(input.getAttribute("aria-invalid")).toBe("false")
 })
