@@ -1,30 +1,58 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { refreshSession } from "./lib/refresh-session";
 import { getRouter } from "./router";
 import { Route } from "./routes/__root";
 
-describe("playground router", () => {
-  it("matches paths case-sensitively, like the pages' active links and guards", () => {
-    const router = getRouter();
-    expect(router.getMatchedRoutes("/sign-in")[2]).toBeDefined();
-    expect(router.getMatchedRoutes("/SIGN-IN")[2]).toBeUndefined();
-  });
+vi.mock("./lib/refresh-session", () => ({ refreshSession: vi.fn() }));
 
-  it("loads the sign-in document when a signed-out visitor opens a protected page in the browser", async () => {
+it("matches paths case-sensitively, like the pages' active links and guards", () => {
+  const router = getRouter();
+  expect(router.getMatchedRoutes("/sign-in")[2]).toBeDefined();
+  expect(router.getMatchedRoutes("/SIGN-IN")[2]).toBeUndefined();
+});
+
+describe("opening a page in the browser", () => {
+  const signIn = {
+    options: { href: "/sign-in?redirect_url=http%3A%2F%2Flocalhost%3A3300%2Finspector%3Ftab%3Ddemo", reloadDocument: true },
+  };
+  const signedOut = { userId: null, status: "signed-out" };
+  const expired = { userId: null, status: "handshake" };
+  const signedIn = { userId: "user_1", status: "signed-in" };
+
+  beforeEach(() => {
     vi.stubGlobal("window", { location: { origin: "http://localhost:3300" } });
     vi.stubEnv("SSR", false);
-    try {
-      const loader = Route.options.loader as (args: unknown) => Promise<void>;
-      const load = (pathname: string) => loader({
-        context: { queryClient: { query: async () => ({ initialState: { userId: null } }) } },
-        location: { pathname, href: pathname },
-      }).catch((thrown: unknown) => thrown);
-      expect(await load("/inspector")).toMatchObject({
-        options: { href: "/sign-in?redirect_url=http%3A%2F%2Flocalhost%3A3300%2Finspector", reloadDocument: true },
-      });
-      expect(await load("/guest")).toBeUndefined();
-    } finally {
-      vi.unstubAllGlobals();
-      vi.unstubAllEnvs();
-    }
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.mocked(refreshSession).mockReset();
+  });
+
+  /** Runs the root loader. Each read of the session state takes the next answer. */
+  function open(pathname: string, ...answers: object[]) {
+    const query = vi.fn(async () => ({ initialState: answers.shift() }));
+    const loader = Route.options.loader as (args: unknown) => Promise<void>;
+    return loader({ context: { queryClient: { query } }, location: { pathname, href: `${pathname}?tab=demo` } })
+      .catch((thrown: unknown) => thrown);
+  }
+
+  it("loads the sign-in document for a signed-out visitor on a protected page only", async () => {
+    expect(await open("/inspector", signedOut)).toMatchObject(signIn);
+    expect(await open("/guest", signedOut)).toBeUndefined();
+    expect(await open("/guest", expired)).toBeUndefined();
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it("stays on the page when an expired token can be renewed", async () => {
+    vi.mocked(refreshSession).mockResolvedValue(true);
+    expect(await open("/inspector", expired, signedIn)).toBeUndefined();
+  });
+
+  it("goes to sign-in when the session behind an expired token has ended", async () => {
+    vi.mocked(refreshSession).mockResolvedValue(false);
+    expect(await open("/inspector", expired)).toMatchObject(signIn);
+    vi.mocked(refreshSession).mockResolvedValue(true);
+    expect(await open("/inspector", expired, signedOut)).toMatchObject(signIn);
   });
 });

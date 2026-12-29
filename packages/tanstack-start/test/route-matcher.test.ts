@@ -52,6 +52,29 @@ describe("createRouteMatcher", () => {
     expect(createRouteMatcher((req) => req.url.includes("token"))(request("/reset?token=1"))).toBe(true);
   });
 
+  it.each(["/private", "/PRIVATE", "/private/", "/private//", "/%70rivate", "/%50RIVATE", "/priv%61te?x=1"])(
+    "matches %s, which the router opens as /private",
+    (path) => {
+      for (const pattern of ["/private", "/private/", "/private(.*)", "/private/:path*", /^\/private(\/|$)/i]) {
+        expect(createRouteMatcher(pattern)(request(path)), String(pattern)).toBe(true);
+      }
+    },
+  );
+
+  it("keeps matching when a later segment holds line breaks or malformed escapes", () => {
+    for (const rest of ["%0A", "%E2%80%A8", "%FF", "%2F", "%25", "%5C"]) {
+      expect(createRouteMatcher("/private(.*)")(request(`/%70rivate/${rest}`)), rest).toBe(true);
+    }
+  });
+
+  it("leaves encoded separators alone and matches readable non-ASCII patterns", () => {
+    expect(createRouteMatcher("/a/b")(request("/a%2Fb"))).toBe(false);
+    expect(createRouteMatcher("/caf\u00e9")(request("/caf%C3%A9"))).toBe(true);
+    expect(createRouteMatcher("/caf%C3%A9")(request("/caf%C3%A9"))).toBe(true);
+    expect(createRouteMatcher("/")(request("/"))).toBe(true);
+    expect(createRouteMatcher("/")(request("/private"))).toBe(false);
+  });
+
   it("ORs arrays and ignores the query string", () => {
     const matcher = createRouteMatcher(["/dashboard(.*)", /^\/account$/]);
     expect(matcher(request("/account?tab=security"))).toBe(true);

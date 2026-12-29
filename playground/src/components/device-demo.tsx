@@ -104,8 +104,9 @@ export function DeviceDemo({
     return () => window.clearInterval(timer);
   }, [autoPoll, flow, complete, pollAction, polling]);
 
+  // Submitting needs the page's script, so nothing here can be used until it runs.
   return (
-    <div className="space-y-8">
+    <fieldset disabled={!hydrated} className="min-w-0 space-y-8">
       <section aria-labelledby="start-title" className="border">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <div>
@@ -406,6 +407,6 @@ export function DeviceDemo({
         </Link>{" "}
         for the handshake and the other new endpoints.
       </p>
-    </div>
+    </fieldset>
   );
 }

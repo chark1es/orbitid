@@ -19,11 +19,13 @@ import { renderCell, stackedCell, type DashboardTable } from "../../../component
 import { TableRows, VIRTUAL_THRESHOLD } from "../../../components/shared/table-rows";
 
 /** The same cell templates supply the full desktop cells and the unwrapped stacked fields. */
-export function RuledTable<T extends RowData>({ table, className, fullWidth, virtualize }: {
+export function RuledTable<T extends RowData>({ table, className, fullWidth, virtualize, hasControls }: {
   table: DashboardTable<T>;
   className?: string;
   fullWidth?: React.ReactElement<React.ComponentProps<typeof TableCell>>;
   virtualize?: boolean;
+  /** Set when some rows offer nothing to focus. See `TableRows`. */
+  hasControls?: (row: T) => boolean;
 }) {
   const stacked = useMediaQuery("(max-width: 639px)");
   const headers = table.getHeaderGroups()[0].headers;
@@ -35,13 +37,17 @@ export function RuledTable<T extends RowData>({ table, className, fullWidth, vir
     ? table.getPrePaginatedRowModel().rows.slice(lastPage * pageSize)
     : table.getRowModel().rows;
   const virtual = !!virtualize && rows.length > VIRTUAL_THRESHOLD;
+  const rowHasControls = React.useMemo(
+    () => hasControls && ((row: (typeof rows)[number]) => hasControls(row.original)),
+    [hasControls],
+  );
 
   if (stacked) {
     return (
       <div className={cn("w-full border-y border-border", className)} data-slot="ruled-table-stack">
         <ul className="divide-y divide-border">
           {fullWidth ? <li className="min-w-0 px-3 py-3">{fullWidth.props.children}</li> : null}
-          <TableRows rows={rows} virtual={virtual} stacked>
+          <TableRows rows={rows} virtual={virtual} hasControls={rowHasControls} stacked>
             {(row, props) => {
               const [primary, ...rest] = row.getAllCells();
               const action = rest.find(({ column }) => column.id === "actions");
@@ -94,7 +100,7 @@ export function RuledTable<T extends RowData>({ table, className, fullWidth, vir
         </TableHeader>
         <TableBody>
           {fullWidth ? <TableRow>{fullWidth}</TableRow> : null}
-          <TableRows rows={rows} virtual={virtual}>
+          <TableRows rows={rows} virtual={virtual} hasControls={rowHasControls}>
             {(row, props) => (
               <TableRow key={row.id} {...props}>
                 {row.getAllCells().map((cell) => (

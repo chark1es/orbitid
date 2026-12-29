@@ -58,7 +58,8 @@ export function SeedManager({
   loadError?: string;
   scanned?: number;
 }) {
-  const timeZone = useHydrated() ? undefined : "UTC";
+  const hydrated = useHydrated();
+  const timeZone = hydrated ? undefined : "UTC";
   const [createState, createAction, creating] = usePlaygroundAction(createTestUsers, "/seed");
   const [deleteAllState, deleteAllAction, deletingAll] = usePlaygroundAction(deleteAllPlaygroundUsers, "/seed");
   const [deleteState, deleteAction, deleting] = usePlaygroundAction(deletePlaygroundUser, "/seed");
@@ -74,8 +75,9 @@ export function SeedManager({
         ? `, from the ${scanned} newest users the instance returned`
         : "";
 
+  // Submitting needs the page's script, so nothing here can be used until it runs.
   return (
-    <div className="space-y-8">
+    <fieldset disabled={!hydrated} className="min-w-0 space-y-8">
       <section aria-labelledby="create-users-title" className="border">
         <div className="border-b px-4 py-3">
           <h2 id="create-users-title" className="text-base">
@@ -246,6 +248,6 @@ export function SeedManager({
           </table>
         )}
       </section>
-    </div>
+    </fieldset>
   );
 }

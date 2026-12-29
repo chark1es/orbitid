@@ -7,8 +7,32 @@ export type RouteMatcher = (req: RouteMatcherRequest) => boolean;
 export type RouteMatcherPattern = string | RegExp;
 export type RouteMatcherParam = RouteMatcherPattern | RouteMatcher | Array<RouteMatcherPattern | RouteMatcher>;
 
+/** Decode a path the way Start's router does before matching. What it leaves encoded stays encoded here too. */
+function decodePath(path: string): string {
+  const decode = (text: string) => {
+    try {
+      return decodeURI(text);
+    } catch {
+      return text;
+    }
+  };
+  return path.replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
+    run.split(/(%25|%5C)/i).map((part, index) => {
+      if (index % 2) return part;
+      const whole = decode(part);
+      const decoded = whole === part ? part.replace(/%../g, decode) : whole;
+      // eslint-disable-next-line no-control-regex
+      return decoded.replace(/[\x00-\x1f\x7f"<>`{}]/g, encodeURIComponent);
+    }).join(""));
+}
+
+/** `/Admin/`, `/admin` and `/%61dmin` open the same page, so patterns see one spelling. */
+function canonicalPath(path: string): string {
+  return decodePath(path).replace(/(?<=.)\/+$/, "");
+}
+
 /**
- * Compile a path pattern into a RegExp.
+ * Compile a path pattern into a RegExp. Case is ignored, as in Start's router by default.
  *
  * Supported syntax:
  * - `:param`          → one path segment           (`/api/:id`)
@@ -91,20 +115,21 @@ export function compileRoutePattern(pattern: string): RegExp {
     source += `\\${char}`;
     i += 1;
   }
-  return new RegExp(`^${source}$`);
+  return new RegExp(`^${source}$`, "is");
 }
 
 function pathnameOf(req: RouteMatcherRequest): string {
-  if (req.pathname) return req.pathname;
+  if (req.pathname) return canonicalPath(req.pathname);
   try {
-    return new URL(req.url).pathname;
+    return canonicalPath(new URL(req.url).pathname);
   } catch {
-    return req.url;
+    return canonicalPath(req.url);
   }
 }
 
 /**
- * Create a matcher for middleware route protection.
+ * Create a matcher for middleware route protection. Strings and regular expressions are tested against the decoded
+ * path without a trailing slash. Strings also ignore case. A regular expression keeps its own flags.
  *
  * ```ts
  * const isProtectedRoute = createRouteMatcher(['/dashboard(.*)', '/api/:path*']);
@@ -124,7 +149,7 @@ export function createRouteMatcher(patterns: RouteMatcherParam): RouteMatcher {
       const regex = new RegExp(source, flags);
       return (req: RouteMatcherRequest) => regex.test(pathnameOf(req));
     }
-    const regex = compileRoutePattern(pattern);
+    const regex = compileRoutePattern(canonicalPath(pattern));
     return (req: RouteMatcherRequest) => regex.test(pathnameOf(req));
   });
 

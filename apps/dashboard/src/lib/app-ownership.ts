@@ -4,13 +4,13 @@ import { allOrganizationsQuery, applicationsQuery } from "./page-queries";
 
 /** Every organization, for owner pickers and owner labels. Shares the `organizations` cache prefix. */
 export function useAllOrganizations(enabled = true) {
-  const query = useQuery({ ...allOrganizationsQuery, enabled });
+  const query = useQuery({ ...allOrganizationsQuery, enabled, retryOnMount: true });
   return { ...query, organizations: query.data?.data ?? [] };
 }
 
 /** Every OAuth application. Shares the cache key the OAuth applications page refetches. */
 export function useAllOAuthApplications(enabled = true) {
-  const query = useQuery({ ...applicationsQuery, enabled });
+  const query = useQuery({ ...applicationsQuery, enabled, retryOnMount: true });
   return { ...query, applications: query.data?.data ?? [] };
 }
 

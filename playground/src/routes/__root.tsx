@@ -5,6 +5,7 @@ import { PlaygroundLayout } from "@/components/playground-layout";
 import NotFound from "@/components/not-found";
 import { ThemeProvider } from "@/components/theme-provider";
 import { protectedPaths } from "@/lib/protected-paths";
+import { refreshSession } from "@/lib/refresh-session";
 import { shellQuery } from "@/lib/shell";
 import stylesheet from "@/globals.css?url";
 
@@ -25,13 +26,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   }),
   shouldReload: true,
   loader: async ({ context, location }) => {
-    const { initialState } = await context.queryClient.query(shellQuery);
+    let { initialState } = await context.queryClient.query(shellQuery);
     // A client transition runs middleware on the RPC URL, not the destination.
-    if (!import.meta.env.SSR && protectedPaths.test(location.pathname) && !initialState.userId) {
-      const back = new URL(location.href, window.location.origin);
-      // Load the document: a sign-in widget that is already mounted keeps its old step and return URL.
-      throw redirect({ href: buildAuthUrl(getPublicEnv().signInUrl, back.href), reloadDocument: true });
+    if (import.meta.env.SSR || !protectedPaths.test(location.pathname) || initialState.userId) return;
+    // The token expired but the session may be live. Renew it here: a document load would race the provider's renewal.
+    if (initialState.status === "handshake" && (await refreshSession())) {
+      ({ initialState } = await context.queryClient.query(shellQuery));
+      if (initialState.userId) return;
     }
+    const back = new URL(location.href, window.location.origin);
+    // Load the document: a sign-in widget that is already mounted keeps its old step and return URL.
+    throw redirect({ href: buildAuthUrl(getPublicEnv().signInUrl, back.href), reloadDocument: true });
   },
   shellComponent: Document,
   notFoundComponent: () => (

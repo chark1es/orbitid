@@ -122,3 +122,15 @@ describe("verifyWebhook", () => {
     ).rejects.toMatchObject({ reason: "invalid-payload" });
   });
 });
+
+it("reads header records whatever their case", async () => {
+  const body = JSON.stringify({ type: "user.created", data: { id: "user_1" } });
+  const event = await verifyWebhook(
+    {
+      headers: { "Svix-Id": "msg_1", "SVIX-TIMESTAMP": String(NOW), "Svix-Signature": `v1,${signatureFor("msg_1", NOW, body)}` },
+      body,
+    },
+    { secret: SECRET, now: () => NOW * 1000 },
+  );
+  expect(event.type).toBe("user.created");
+});

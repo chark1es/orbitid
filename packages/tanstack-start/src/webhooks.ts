@@ -54,7 +54,9 @@ function headerValue(
   name: string,
 ): string | null {
   if (headers instanceof Headers) return headers.get(name);
-  const value = headers[name] ?? headers[name.toLowerCase()];
+  const wanted = name.toLowerCase();
+  const key = Object.keys(headers).find((candidate) => candidate.toLowerCase() === wanted);
+  const value = key === undefined ? undefined : headers[key];
   if (Array.isArray(value)) return value[0] ?? null;
   return value ?? null;
 }

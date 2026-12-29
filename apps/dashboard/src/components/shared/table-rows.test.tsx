@@ -73,3 +73,22 @@ describe.each([true, false])("virtual tables (ruled=%s)", (ruled) => {
     }
   });
 });
+
+it("keeps the next usable control in reach across rows that have none", () => {
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(40);
+  const usable = (row: { id: string }) => Number(row.id) % 100 === 0;
+  const sparse: typeof columns = [
+    { id: "name", header: "Key", cell: ({ row }) => <TableCell>Key {row.id}</TableCell> },
+    { id: "actions", header: "Actions", cell: ({ row }) => <TableCell><button disabled={!usable(row.original)}>Revoke {row.id}</button></TableCell> },
+  ];
+  function Sparse() {
+    const table = useDataTable({ columns: sparse, rows, rowKey: (row) => row.id });
+    return <RuledTable table={table} virtualize hasControls={usable} />;
+  }
+  const { container } = render(<Sparse />);
+  const enabled = () => [...container.querySelectorAll("button:enabled")].map((button) => button.textContent);
+  expect(enabled()).toEqual(["Revoke 0", "Revoke 100"]);
+  act(() => screen.getByText("Revoke 100").focus());
+  expect(enabled()).toEqual(["Revoke 0", "Revoke 100", "Revoke 200"]);
+  expect(container.querySelectorAll("[data-index]").length).toBeLessThan(50);
+});

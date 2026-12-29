@@ -51,6 +51,13 @@ try {
   assert.equal(login.pathname, "/fixture-login");
   assert.equal(login.searchParams.get("redirect_url"), `${origin}/private`);
 
+  // Every spelling the router opens as /private has to meet the guard.
+  for (const path of ["/PRIVATE", "/private/", "/%70rivate", "/%50RIVATE", "/priv%61te?tab=1"]) {
+    const response = await document(path);
+    assert.equal(response.status, 307, path);
+    assert.equal(new URL(response.headers.get("location"), origin).pathname, "/fixture-login", path);
+  }
+
   const start = await document("/private?tab=1", "__client_uat=1");
   assert.equal(start.status, 307);
   const location = new URL(start.headers.get("location"));

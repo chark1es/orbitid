@@ -76,6 +76,8 @@ Set these on the server side of your own app: the Next.js or TanStack Start serv
 
 These are compiled into your site's client code, so everyone can read them. They contain no secrets: the publishable key only says which OrbitID instance to talk to. Next.js inlines variables that start with `NEXT_PUBLIC_`; other frameworks have their own prefix (`VITE_`, `PUBLIC_`) and the React SDK accepts the key as a prop.
 
+`@orbitid/tanstack-start` reads the same six variables with the `VITE_` prefix instead of `NEXT_PUBLIC_`, for example `VITE_ORBITID_PUBLISHABLE_KEY`.
+
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `NEXT_PUBLIC_ORBITID_PUBLISHABLE_KEY` | **yes** | Publishable key (`pk_…`). The server prints it on start and the dashboard shows it. |
@@ -84,7 +86,7 @@ These are compiled into your site's client code, so everyone can read them. They
 | `NEXT_PUBLIC_ORBITID_SIGN_UP_URL` | no (`/sign-up`) | Where your sign-up page lives. |
 | `NEXT_PUBLIC_ORBITID_AFTER_SIGN_IN_URL` | no (`/`) | Where users land after signing in. |
 | `NEXT_PUBLIC_ORBITID_AFTER_SIGN_UP_URL` | no (`/`) | Where users land after signing up. |
-| `VITE_ORBITID_API_URL` | no | API origin the dashboard bundle calls. Leave it empty: the dashboard is same-origin with the instance it serves, which its operator session cookie requires. Only a Vite development server sets it (with a matching proxy). See [DASHBOARD.md](DASHBOARD.md). |
+| `VITE_ORBITID_API_URL`, when building OrbitID's own dashboard | no | API origin the dashboard bundle calls. Leave it empty: the dashboard is same-origin with the instance it serves, which its operator session cookie requires. Only a Vite development server sets it (with a matching proxy). See [DASHBOARD.md](DASHBOARD.md). |
 
 ## Which file does each label go in?
 

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useLocation } from "@tanstack/react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getRouter } from "./router";
+import { Route as InvitationsRoute } from "./routes/_console.invitations";
 import { TestRouter } from "./test/router";
 import { instanceBody, mockApi } from "./pages/_config/__tests__/harness";
 
@@ -78,6 +79,47 @@ describe("console routing", () => {
     expect(lists()).toEqual([]);
     fireEvent.click(link);
     await waitFor(() => expect(lists()).toHaveLength(1));
+  });
+
+  it("drops a typed search that is still pending when another page is opened", async () => {
+    const calls = mockApi();
+    const options: { loader?: unknown } = InvitationsRoute.options;
+    const loader = options.loader;
+    let arrive!: () => void;
+    options.loader = () => new Promise<void>((resolve) => { arrive = resolve; });
+    try {
+      renderAt("/users?limit=50");
+      const search = await screen.findByLabelText("Search");
+      fireEvent.change(search, { target: { value: "adams" } });
+      fireEvent.click(screen.getByRole("link", { name: "Invitations" }));
+      await waitFor(() => expect(screen.getByTestId("location").textContent).toBe("/invitations"));
+      // Longer than the search field's debounce, while Users is still the page on screen.
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 450)); });
+      expect(screen.getByLabelText("Search")).toBe(search);
+      await act(async () => arrive());
+      expect(((await screen.findByLabelText("Search invitations")) as HTMLInputElement).value).toBe("");
+      expect(screen.getByTestId("location").textContent).toBe("/invitations");
+      const users = calls.filter((call) => call.url.includes("/v1/users?"));
+      expect(users.every((call) => call.url.includes("limit=50"))).toBe(true);
+      expect(calls.some((call) => call.url.includes("adams"))).toBe(false);
+    } finally {
+      options.loader = loader;
+    }
+  });
+
+  it("asks once when a page's first request is refused", async () => {
+    const calls = mockApi({
+      handle: ({ url }) => url.includes("/v1/users?")
+        ? Response.json({ errors: [{ long_message: "Slow down" }] }, { status: 429 })
+        : undefined,
+    });
+    renderAt("/users");
+    await screen.findByText(/Slow down/);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    const users = () => calls.filter((call) => call.url.includes("/v1/users?"));
+    expect(users()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(users()).toHaveLength(2));
   });
 
   it("keeps unknown routes in the console and allows navigation back to the overview", async () => {

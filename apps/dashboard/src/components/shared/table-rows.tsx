@@ -17,6 +17,8 @@ interface RowProps {
 interface RowsProps<T> {
   rows: T[];
   stacked?: boolean;
+  /** Set when some rows offer nothing to focus, so Tab can still reach the next row that does. */
+  hasControls?: (row: T) => boolean;
   children: (row: T, props: RowProps) => ReactNode;
 }
 
@@ -25,7 +27,7 @@ export function TableRows<T extends { id: string }>(props: RowsProps<T> & { virt
   return <VirtualRows {...props} />;
 }
 
-function VirtualRows<T extends { id: string }>({ rows, stacked, children }: RowsProps<T>) {
+function VirtualRows<T extends { id: string }>({ rows, stacked, hasControls, children }: RowsProps<T>) {
   const start = useRef<HTMLElement | null>(null);
   const anchor = useCallback((node: HTMLElement | null) => { start.current = node; }, []);
   const [margin, setMargin] = useState(0);
@@ -50,13 +52,25 @@ function VirtualRows<T extends { id: string }>({ rows, stacked, children }: Rows
 
   const rangeExtractor = useCallback((range: Range) => {
     const indexes = defaultRangeExtractor(range);
-    if (focusIndex < 0) return indexes;
-    // Keep the active control mounted even when the user scrolls away. Include
-    // its neighbours so Tab and Shift+Tab can continue in document order.
     const retained = new Set(indexes);
-    for (let i = Math.max(0, focusIndex - 1); i <= Math.min(range.count - 1, focusIndex + 1); i++) retained.add(i);
+    const retainNearest = (from: number, step: 1 | -1) => {
+      let index = from;
+      while (index >= 0 && index < range.count && hasControls && !hasControls(rows[index])) index += step;
+      if (index >= 0 && index < range.count) retained.add(index);
+    };
+    if (hasControls && indexes.length > 0) {
+      retainNearest(indexes[0] - 1, -1);
+      retainNearest(indexes[indexes.length - 1] + 1, 1);
+    }
+    if (focusIndex >= 0) {
+      // Keep the active control mounted even when the user scrolls away. Include
+      // its neighbours so Tab and Shift+Tab can continue in document order.
+      retained.add(focusIndex);
+      retainNearest(focusIndex - 1, -1);
+      retainNearest(focusIndex + 1, 1);
+    }
     return [...retained].sort((a, b) => a - b);
-  }, [focusIndex]);
+  }, [focusIndex, hasControls, rows]);
 
   const virtualizer = useWindowVirtualizer<HTMLElement>({
     count: rows.length,

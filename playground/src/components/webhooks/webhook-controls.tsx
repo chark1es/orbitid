@@ -1,3 +1,4 @@
+import { useHydrated } from "@tanstack/react-router";
 import { useForm, useSelector } from "@tanstack/react-form";
 import { submitForm } from "@/components/submit-form";
 import { usePlaygroundAction } from "@/components/use-playground-action";
@@ -38,8 +39,11 @@ export function WebhookControls({ endpointId }: { endpointId: string | null }) {
   const secret = useSelector(form.store, (state) => state.values.secret);
   const [clearState, clearAction, clearing] = usePlaygroundAction(clearReceivedEvents, "/webhooks");
 
+  // Submitting needs the page's script, so nothing here can be used until it runs.
+  const hydrated = useHydrated();
+
   return (
-    <div className="space-y-6">
+    <fieldset disabled={!hydrated} className="min-w-0 space-y-6">
       <section aria-labelledby="register-title" className="border">
         <div className="border-b px-4 py-3">
           <h2 id="register-title" className="text-base">
@@ -129,6 +133,6 @@ export function WebhookControls({ endpointId }: { endpointId: string | null }) {
           <ActionFeedback state={clearState} />
         </div>
       </section>
-    </div>
+    </fieldset>
   );
 }

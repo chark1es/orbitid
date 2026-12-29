@@ -160,9 +160,14 @@ import { createRouteMatcher } from "@orbitid/tanstack-start/server";
 createRouteMatcher("/api/:id");                     // one segment
 createRouteMatcher("/api/:path*");                  // includes /api
 createRouteMatcher("/admin/**");                    // descendants
-createRouteMatcher([/^\/account(\/|$)/, "/me"]);
+createRouteMatcher([/^\/account(\/|$)/i, "/me"]);
 createRouteMatcher((request) => new URL(request.url).pathname.startsWith("/private"));
 ```
+
+Start's router opens the same page for `/admin`, `/ADMIN`, `/admin/` and `/%61dmin`. String patterns match all of
+them. Regular expressions are tested against the decoded path without its trailing slash, but need the `i` flag to
+ignore case unless your router sets `caseSensitive: true`. A function receives the raw request, so it has to handle
+these spellings itself.
 
 Inside the middleware handler, `await auth.protect()` short-circuits with a plain 307 for a signed-out
 visitor, or a 404 when an authenticated visitor fails a check. Return `auth.redirectToSignIn()` or

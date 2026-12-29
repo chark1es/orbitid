@@ -213,8 +213,13 @@ export function TokensSection({ ctl }: { ctl: M2MController }) {
       ) : tokens.length === 0 ? (
         <EmptyState compact title="No tokens" description="Mint a test token, or let a machine request one at runtime." />
       ) : (
-        <RuledTable table={grid} virtualize />
+        <RuledTable table={grid} virtualize hasControls={isLive} />
       )}
     </section>
   );
+}
+
+/** A revoked token has no action left. */
+function isLive(token: { revoked: boolean }) {
+  return !token.revoked;
 }
