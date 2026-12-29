@@ -89,6 +89,14 @@ Public clients and clients with `pkce_required` must use PKCE. Send a 43-charact
 and an explicit `code_challenge_method=S256` together. Use a 43–128 character unreserved verifier at exchange.
 For confidential clients that omit PKCE, omit the verifier too.
 
+## Endpoint budgets
+
+When rate limiting is enabled, each minute the authorization, token, revocation and machine-token endpoints
+each allow 120 requests per source and 1,200 per client. Introspection allows 600 and 6,000 respectively.
+Source counters run before body parsing. Only known authorization clients or successfully authenticated
+token clients accrue client counters. These PostgreSQL counters are shared across servers. Honor HTTP 429
+and `Retry-After`, and configure trusted proxy addresses before rollout. Device verification has its own limits.
+
 ## Endpoints
 
 | Endpoint | Purpose |

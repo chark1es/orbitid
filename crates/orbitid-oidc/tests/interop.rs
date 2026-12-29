@@ -863,3 +863,72 @@ async fn unsupported_response_modes_are_rejected_before_issuing_codes() {
         assert_eq!(result.value()["error"], "unsupported_response_mode");
     }
 }
+
+#[tokio::test]
+async fn userinfo_requires_one_token_transport() {
+    let h = harness().await;
+    let mixed = h
+        .form_with_auth(
+            "/oauth/userinfo",
+            &[("access_token", "body")],
+            "Bearer header",
+        )
+        .await;
+    assert_eq!(mixed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(mixed.value()["error"], "invalid_request");
+    let duplicate = h
+        .form(
+            "/oauth/userinfo",
+            &[("access_token", "a"), ("access_token", "b")],
+        )
+        .await;
+    assert_eq!(duplicate.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn oauth_budgets_are_scoped_to_endpoint_and_registered_client() {
+    let h = harness().await;
+    settings(&h, json!({"security":{"rateLimitEnabled":true}})).await;
+    let app = h.create_app(json!({})).await;
+    let other = h.create_app(json!({})).await;
+    let path = |client: &serde_json::Value| {
+        format!(
+            "/oauth/authorize?client_id={}",
+            client["client_id"].as_str().unwrap()
+        )
+    };
+    assert_eq!(
+        h.client.get(&path(&app), &[]).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let key = format!("oauth:authorize:client:{}", app["id"].as_str().unwrap());
+    sqlx::query("UPDATE rate_limit_windows SET count=1200 WHERE key=$1")
+        .bind(&key)
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    let blocked = h.client.get(&path(&app), &[]).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked.headers.contains_key("retry-after"));
+    assert_eq!(
+        h.client.get(&path(&other), &[]).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let params = [("grant_type", "unknown")];
+    assert_eq!(
+        h.form("/oauth/token", &params).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    sqlx::query("UPDATE rate_limit_windows SET count=120 WHERE key LIKE 'oauth:token:ip:%'")
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        h.form("/oauth/token", &params).await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_ne!(
+        h.form("/oauth/revoke", &[("token", "a")]).await.status,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}

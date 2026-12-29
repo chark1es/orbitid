@@ -293,15 +293,17 @@ async fn machine_secret_mints_tokens_at_the_oauth_endpoint() {
     assert!(body["expires_in"].as_i64().unwrap() > 100);
     assert!(body.get("machine_token").is_some());
 
+    let credentials = json!({
+        "machine_id": id,
+        "machine_secret": secret,
+        "token_format": "jwt"
+    });
+    // The admin harness adds a Bearer header, which conflicts with body credentials.
+    let conflicting = h.post("/oauth/m2m/token", credentials.clone()).await;
+    assert_eq!(conflicting.status, StatusCode::UNAUTHORIZED);
     let via_body = h
-        .post(
-            "/oauth/m2m/token",
-            json!({
-                "machine_id": id,
-                "machine_secret": secret,
-                "token_format": "jwt"
-            }),
-        )
+        .client
+        .post("/oauth/m2m/token", Some(credentials), &[])
         .await;
     assert_eq!(via_body.status, StatusCode::OK);
     assert_eq!(
@@ -313,6 +315,25 @@ async fn machine_secret_mints_tokens_at_the_oauth_endpoint() {
         3
     );
 
+    let mixed = h
+        .form_with_auth(
+            "/oauth/m2m/token",
+            &[("machine_id", id), ("machine_secret", secret)],
+            &basic(id, secret),
+        )
+        .await;
+    assert_eq!(mixed.status, StatusCode::BAD_REQUEST);
+    let duplicate = h
+        .form(
+            "/oauth/m2m/token",
+            &[
+                ("machine_id", id),
+                ("machine_id", id),
+                ("machine_secret", secret),
+            ],
+        )
+        .await;
+    assert_eq!(duplicate.status, StatusCode::BAD_REQUEST);
     let wrong_secret = h
         .form(
             "/oauth/m2m/token",

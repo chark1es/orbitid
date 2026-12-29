@@ -5,6 +5,7 @@ pub mod access_grants;
 pub mod api_keys;
 pub mod api_keys_frontend;
 pub mod applications;
+mod budget;
 pub mod consent;
 pub mod device;
 pub mod device_client;

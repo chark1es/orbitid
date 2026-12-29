@@ -9,7 +9,6 @@ use axum::Router;
 use serde::Deserialize;
 use serde_json::Value;
 
-use orbitid_core::http::json::parse_request_body;
 use orbitid_core::http::MAX_JSON_BYTES;
 use orbitid_core::state::AppState;
 
@@ -36,7 +35,7 @@ pub fn router() -> Router<AppState> {
 
 /// Keep the OAuth error envelope even for malformed bodies. Deserialize
 /// directly into the request struct so duplicate fields are not overwritten.
-struct OAuthBody<T>(T);
+pub(super) struct OAuthBody<T>(pub T);
 
 impl<T: serde::de::DeserializeOwned> FromRequest<AppState> for OAuthBody<T> {
     type Rejection = OAuthError;
@@ -53,6 +52,11 @@ impl<T: serde::de::DeserializeOwned> FromRequest<AppState> for OAuthBody<T> {
         let bytes = orbitid_core::http::json::read_body_capped(body, MAX_JSON_BYTES)
             .await
             .map_err(|_| invalid())?;
+        if bytes.is_empty() && parts.uri.path() == "/oauth/userinfo" {
+            return serde_json::from_value(serde_json::json!({}))
+                .map(Self)
+                .map_err(|_| invalid());
+        }
         if mime.eq_ignore_ascii_case("application/json") {
             return serde_json::from_slice(&bytes)
                 .map(Self)
@@ -118,6 +122,7 @@ fn token_response(tokens: impl serde::Serialize) -> Response {
 }
 
 async fn token(
+    budget: super::budget::Budget,
     State(state): State<AppState>,
     headers: HeaderMap,
     OAuthBody(body): OAuthBody<TokenRequest>,
@@ -132,6 +137,7 @@ async fn token(
         body.client_secret.as_deref(),
     )
     .await?;
+    budget.client(&state, &app_row.id).await?;
     match body.grant_type.as_str() {
         "authorization_code" => {
             let Some(code) = body.code.as_deref().filter(|value| !value.is_empty()) else {
@@ -215,52 +221,43 @@ async fn token(
     }
 }
 
-/// Bearer token from the header or an `access_token`
-/// form/JSON field (POST).
-async fn presented_access_token(request: Request) -> String {
-    let method = request.method().clone();
-    let headers = request.headers().clone();
+#[derive(Deserialize)]
+struct UserInfoBody {
+    access_token: Option<String>,
+}
 
-    let authorization = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    let bearer = match authorization
-        .get(..7)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("bearer "))
-    {
-        Some(_) => authorization[7..].trim(),
-        None => "",
-    };
-    if !bearer.is_empty() {
-        return bearer.to_string();
+async fn presented_access_token(state: &AppState, request: Request) -> Result<String, OAuthError> {
+    let headers = request.headers();
+    let mut auth = headers.get_all(header::AUTHORIZATION).iter();
+    let header = auth.next();
+    let query_token =
+        url::form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
+            .any(|(key, _)| key == "access_token");
+    if auth.next().is_some() || (query_token && header.is_some()) {
+        return Err(OAuthError::invalid_request("Use only one bearer token"));
     }
-    if method == axum::http::Method::GET {
-        return String::new();
+    let bearer = header
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
+        .map(|(_, token)| token.trim().to_owned());
+    let has_header = header.is_some();
+    if request.method() == axum::http::Method::POST {
+        let OAuthBody(body) = OAuthBody::<UserInfoBody>::from_request(request, state).await?;
+        if let Some(token) = body.access_token {
+            if has_header || query_token {
+                return Err(OAuthError::invalid_request("Use only one bearer token"));
+            }
+            return Ok(token);
+        }
     }
-    let content_type = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !content_type.contains("application/json") && !content_type.contains("form") {
-        return String::new();
-    }
-    let (parts, body) = request.into_parts();
-    let Ok(Value::Object(map)) = parse_request_body(&parts.headers, body, MAX_JSON_BYTES).await
-    else {
-        return String::new();
-    };
-    map.get("access_token")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
+    Ok(bearer.unwrap_or_default())
 }
 
 async fn userinfo(State(state): State<AppState>, request: Request) -> HandlerResult<Response> {
     let headers = request.headers().clone();
     let issuer = issuer_for(&state, &headers);
-    let bearer = presented_access_token(request).await;
+    let bearer = presented_access_token(&state, request).await?;
     if bearer.is_empty() {
         return Err(
             OAuthError::unauthorized("invalid_token", "An access token is required").into(),
@@ -290,6 +287,7 @@ fn validate_token(token: &str) -> Result<(), OAuthError> {
 }
 
 async fn revoke(
+    budget: super::budget::Budget,
     State(state): State<AppState>,
     headers: HeaderMap,
     OAuthBody(body): OAuthBody<RevocationRequest>,
@@ -304,11 +302,13 @@ async fn revoke(
         body.client_secret.as_deref(),
     )
     .await?;
+    budget.client(&state, &app_row.id).await?;
     revoke_token(&state, &app_row, &body.token).await?;
     Ok(StatusCode::OK.into_response())
 }
 
 async fn introspect(
+    budget: super::budget::Budget,
     State(state): State<AppState>,
     headers: HeaderMap,
     OAuthBody(body): OAuthBody<RevocationRequest>,
@@ -323,6 +323,7 @@ async fn introspect(
         body.client_secret.as_deref(),
     )
     .await?;
+    budget.client(&state, &app_row.id).await?;
     // RFC 7662 requires confidential client authentication.
     if app_row.is_public {
         return Err(OAuthError::invalid_client("Public clients cannot introspect tokens").into());

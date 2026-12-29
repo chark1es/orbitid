@@ -580,3 +580,40 @@ async fn connecting_requires_the_starting_user_to_still_be_signed_in() {
         .unwrap()
         .contains("__orbit_error=client_state_invalid"));
 }
+
+#[tokio::test]
+async fn ambiguous_callback_does_not_consume_state() {
+    let provider = provider(OidcUser::default()).await;
+    let h = &provider.harness;
+    let (_, state) = start_custom_flow(h).await;
+    for suffix in [
+        "&code=a&code=b",
+        "&state=other",
+        "&iss=a&iss=b",
+        "&error=denied&code=c",
+    ] {
+        let res = h
+            .client
+            .get(
+                &format!("/v1/oauth_callback/custom_mock?state={state}{suffix}"),
+                &[],
+            )
+            .await;
+        assert!(res.headers["location"]
+            .to_str()
+            .unwrap()
+            .contains("__orbit_error=oauth_callback_error"));
+        assert!(provider.server.token_requests().is_empty());
+    }
+    let res = h
+        .client
+        .get(
+            &format!("/v1/oauth_callback/custom_mock?state={state}&error=access_denied"),
+            &[],
+        )
+        .await;
+    assert!(res.headers["location"]
+        .to_str()
+        .unwrap()
+        .contains("__orbit_error_message=access_denied"));
+}

@@ -120,6 +120,7 @@ fn invalid_request_response(description: &str) -> Response {
 /// Carry POST parameters through the same login and consent return paths
 /// as a GET. Only form-encoded requests are defined by OIDC Core §3.1.2.1.
 async fn authorize_post(
+    budget: super::budget::Budget,
     state: State<AppState>,
     headers: HeaderMap,
     uri: Uri,
@@ -136,10 +137,11 @@ async fn authorize_post(
     let Ok(uri) = format!("/oauth/authorize?{encoded}").parse() else {
         return Ok(invalid_request_response("Invalid authorization parameters"));
     };
-    authorize(state, headers, uri).await
+    authorize(budget, state, headers, uri).await
 }
 
 async fn authorize(
+    budget: super::budget::Budget,
     State(state): State<AppState>,
     headers: HeaderMap,
     uri: Uri,
@@ -160,6 +162,7 @@ async fn authorize(
             None => return Ok(invalid_request_response("Unknown client_id")),
         };
 
+    budget.client(&state, &app_row.id).await?;
     let redirect_uri = match assert_redirect_uri(&app_row, get("redirect_uri").as_deref()) {
         Ok(uri) => uri,
         // Never redirect to an unregistered URI: the error is returned to the caller.
