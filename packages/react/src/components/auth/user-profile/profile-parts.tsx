@@ -1,12 +1,11 @@
 import { useRef, useState } from "react";
-import { useForm } from "react-hook-form";
-import { Avatar, AvatarFallback, AvatarImage, Button, Input } from "@orbitid/ui";
+import { Avatar, AvatarFallback, AvatarImage, Button } from "@orbitid/ui";
 import { CameraIcon } from "lucide-react";
 import { errorMessage, initials, primaryIdentifier } from "../_shared/api";
 import type { TranslateFn } from "../_shared/w6";
 import { useAuthRuntime, type OrbitUser } from "../_shared/w6";
 import { AuthForm } from "../_shared/auth-form";
-import { Field } from "../_shared/field";
+import { requiredText, useAuthForm } from "../_shared/field";
 
 export function emailVerificationStatus(resource: { verification?: unknown }): string | null {
   if (typeof resource.verification !== "object" || resource.verification === null) return null;
@@ -93,66 +92,72 @@ export function ProfileForm({
   onError: (caught: unknown) => void;
 }) {
   const runtime = useAuthRuntime();
-  const { t, environment } = runtime;
-  const form = useForm<{ firstName: string; lastName: string; username: string }>({
-    defaultValues: {
-      firstName: user.first_name ?? "",
-      lastName: user.last_name ?? "",
-      username: user.username ?? "",
-    },
+  const { t, environment: { attributes } } = runtime;
+  const required = requiredText(t("formFieldError__required"));
+  const [defaultValues] = useState({
+    firstName: user.first_name ?? "",
+    lastName: user.last_name ?? "",
+    username: user.username ?? "",
   });
   const [saving, setSaving] = useState(false);
 
-  const submit = form.handleSubmit(async (values) => {
-    // A required attribute cannot be saved blank, whatever it held before.
-    const requiredFields = [
-      ["firstName", environment.attributes.first_name],
-      ["lastName", environment.attributes.last_name],
-      ["username", environment.attributes.username],
-    ] as const;
-    let blank = false;
-    for (const [field, attribute] of requiredFields) {
-      if (attribute.enabled && attribute.required && !values[field].trim()) {
-        form.setError(field, { message: t("formFieldError__required") });
-        blank = true;
+  const form = useAuthForm({
+    defaultValues,
+    onSubmit: async ({ value: values }) => {
+      setSaving(true);
+      try {
+        const payload: Record<string, unknown> = {};
+        if (attributes.first_name.enabled) payload.firstName = values.firstName.trim() || null;
+        if (attributes.last_name.enabled) payload.lastName = values.lastName.trim() || null;
+        if (attributes.username.enabled && values.username.trim() && values.username.trim() !== user.username) {
+          payload.username = values.username.trim();
+        }
+        if (user.update) await user.update(payload);
+        onSaved();
+      } catch (caught) {
+        onError(caught);
+      } finally {
+        setSaving(false);
       }
-    }
-    if (blank) return;
-    setSaving(true);
-    try {
-      const payload: Record<string, unknown> = {};
-      if (environment.attributes.first_name.enabled) payload.firstName = values.firstName.trim() || null;
-      if (environment.attributes.last_name.enabled) payload.lastName = values.lastName.trim() || null;
-      if (environment.attributes.username.enabled && values.username.trim() && values.username.trim() !== user.username) {
-        payload.username = values.username.trim();
-      }
-      if (user.update) await user.update(payload);
-      onSaved();
-    } catch (caught) {
-      onError(caught);
-    } finally {
-      setSaving(false);
-    }
+    },
   });
 
   return (
-    <AuthForm onSubmit={submit} busy={saving} onError={onError} className="flex flex-col gap-3">
+    <AuthForm onSubmit={form.handleSubmit} busy={saving} onError={onError} className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        {environment.attributes.first_name.enabled ? (
-          <Field control={form.control} name="firstName" label={t("formFieldLabel__firstName")} required={environment.attributes.first_name.required}>
-            {(field) => <Input {...field} autoComplete="given-name" />}
-          </Field>
+        {attributes.first_name.enabled ? (
+          <form.AppField name="firstName" validators={attributes.first_name.required ? required : undefined}>
+            {(field) => (
+              <field.TextField
+                label={t("formFieldLabel__firstName")}
+                required={attributes.first_name.required}
+                autoComplete="given-name"
+              />
+            )}
+          </form.AppField>
         ) : null}
-        {environment.attributes.last_name.enabled ? (
-          <Field control={form.control} name="lastName" label={t("formFieldLabel__lastName")} required={environment.attributes.last_name.required}>
-            {(field) => <Input {...field} autoComplete="family-name" />}
-          </Field>
+        {attributes.last_name.enabled ? (
+          <form.AppField name="lastName" validators={attributes.last_name.required ? required : undefined}>
+            {(field) => (
+              <field.TextField
+                label={t("formFieldLabel__lastName")}
+                required={attributes.last_name.required}
+                autoComplete="family-name"
+              />
+            )}
+          </form.AppField>
         ) : null}
       </div>
-      {environment.attributes.username.enabled ? (
-        <Field control={form.control} name="username" label={t("formFieldLabel__username")} required={environment.attributes.username.required}>
-          {(field) => <Input {...field} autoComplete="username" />}
-        </Field>
+      {attributes.username.enabled ? (
+        <form.AppField name="username" validators={attributes.username.required ? required : undefined}>
+          {(field) => (
+            <field.TextField
+              label={t("formFieldLabel__username")}
+              required={attributes.username.required}
+              autoComplete="username"
+            />
+          )}
+        </form.AppField>
       ) : null}
       <div className="flex items-center gap-3">
         <Button type="submit" size="sm" disabled={saving}>

@@ -1,117 +1,92 @@
-import { useForm } from "react-hook-form";
-import { Button, Input, cn } from "@orbitid/ui";
+import { useState } from "react";
+import { Button } from "@orbitid/ui";
 import { ArrowLeftIcon, CheckCircle2Icon, Loader2Icon } from "lucide-react";
 import { useAuthRuntime } from "../../_shared/w6";
 import type { TranslationKey } from "../../../../localization";
 import { useComponentElements } from "../../_shared/appearance";
 import { AuthForm } from "../../_shared/auth-form";
-import { Field } from "../../_shared/field";
+import { useAuthForm } from "../../_shared/field";
 import { FormError } from "../../_shared/form-error";
 import { passwordMeetsPolicy } from "../../_shared/password-field";
 import { PhoneInput } from "../../_shared/phone-input";
 import { type SignUpStepProps } from "./shared";
 
-const FIELD_LABELS: Record<string, TranslationKey> = {
+const FIELD_LABELS = {
   email_address: "formFieldLabel__emailAddress",
   phone_number: "formFieldLabel__phoneNumber",
   username: "formFieldLabel__username",
   first_name: "formFieldLabel__firstName",
   last_name: "formFieldLabel__lastName",
   password: "formFieldLabel__password",
-};
+} satisfies Record<string, TranslationKey>;
 
 export function ContinueStep({ flow }: SignUpStepProps) {
   const runtime = useAuthRuntime();
   const { t, environment } = runtime;
   const { ep } = useComponentElements();
   const missing = flow.signUp?.missing_fields ?? [];
-  const fields = missing.filter((field) => field !== "legal_accepted" && FIELD_LABELS[field]);
-
-  type Values = Record<string, string>;
-  const form = useForm<Values>({
-    defaultValues: {
-      email_address: flow.signUp?.email_address ?? flow.initialForm.emailAddress,
-      phone_number: flow.signUp?.phone_number ?? flow.initialForm.phoneNumber,
-      username: flow.signUp?.username ?? flow.initialForm.username,
-      first_name: flow.signUp?.first_name ?? flow.initialForm.firstName,
-      last_name: flow.signUp?.last_name ?? flow.initialForm.lastName,
-      password: "",
+  const fields = missing.filter((name): name is keyof typeof FIELD_LABELS => Object.hasOwn(FIELD_LABELS, name));
+  const [defaultValues] = useState({
+    email_address: flow.signUp?.email_address ?? flow.initialForm.emailAddress,
+    phone_number: flow.signUp?.phone_number ?? flow.initialForm.phoneNumber,
+    username: flow.signUp?.username ?? flow.initialForm.username,
+    first_name: flow.signUp?.first_name ?? flow.initialForm.firstName,
+    last_name: flow.signUp?.last_name ?? flow.initialForm.lastName,
+    password: "",
+  });
+  const form = useAuthForm({
+    defaultValues,
+    onSubmit: async ({ value: values }) => {
+      const payload: Record<string, unknown> = {};
+      for (const field of fields) {
+        const value = values[field].trim();
+        if (!value) continue;
+        if (field === "email_address") payload.emailAddress = value;
+        else if (field === "phone_number") payload.phoneNumber = value;
+        else if (field === "username") payload.username = value;
+        else if (field === "first_name") payload.firstName = value;
+        else if (field === "last_name") payload.lastName = value;
+        else if (field === "password") payload.password = value;
+      }
+      await flow.update(payload);
     },
   });
 
-  const submit = form.handleSubmit(async (values) => {
-    const payload: Record<string, unknown> = {};
-    for (const field of fields) {
-      const value = values[field]?.trim();
-      if (!value) continue;
-      if (field === "email_address") payload.emailAddress = value;
-      else if (field === "phone_number") payload.phoneNumber = value;
-      else if (field === "username") payload.username = value;
-      else if (field === "first_name") payload.firstName = value;
-      else if (field === "last_name") payload.lastName = value;
-      else if (field === "password") {
-        if (!passwordMeetsPolicy(value, environment.password)) {
-          form.setError(field, { message: t("formFieldError__passwordLength", {
-            min: environment.password.minLength,
-            max: environment.password.maxLength,
-          }) });
-          return;
-        }
-        payload.password = value;
-      }
-    }
-    await flow.update(payload);
-  });
+  const validatePassword = ({ value }: { value: string }) => {
+    const password = value.trim();
+    if (!password || passwordMeetsPolicy(password, environment.password)) return;
+    return t("formFieldError__passwordLength", {
+      min: environment.password.minLength,
+      max: environment.password.maxLength,
+    });
+  };
 
   return (
     <div className="flex flex-col gap-4">
       <FormError message={flow.error} />
-      <AuthForm onSubmit={submit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
-        {fields.map((field) =>
-          field === "password" ? (
-            <Field
-              key={field}
-              control={form.control}
-              name={field}
-              label={t(FIELD_LABELS[field]!)}
-              required
-            >
-              {(controller) => (
-                <Input
-                  {...controller}
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={flow.busy}
-                  {...ep("formFieldInput")}
-                />
-              )}
-            </Field>
-          ) : field === "phone_number" ? (
-            <Field key={field} control={form.control} name={field} label={t(FIELD_LABELS[field]!)} required>
-              {(controller) => (
-                <PhoneInput
-                  id={controller.id}
-                  value={controller.value}
-                  onChange={controller.onChange}
-                  onBlur={controller.onBlur}
-                  name={controller.name}
-                  disabled={flow.busy}
-                />
-              )}
-            </Field>
-          ) : (
-            <Field key={field} control={form.control} name={field} label={t(FIELD_LABELS[field]!)} required>
-              {(controller) => (
-                <Input
-                  {...controller}
-                  type={field === "email_address" ? "email" : "text"}
-                  disabled={flow.busy}
-                  {...ep("formFieldInput")}
-                />
-              )}
-            </Field>
-          ),
-        )}
+      <AuthForm onSubmit={form.handleSubmit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-4")}>
+        {fields.map((name) => (
+          <form.AppField
+            key={name}
+            name={name}
+            validators={name === "password" ? { onSubmit: validatePassword } : undefined}
+          >
+            {(field) => name === "phone_number" ? (
+              <field.TextField label={t(FIELD_LABELS[name])} required>
+                {(input) => <PhoneInput {...input} disabled={flow.busy} />}
+              </field.TextField>
+            ) : (
+              <field.TextField
+                label={t(FIELD_LABELS[name])}
+                required
+                type={name === "password" ? "password" : name === "email_address" ? "email" : "text"}
+                autoComplete={name === "password" ? "new-password" : undefined}
+                disabled={flow.busy}
+                {...ep("formFieldInput")}
+              />
+            )}
+          </form.AppField>
+        ))}
         {fields.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("signUp.continue.subtitle")}</p>
         ) : null}

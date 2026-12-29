@@ -153,7 +153,7 @@ it("focuses the first invalid control in document order", async () => {
   fireEvent.click(button);
   const first = screen.getByLabelText("First name");
   await waitFor(() => expect(first.getAttribute("aria-invalid")).toBe("true"));
-  expect(document.activeElement === first).toBe(true);
+  await waitFor(() => expect(document.activeElement === first).toBe(true));
 });
 
 it("keeps named values out of the URL on native submission before hydration", () => {

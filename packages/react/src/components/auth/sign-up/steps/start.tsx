@@ -1,12 +1,10 @@
 import { useState } from "react";
-import { useForm } from "react-hook-form";
 import {
   Alert,
   AlertDescription,
   AlertTitle,
   Button,
   Checkbox,
-  Input,
   Label,
   cn,
 } from "@orbitid/ui";
@@ -15,7 +13,7 @@ import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { CaptchaWidget } from "../../_shared/captcha";
 import { AuthForm } from "../../_shared/auth-form";
-import { Field } from "../../_shared/field";
+import { useAuthForm } from "../../_shared/field";
 import { FormError } from "../../_shared/form-error";
 import { PasswordField, passwordMeetsPolicy } from "../../_shared/password-field";
 import { PhoneInput } from "../../_shared/phone-input";
@@ -27,21 +25,11 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
   const { t, environment, navigate } = runtime;
   const { ep, appearance } = useComponentElements();
   const { attributes } = environment;
-  const form = useForm<StartFormValues>({
-    defaultValues: {
-      emailAddress: flow.initialForm.emailAddress,
-      phoneNumber: flow.initialForm.phoneNumber,
-      username: flow.initialForm.username,
-      firstName: flow.initialForm.firstName,
-      lastName: flow.initialForm.lastName,
-      legalAccepted: false,
-    },
-    mode: "onSubmit",
+  // The transfer and initial values seed each step once, even if the host rerenders it.
+  const [defaultValues] = useState<StartFormValues & { password: string }>({
+    ...flow.initialForm,
+    legalAccepted: false,
   });
-
-  const [password, setPassword] = useState(flow.initialForm.password);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [legalError, setLegalError] = useState(false);
 
   const socialAtTop = appearance.layout?.socialButtonsPlacement !== "bottom";
   // `layout.showOptionalFields: false` hides optional name fields, and an optional username when another identifier
@@ -61,45 +49,35 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
       />
     ) : null;
 
-  const submit = form.handleSubmit(async (values) => {
-    if (environment.signUp.legalConsentRequired && !values.legalAccepted) {
-      setLegalError(true);
-      return;
-    }
-    let invalid = false;
-    const requireField = (field: "emailAddress" | "phoneNumber" | "username" | "firstName" | "lastName", missing: boolean) => {
-      if (!missing) return;
-      invalid = true;
-      form.setError(field, { message: t("formFieldError__required") });
-    };
-    requireField("emailAddress", attributes.email_address.required && !values.emailAddress.trim());
-    requireField("phoneNumber", attributes.phone_number.required && !values.phoneNumber.trim());
-    requireField("username", attributes.username.required && !values.username.trim());
-    requireField("firstName", attributes.first_name.required && !values.firstName.trim());
-    requireField("lastName", attributes.last_name.required && !values.lastName.trim());
-    if (attributes.password.enabled && (attributes.password.required || password.length > 0) && !passwordMeetsPolicy(password, environment.password)) {
-      invalid = true;
-      setPasswordError(
-        t("formFieldError__passwordLength", {
-          min: environment.password.minLength,
-          max: environment.password.maxLength,
-        }),
-      );
-    } else {
-      setPasswordError(null);
-    }
-    if (invalid) return;
-
-    const payload: Record<string, unknown> = {};
-    if (attributes.email_address.enabled && values.emailAddress.trim()) payload.emailAddress = values.emailAddress.trim();
-    if (attributes.phone_number.enabled && values.phoneNumber.trim()) payload.phoneNumber = values.phoneNumber.trim();
-    if (attributes.username.enabled && values.username.trim()) payload.username = values.username.trim();
-    if (attributes.first_name.enabled && values.firstName.trim()) payload.firstName = values.firstName.trim();
-    if (attributes.last_name.enabled && values.lastName.trim()) payload.lastName = values.lastName.trim();
-    if (attributes.password.enabled && password) payload.password = password;
-    if (environment.signUp.legalConsentRequired) payload.legalAccepted = values.legalAccepted;
-    await flow.create(payload);
+  const form = useAuthForm({
+    defaultValues,
+    onSubmit: async ({ value: values }) => {
+      const payload: Record<string, unknown> = {};
+      if (attributes.email_address.enabled && values.emailAddress.trim()) payload.emailAddress = values.emailAddress.trim();
+      if (attributes.phone_number.enabled && values.phoneNumber.trim()) payload.phoneNumber = values.phoneNumber.trim();
+      if (attributes.username.enabled && values.username.trim()) payload.username = values.username.trim();
+      if (attributes.first_name.enabled && values.firstName.trim()) payload.firstName = values.firstName.trim();
+      if (attributes.last_name.enabled && values.lastName.trim()) payload.lastName = values.lastName.trim();
+      if (attributes.password.enabled && values.password) payload.password = values.password;
+      if (environment.signUp.legalConsentRequired) payload.legalAccepted = values.legalAccepted;
+      await flow.create(payload);
+    },
   });
+
+  const needsConsent = () => environment.signUp.legalConsentRequired && !form.getFieldValue("legalAccepted");
+  const validateText = (required: boolean) => ({
+    onSubmit: ({ value }: { value: string }) =>
+      required && !needsConsent() && !value.trim() ? t("formFieldError__required") : undefined,
+  });
+  const validatePassword = ({ value }: { value: string }) => {
+    if (needsConsent() || (!attributes.password.required && !value)) return;
+    if (!passwordMeetsPolicy(value, environment.password)) {
+      return t("formFieldError__passwordLength", {
+        min: environment.password.minLength,
+        max: environment.password.maxLength,
+      });
+    }
+  };
 
   return (
     <div className="flex flex-col gap-5">
@@ -121,83 +99,63 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
           <Divider />
         </>
       ) : null}
-      <AuthForm onSubmit={submit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-5")}>
+      <AuthForm onSubmit={form.handleSubmit} busy={flow.busy} onError={flow.setError} {...ep("form", "flex flex-col gap-5")}>
         {showFirstName || showLastName ? (
           <div className={cn("grid gap-3", showFirstName && showLastName && "grid-cols-2")}>
             {showFirstName ? (
-              <Field
-                control={form.control}
-                name="firstName"
-                label={t("formFieldLabel__firstName")}
-                required={attributes.first_name.required}
-              >
+              <form.AppField name="firstName" validators={validateText(attributes.first_name.required)}>
                 {(field) => (
-                  <Input
-                    {...field}
-                    value={String(field.value ?? "")}
+                  <field.TextField
+                    label={t("formFieldLabel__firstName")}
+                    required={attributes.first_name.required}
                     autoComplete="given-name"
                     placeholder={t("formFieldPlaceholder__firstName")}
                     disabled={flow.busy}
                     {...ep("formFieldInput")}
                   />
                 )}
-              </Field>
+              </form.AppField>
             ) : null}
             {showLastName ? (
-              <Field
-                control={form.control}
-                name="lastName"
-                label={t("formFieldLabel__lastName")}
-                required={attributes.last_name.required}
-              >
+              <form.AppField name="lastName" validators={validateText(attributes.last_name.required)}>
                 {(field) => (
-                  <Input
-                    {...field}
-                    value={String(field.value ?? "")}
+                  <field.TextField
+                    label={t("formFieldLabel__lastName")}
+                    required={attributes.last_name.required}
                     autoComplete="family-name"
                     placeholder={t("formFieldPlaceholder__lastName")}
                     disabled={flow.busy}
                     {...ep("formFieldInput")}
                   />
                 )}
-              </Field>
+              </form.AppField>
             ) : null}
           </div>
         ) : null}
         {showUsername ? (
-          <Field
-            control={form.control}
-            name="username"
-            label={t("formFieldLabel__username")}
-            required={attributes.username.required}
-            description={t("formFieldHint__username", {
-              min: environment.username.minLength,
-              max: environment.username.maxLength,
-            })}
-          >
+          <form.AppField name="username" validators={validateText(attributes.username.required)}>
             {(field) => (
-              <Input
-                {...field}
-                value={String(field.value ?? "")}
+              <field.TextField
+                label={t("formFieldLabel__username")}
+                required={attributes.username.required}
+                description={t("formFieldHint__username", {
+                  min: environment.username.minLength,
+                  max: environment.username.maxLength,
+                })}
                 autoComplete="username"
                 placeholder={t("formFieldPlaceholder__username")}
                 disabled={flow.busy}
                 {...ep("formFieldInput")}
               />
             )}
-          </Field>
+          </form.AppField>
         ) : null}
         {attributes.email_address.enabled ? (
-          <Field
-            control={form.control}
-            name="emailAddress"
-            label={t("formFieldLabel__emailAddress")}
-            required={attributes.email_address.required}
-          >
+          <form.AppField name="emailAddress" validators={validateText(attributes.email_address.required)}>
             {(field) => (
-              <Input
-                {...field}
-                value={String(field.value ?? "")}
+              <field.TextField
+                label={t("formFieldLabel__emailAddress")}
+                required={attributes.email_address.required}
                 type="email"
                 autoComplete="email"
                 placeholder={t("formFieldPlaceholder__emailAddress")}
@@ -205,70 +163,66 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
                 {...ep("formFieldInput")}
               />
             )}
-          </Field>
+          </form.AppField>
         ) : null}
         {attributes.phone_number.enabled ? (
-          <Field
-            control={form.control}
-            name="phoneNumber"
-            label={t("formFieldLabel__phoneNumber")}
-            required={attributes.phone_number.required}
-          >
+          <form.AppField name="phoneNumber" validators={validateText(attributes.phone_number.required)}>
             {(field) => (
-              <PhoneInput
-                id={field.id}
-                aria-invalid={field["aria-invalid"]}
-                aria-describedby={field["aria-describedby"]}
-                value={String(field.value ?? "")}
-                onChange={field.onChange}
-                onBlur={field.onBlur}
-                name={field.name}
-                disabled={flow.busy}
-              />
+              <field.TextField label={t("formFieldLabel__phoneNumber")} required={attributes.phone_number.required}>
+                {(input) => <PhoneInput {...input} disabled={flow.busy} />}
+              </field.TextField>
             )}
-          </Field>
+          </form.AppField>
         ) : null}
         {attributes.password.enabled ? (
-          <PasswordField
-            label={t("formFieldLabel__password")}
-            value={password}
-            onChange={(next) => {
-              setPassword(next);
-              setPasswordError(null);
-            }}
-            autoComplete="new-password"
-            required={attributes.password.required}
-            disabled={flow.busy}
-            showStrength
-            showRequirements
-            settings={environment.password}
-            error={passwordError}
-          />
+          <form.Field name="password" validators={{ onSubmit: validatePassword }}>
+            {(field) => (
+              <PasswordField
+                label={t("formFieldLabel__password")}
+                value={field.state.value}
+                onChange={field.handleChange}
+                autoComplete="new-password"
+                required={attributes.password.required}
+                disabled={flow.busy}
+                showStrength
+                showRequirements
+                settings={environment.password}
+                error={field.state.meta.errors[0]}
+              />
+            )}
+          </form.Field>
         ) : null}
         {environment.signUp.legalConsentRequired ? (
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-start gap-2">
-              <Checkbox
-                id="legal-accepted"
-                checked={form.watch("legalAccepted")}
-                onCheckedChange={(checked) => {
-                  form.setValue("legalAccepted", checked === true);
-                  setLegalError(false);
-                }}
-                aria-invalid={legalError || undefined}
-                aria-describedby={legalError ? "legal-error" : undefined}
-                className="mt-0.5"
-              />
-              <Label htmlFor="legal-accepted" className="font-normal leading-snug">
-                <LegalConsent />
-              </Label>
-            </div>
-            {legalError ? (
-              <p id="legal-error" role="alert" className="text-xs text-destructive">
-                {t("formFieldError__required")}
-              </p>
-            ) : null}
-          </div>
+          <form.Field
+            name="legalAccepted"
+            validators={{ onSubmit: ({ value }) => value ? undefined : t("formFieldError__required") }}
+          >
+            {(field) => {
+              const legalError = field.state.meta.errors[0];
+              return (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-start gap-2">
+                    <Checkbox
+                      id="legal-accepted"
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked === true)}
+                      aria-invalid={legalError ? true : undefined}
+                      aria-describedby={legalError ? "legal-error" : undefined}
+                      className="mt-0.5"
+                    />
+                    <Label htmlFor="legal-accepted" className="font-normal leading-snug">
+                      <LegalConsent />
+                    </Label>
+                  </div>
+                  {legalError ? (
+                    <p id="legal-error" role="alert" className="text-xs text-destructive">
+                      {legalError}
+                    </p>
+                  ) : null}
+                </div>
+              );
+            }}
+          </form.Field>
         ) : null}
         {environment.captcha.enabled ? (
           <CaptchaWidget onToken={flow.setCaptchaToken} />
