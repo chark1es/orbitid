@@ -18,7 +18,8 @@ impl FromRequestParts<AppState> for Budget {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> HandlerResult<Self> {
         let (endpoint, source_limit, client_limit) = match parts.uri.path() {
             "/oauth/authorize" => ("authorize", 120, 1200),
-            "/oauth/token" => ("token", 120, 1200),
+            // Confidential clients often refresh many sessions through one egress IP.
+            "/oauth/token" => ("token", 600, 1200),
             "/oauth/introspect" => ("introspect", 600, 6000),
             "/oauth/revoke" => ("revoke", 120, 1200),
             "/oauth/m2m/token" => ("machine", 120, 1200),

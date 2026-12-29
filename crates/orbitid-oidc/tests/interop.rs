@@ -924,14 +924,28 @@ async fn oauth_budgets_are_scoped_to_endpoint_and_registered_client() {
         h.form("/oauth/token", &params).await.status,
         StatusCode::UNAUTHORIZED
     );
-    sqlx::query("UPDATE rate_limit_windows SET count=120 WHERE key LIKE 'oauth:token:ip:%'")
+    // Many confidential-client refreshes can share a single egress address.
+    let browser = insert_user(&h, "shared-egress@example.com").await;
+    let flow = code_flow(&h, &browser, &other, "openid offline_access").await;
+    let auth = basic(
+        other["client_id"].as_str().unwrap(),
+        other["client_secret"].as_str().unwrap(),
+    );
+    let refresh = flow.tokens["refresh_token"].as_str().unwrap();
+    sqlx::query("UPDATE rate_limit_windows SET count=599 WHERE key LIKE 'oauth:token:ip:%'")
         .execute(&h.state().pool)
         .await
         .unwrap();
-    assert_eq!(
-        h.form("/oauth/token", &params).await.status,
-        StatusCode::TOO_MANY_REQUESTS
-    );
+    let rotate = |token| [("grant_type", "refresh_token"), ("refresh_token", token)];
+    let accepted = h
+        .form_with_auth("/oauth/token", &rotate(refresh), &auth)
+        .await;
+    assert_eq!(accepted.status, StatusCode::OK);
+    let successor = accepted.value();
+    let next = successor["refresh_token"].as_str().unwrap();
+    let limited = h.form_with_auth("/oauth/token", &rotate(next), &auth).await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(limited.headers.contains_key("retry-after"));
     assert_ne!(
         h.form("/oauth/revoke", &[("token", "a")]).await.status,
         StatusCode::TOO_MANY_REQUESTS
