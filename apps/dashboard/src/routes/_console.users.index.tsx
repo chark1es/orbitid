@@ -11,7 +11,7 @@ export const Route = createFileRoute("/_console/users/")({
   loader: ({ context, deps, cause }) => {
     // On a new filter or page the table on screen asks itself, and two askers would repeat a refused request.
     if (cause === "stay") return;
-    void context.queryClient.prefetchQuery(usersQuery(deps));
+    void context.queryClient.startPageQuery(usersQuery(deps));
   },
   component: UsersPage,
 });

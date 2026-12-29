@@ -135,6 +135,8 @@ export default function UsersPage() {
     selection.clear();
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["users"] }),
+      queryClient.invalidateQueries({ queryKey: ["user"] }),
+      queryClient.invalidateQueries({ queryKey: ["sessions"] }),
       queryClient.invalidateQueries({ queryKey: ["stats"] }),
     ]);
     if (failures) toast.error(`${ids.length - failures} of ${ids.length} users updated`);

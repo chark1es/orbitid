@@ -6,7 +6,7 @@ import EnterpriseSsoPage from "../pages/enterprise-sso";
 export const Route = createFileRoute("/_console/enterprise-sso")({
   head: consoleHead,
   loader: ({ context }) => {
-    void context.queryClient.prefetchQuery(connectionsQuery);
+    void context.queryClient.startPageQuery(connectionsQuery);
   },
   component: EnterpriseSsoPage,
 });

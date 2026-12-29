@@ -6,8 +6,8 @@ import RestrictionsPage from "../pages/allow-block-lists";
 export const Route = createFileRoute("/_console/restrictions")({
   head: consoleHead,
   loader: ({ context }) => {
-    void context.queryClient.prefetchQuery(allowlistQuery);
-    void context.queryClient.prefetchQuery(blocklistQuery);
+    void context.queryClient.startPageQuery(allowlistQuery);
+    void context.queryClient.startPageQuery(blocklistQuery);
   },
   component: RestrictionsPage,
 });

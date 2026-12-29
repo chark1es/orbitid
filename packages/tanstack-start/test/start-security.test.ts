@@ -8,6 +8,7 @@ import {
   orbitIdMiddleware,
   redirectToSignUp,
   HANDSHAKE_MARKER_COOKIE,
+  type ProtectParams,
 } from "../src/server";
 import { getTestKeys, signTestToken } from "./helpers";
 import { forwarded, inRequest, runMiddleware } from "./start";
@@ -109,6 +110,32 @@ describe("Start navigation boundaries", () => {
     const location = new URL(thrown.headers.get("location")!);
     expect(location.pathname).toBe("/login");
     expect(location.searchParams.get("redirect_url")).toBe("https://app.test/");
+  });
+
+  it("answers a refused RPC with a redirect the browser's caller can follow", async () => {
+    const guards: Array<[ProtectParams, string]> = [
+      [{}, "https://app.test/login?redirect_url=https%3A%2F%2Fapp.test%2F"],
+      [{ redirectUrl: "/custom" }, "https://app.test/custom"],
+    ];
+    for (const [params, target] of guards) {
+      const mw = orbitIdMiddleware(async (session) => { await session.protect(params); }, { signInUrl: "/login" });
+      const response = await runMiddleware(mw, new Request("https://app.test/_serverFn/id?payload=private"), "serverFn");
+      if (!isRedirect(response)) throw new Error("Expected a Router redirect");
+      expect(response.headers.get("location")).toBe(target);
+      expect(isRedirect(await runMiddleware(mw, new Request(url)))).toBe(false);
+    }
+  });
+
+  it("keeps RPC arguments out of the return URL without middleware too", async () => {
+    const requests = [
+      new Request("https://app.test/_serverFn/id?payload=private"),
+      new Request("https://app.test/custom-fn/action?payload=private", { headers: { "x-tsr-serverFn": "true" } }),
+    ];
+    for (const request of requests) {
+      const thrown = await inRequest(request, async () => (await auth()).protect().catch((error: unknown) => error));
+      if (!isRedirect(thrown)) throw new Error("Expected a Router redirect");
+      expect(new URL(thrown.headers.get("location")!).searchParams.get("redirect_url")).toBe("https://app.test/");
+    }
   });
 
   it.each(["", "?__orbit_handshake=signed_out", "?__orbit_handshake_retry=1", "?__orbit_handshake=transient"])(

@@ -7,10 +7,10 @@ import OverviewPage from "../pages/overview";
 export const Route = createFileRoute("/_console/")({
   head: consoleHead,
   loader: ({ context }) => {
-    void context.queryClient.prefetchQuery(statsQuery);
-    void context.queryClient.prefetchQuery(recentUsersQuery);
-    void context.queryClient.prefetchQuery(recentSessionsQuery);
-    void context.queryClient.prefetchQuery(healthQuery());
+    void context.queryClient.startPageQuery(statsQuery);
+    void context.queryClient.startPageQuery(recentUsersQuery);
+    void context.queryClient.startPageQuery(recentSessionsQuery);
+    void context.queryClient.startPageQuery(healthQuery());
   },
   component: OverviewPage,
 });

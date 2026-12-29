@@ -12,7 +12,7 @@ export const Route = createFileRoute("/_console")({
     }
   },
   loader: ({ context }) => {
-    void context.queryClient.prefetchQuery(instanceQuery);
+    void context.queryClient.startPageQuery(instanceQuery);
   },
   component: () => <RequireAuth><AppShell /></RequireAuth>,
 });

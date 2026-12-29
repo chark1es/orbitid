@@ -5,7 +5,9 @@ type AnyQuery = Query<any, any, any, any>;
 
 /** Route loaders start a page's requests before the page mounts. These rules keep that invisible to the page. */
 export class DashboardQueryClient extends QueryClient {
-  /** Requests this navigation's loaders started that failed before any component could show the error. */
+  /** What this navigation's loaders asked for. */
+  #started = new Set<AnyQuery>();
+  /** Those that failed before any component could show the error. */
   #unshown = new WeakSet<AnyQuery>();
 
   constructor() {
@@ -26,21 +28,26 @@ export class DashboardQueryClient extends QueryClient {
       const { query } = event;
       // Strict Mode unsubscribes and subscribes again at once. Only a component that is gone has shown the error.
       queueMicrotask(() => {
-        if (query.getObserversCount() === 0) this.#unshown.delete(query);
+        if (!query.isActive()) this.#unshown.delete(query);
       });
     });
   }
 
-  /** Forget failures of the page that was being opened, so they cannot silence the next one. */
+  /** Drop what the page being opened asked for but never showed, so it neither keeps loading nor silences the next. */
   startNavigation() {
+    for (const query of this.#started) if (!query.isActive()) void query.cancel({ revert: true });
+    this.#started = new Set();
     this.#unshown = new WeakSet();
   }
 
-  override prefetchQuery: QueryClient["prefetchQuery"] = async (options) => {
+  /** Start a page's request from its route loader, while the page's code is still loading. */
+  startPageQuery: QueryClient["prefetchQuery"] = async (options) => {
     const unshown = this.#unshown;
-    await super.prefetchQuery(options);
+    const answer = this.query(options);
     const query = this.getQueryCache().find({ queryKey: options.queryKey });
-    if (query?.state.status === "error" && query.getObserversCount() === 0) unshown.add(query);
+    if (query) this.#started.add(query);
+    await answer.catch(() => {});
+    if (query?.state.status === "error" && !query.isActive()) unshown.add(query);
   };
 
   /**

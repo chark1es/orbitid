@@ -6,7 +6,7 @@ import JwtTemplatesPage from "../pages/jwt-templates";
 export const Route = createFileRoute("/_console/jwt-templates")({
   head: consoleHead,
   loader: ({ context }) => {
-    void context.queryClient.prefetchQuery(jwtTemplatesQuery);
+    void context.queryClient.startPageQuery(jwtTemplatesQuery);
   },
   component: JwtTemplatesPage,
 });

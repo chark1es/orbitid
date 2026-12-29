@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
-import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, HeadContent, Outlet, Scripts, useHydrated } from "@tanstack/react-router";
 import { ThemeProvider } from "@orbitid/ui";
 import { BootHead } from "../components/layout/boot-head";
 import { DashboardToaster } from "../components/layout/dashboard-toaster";
 import { FaviconSync } from "../components/layout/favicon-sync";
 import { CheckingSession, type Session } from "../lib/auth";
+import type { DashboardQueryClient } from "../lib/query-client";
 import stylesheet from "../index.css?url";
 
-export const Route = createRootRouteWithContext<{ queryClient: QueryClient; session: Session }>()({
+export const Route = createRootRouteWithContext<{ queryClient: DashboardQueryClient; session: Session }>()({
   head: () => ({
     meta: [
       { charSet: "utf-8" },

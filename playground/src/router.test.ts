@@ -22,6 +22,7 @@ describe("opening a page in the browser", () => {
   beforeEach(() => {
     vi.stubGlobal("window", { location: { origin: "http://localhost:3300" } });
     vi.stubEnv("SSR", false);
+    vi.stubEnv("VITE_ORBITID_SIGN_IN_URL", "/sign-in");
   });
   afterEach(() => {
     vi.unstubAllGlobals();

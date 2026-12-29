@@ -6,7 +6,7 @@ import WebhooksPage from "../pages/webhooks";
 export const Route = createFileRoute("/_console/webhooks")({
   head: consoleHead,
   loader: ({ context }) => {
-    void context.queryClient.prefetchQuery(endpointsQuery);
+    void context.queryClient.startPageQuery(endpointsQuery);
   },
   component: WebhooksPage,
 });

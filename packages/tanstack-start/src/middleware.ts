@@ -1,10 +1,11 @@
 import { COOKIES } from "@orbitid/shared";
+import { redirect } from "@tanstack/react-router";
 import { createMiddleware, type RequestMiddlewareAfterServer } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { satisfiesProtectChecks, type AuthObject, type ProtectParams } from "./auth-state";
 import { buildAuthUrl } from "./public-env";
 import { getServerEnv, toAbsoluteUrl, type ServerEnvOverrides } from "./env";
-import { rememberRequest } from "./request-state";
+import { rememberRequest, returnUrl } from "./request-state";
 import { getAuth } from "./server-auth";
 import { resolveRequestAuthState } from "./resolve";
 import {
@@ -70,12 +71,12 @@ function normalizeArgs(
   return { handler: undefined, options: handlerOrOptions ?? maybeOptions ?? {} };
 }
 
-function unauthorizedResponse(req: Request, params: ProtectParams): Response {
+function unauthorizedResponse(req: Request, params: ProtectParams, redirectTo: (url: string) => Response): Response {
   if (params.unauthorizedUrl) {
-    return redirectResponse(toAbsoluteUrl(params.unauthorizedUrl, req.url));
+    return redirectTo(toAbsoluteUrl(params.unauthorizedUrl, req.url));
   }
   if (params.unauthorized === "redirect") {
-    return redirectResponse(toAbsoluteUrl(params.redirectUrl ?? "/", req.url));
+    return redirectTo(toAbsoluteUrl(params.redirectUrl ?? "/", req.url));
   }
   if (params.unauthorized === "throw") {
     throw new Error("Not authorized");
@@ -172,9 +173,8 @@ export function orbitIdMiddleware(
         return handshakeUnavailableFor(request, request.url);
       }
 
-      // An RPC URL can include serialized arguments and is never a useful browser return destination.
-      const returnUrl = handlerType === "serverFn" ? new URL("/", request.url).href : request.url;
-      let state = await resolveRequestAuthState(request.headers, returnUrl, env);
+      const defaultReturnUrl = returnUrl(request, handlerType === "serverFn");
+      let state = await resolveRequestAuthState(request.headers, defaultReturnUrl, env);
       if (options.debug) {
         console.debug(`[orbitid] ${request.method} ${pathname} → ${state.status}`, state.reason ?? "");
       }
@@ -192,8 +192,11 @@ export function orbitIdMiddleware(
       rememberRequest(request, state, env);
       const auth = await getAuth(request);
       if (handler) {
-        const location = (target: string, back = returnUrl) =>
-          redirectResponse(buildAuthUrl(toAbsoluteUrl(target, request.url), back));
+        // A browser's RPC call only navigates on a Router redirect. It would follow a plain one and fail on the HTML.
+        const redirectTo = (url: string): Response =>
+          handlerType === "serverFn" ? redirect({ href: url }) : redirectResponse(url);
+        const location = (target: string, back = defaultReturnUrl) =>
+          redirectTo(buildAuthUrl(toAbsoluteUrl(target, request.url), back));
         const middlewareAuth: MiddlewareAuthObject = {
           ...auth,
           getToken: async (opts) => opts?.template ? null : state.token,
@@ -206,10 +209,10 @@ export function orbitIdMiddleware(
                 throw new Error(`Not authenticated: ${state.reason ?? "no-session"}`);
               }
               throw new MiddlewareResponseError(params.redirectUrl !== undefined
-                ? redirectResponse(toAbsoluteUrl(params.redirectUrl, request.url))
+                ? redirectTo(toAbsoluteUrl(params.redirectUrl, request.url))
                 : middlewareAuth.redirectToSignIn(params));
             }
-            throw new MiddlewareResponseError(unauthorizedResponse(request, params));
+            throw new MiddlewareResponseError(unauthorizedResponse(request, params, redirectTo));
           },
         };
         const result = await handler(middlewareAuth, request);

@@ -6,9 +6,9 @@ import OAuthAppsPage from "../pages/oauth-apps";
 export const Route = createFileRoute("/_console/oauth-apps")({
   head: consoleHead,
   loader: ({ context }) => {
-    void context.queryClient.prefetchQuery(applicationsQuery);
-    void context.queryClient.prefetchQuery(allOrganizationsQuery);
-    void context.queryClient.prefetchQuery(discoveryQuery());
+    void context.queryClient.startPageQuery(applicationsQuery);
+    void context.queryClient.startPageQuery(allOrganizationsQuery);
+    void context.queryClient.startPageQuery(discoveryQuery());
   },
   component: OAuthAppsPage,
 });

@@ -20,7 +20,7 @@ it.each([["without data", undefined], ["with stale data", 30_000]])(
       const observer = new QueryObserver(client, { queryKey: ["users"], queryFn });
       return { observer, unmount: observer.subscribe(() => {}) };
     };
-    await client.prefetchQuery({ queryKey: ["users"], queryFn });
+    await client.startPageQuery({ queryKey: ["users"], queryFn });
     // However long the page's code takes to arrive.
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60_000 });
     const page = mount();
@@ -46,7 +46,7 @@ it.each(["before", "after"])(
     const observer = new QueryObserver(client, { queryKey: ["sessions", "all"], queryFn });
     let stop = () => {};
     // Navigation starts the read, the revocation finishes, then the old answer arrives.
-    void client.prefetchQuery({ queryKey: ["sessions", "all"], queryFn });
+    void client.startPageQuery({ queryKey: ["sessions", "all"], queryFn });
     if (order === "before") stop = observer.subscribe(() => {});
     const invalidated = client.invalidateQueries({ queryKey: ["sessions"] });
     answers[0]!("active");
@@ -65,7 +65,7 @@ it.each(["before", "after"])(
 it("keeps the error through a Strict Mode resubscription", async () => {
   const client = new DashboardQueryClient();
   const queryFn = vi.fn(refused);
-  await client.prefetchQuery({ queryKey: ["users"], queryFn });
+  await client.startPageQuery({ queryKey: ["users"], queryFn });
   const observer = new QueryObserver(client, { queryKey: ["users"], queryFn });
   observer.subscribe(() => {})();
   const stop = observer.subscribe(() => {});
@@ -77,7 +77,7 @@ it("keeps the error through a Strict Mode resubscription", async () => {
 it.each(["before", "after"])("asks again on another page when the first was abandoned %s its request failed", async (order) => {
   const client = new DashboardQueryClient();
   const queryFn = vi.fn(refused);
-  const prefetch = client.prefetchQuery({ queryKey: ["oauth_applications"], queryFn });
+  const prefetch = client.startPageQuery({ queryKey: ["oauth_applications"], queryFn });
   if (order === "after") await prefetch;
   client.startNavigation();
   await prefetch;
@@ -85,6 +85,37 @@ it.each(["before", "after"])("asks again on another page when the first was aban
   expect(queryFn).toHaveBeenCalledTimes(2);
   stop();
   await settle();
+});
+
+it("shows the error once when a component elsewhere only holds the query disabled", async () => {
+  const client = new DashboardQueryClient();
+  const queryFn = vi.fn(refused);
+  const options = { queryKey: ["organizations", "all"], queryFn };
+  const leave = new QueryObserver(client, { ...options, enabled: false }).subscribe(() => {});
+  await client.startPageQuery(options);
+  const stop = new QueryObserver(client, options).subscribe(() => {});
+  leave();
+  await settle();
+  expect(queryFn).toHaveBeenCalledTimes(1);
+  stop();
+});
+
+it("stops loading for a page that was left before it appeared, but not for one on screen", async () => {
+  const client = new DashboardQueryClient();
+  const aborted: string[] = [];
+  const pending = (name: string) => ({
+    queryKey: [name],
+    queryFn: ({ signal }: { signal: AbortSignal }) => new Promise<string>(() => {
+      signal.addEventListener("abort", () => aborted.push(name));
+    }),
+  });
+  void client.startPageQuery(pending("left"));
+  void client.startPageQuery(pending("shown"));
+  const stop = new QueryObserver(client, pending("shown")).subscribe(() => {});
+  client.startNavigation();
+  await settle();
+  expect(aborted).toEqual(["left"]);
+  stop();
 });
 
 it("refetches what is on screen after a write", async () => {

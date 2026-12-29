@@ -12,7 +12,7 @@ export const Route = createFileRoute("/_console/organizations/$id")({
   loader: ({ context, params }) => {
     // On a cold cache the feature gate mounts the query once settings confirm access.
     if (!context.queryClient.getQueryData(instanceQuery.queryKey)?.organizations?.enabled) return;
-    void context.queryClient.prefetchQuery(organizationQuery(params.id));
+    void context.queryClient.startPageQuery(organizationQuery(params.id));
   },
   component: () => <RequireOrganizations title="Organization"><OrganizationDetailPage /></RequireOrganizations>,
 });
