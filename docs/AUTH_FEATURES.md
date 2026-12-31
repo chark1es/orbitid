@@ -92,6 +92,23 @@ and error `needs_second_factor`; no session is created. The user signs in with t
 normal password flow then asks for the second factor. An account that has never enrolled a factor keeps the
 previous behaviour (a pending session when the instance offers a factor to enrol).
 
+### Accounts created with a temporary password
+
+`POST /v1/users` creates an account without an invitation. Send `password_reset_required: true` with a
+`password` or `password_digest` (in the dashboard: Users, Create user, "Require a new password at first
+sign-in") when the user should not keep the password you picked. No email is sent; you share the password.
+
+The next sign-in verifies every factor the account needs, including MFA, and then answers
+`needs_new_password` instead of creating a session. This holds for every method, not only `password`, so the
+temporary password cannot stay valid behind an email code or a social sign-in. `reset_password` then stores the
+new password and completes the same sign-in. It refuses the current password with
+`422 form_password_unchanged`, and answers `400 client_state_invalid` if the password was already replaced
+elsewhere. Recovery ("Forgot password?") and `change_password` meet the requirement too.
+
+Two cases are exempt: enterprise SSO, where the identity provider owns the credential, and instances with
+passwords switched off. The flag stays set, so a later password sign-in still asks. Backend API user objects and
+webhooks carry `password_reset_required`; the Frontend API does not.
+
 ### SDK
 
 ```ts

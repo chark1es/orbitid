@@ -79,7 +79,7 @@ pub async fn create_email_address(
             &IdentifiersToCheck {
                 emails: vec![email.clone()],
                 phones: Vec::new(),
-                invitation_ticket: None,
+                invited: false,
             },
             false,
         )

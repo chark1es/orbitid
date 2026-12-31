@@ -70,7 +70,7 @@ pub async fn assert_sign_in_identity_allowed(state: &AppState, email: Option<&st
         &IdentifiersToCheck {
             emails: vec![email.to_string()],
             phones: Vec::new(),
-            invitation_ticket: None,
+            invited: false,
         },
         true,
     )

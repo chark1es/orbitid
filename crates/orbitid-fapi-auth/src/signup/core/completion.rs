@@ -21,6 +21,7 @@ use crate::state::{
 };
 
 use super::attempts::{is_terminal_sign_up_status, save_sign_up, stale_sign_up_on, SignUpPatch};
+use super::identifiers::invitation_admits;
 use super::serialize::{
     as_sign_up_fields, as_sign_up_verifications, compute_requirements, email_is_verified,
     metadata_object, phone_is_verified, verification_strategy_for,
@@ -199,7 +200,10 @@ pub async fn complete_sign_up_on(
     // The event row commits with the user it describes. Serialization uses the
     // transaction's connection only; no pool connection is acquired here.
     emit_user_created_on(&mut *conn, state, &user, &user_input).await?;
-    if let Some(invitation_id) = &current.invitation_id {
+    // Only with the invited address; under another one the invitation stays
+    // open. An organization invitation is accepted by enrolment, after commit.
+    let admitted = invitation_admits(&mut *conn, &current, fields.email_address.as_deref()).await?;
+    if let Some(invitation_id) = current.invitation_id.as_ref().filter(|_| admitted) {
         if let Some(invitation) = mark_invitation_accepted_on(&mut *conn, invitation_id).await? {
             emit_invitation_accepted_on(&mut *conn, &invitation, &user.id).await?;
         }

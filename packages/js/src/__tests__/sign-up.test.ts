@@ -107,8 +107,10 @@ describe("SignUp", () => {
       strategy: "oauth_github",
       redirectUrl: "https://app.example.com/sso",
       redirectUrlComplete: "https://app.example.com/after",
+      ticket: "invitation-ticket",
     });
     expect(navigate).toHaveBeenCalledWith(redirect);
+    expect(api.lastCall("POST", "/v1/client/sign_ups")?.body?.ticket).toBe("invitation-ticket");
     orbit.dispose();
   });
 

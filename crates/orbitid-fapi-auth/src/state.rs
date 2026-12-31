@@ -94,6 +94,10 @@ pub struct SignInState {
     pub reset_password: Option<ResetPasswordState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requested_reset: Option<bool>,
+    /// Every factor is verified, but the operator requires a new password
+    /// before the session is created (`users.password_reset_required`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required_reset: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer_profile: Option<StashedProfile>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -126,6 +130,7 @@ impl std::fmt::Debug for SignInState {
             .field("second", &self.second)
             .field("reset_password", &"<redacted>")
             .field("requested_reset", &self.requested_reset)
+            .field("required_reset", &self.required_reset)
             .field("transfer_profile", &self.transfer_profile)
             .field("enterprise_connection_id", &self.enterprise_connection_id)
             .field("redirect_url", &self.redirect_url)

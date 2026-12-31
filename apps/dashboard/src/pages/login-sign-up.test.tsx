@@ -204,6 +204,26 @@ describe("creating an account from the sign-in screen", () => {
   });
 });
 
+describe("an invitation link to /sign-up on the instance", () => {
+  it("opens the sign-up form with the invitation, and drops it once the account exists", async () => {
+    mockServer();
+    const link = "/sign-up?__orbit_ticket=tkt_1&identifier=ada%40example.com";
+    window.history.replaceState(null, "", link);
+    render(
+      <TestRouter dashboard={getRouter} browser>
+        <LocationProbe />
+      </TestRouter>,
+    );
+    expect(await screen.findByTestId("sdk-sign-up")).toBeTruthy();
+    expect(sdk.signUpSawSearch[0]).toBe("?__orbit_ticket=tkt_1&identifier=ada%40example.com");
+    expect(document.title).toBe("Create your account · OrbitID");
+
+    fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByRole("button", { name: /Sign out/ })).toBeTruthy();
+    expect(window.location.search).toBe("");
+  });
+});
+
 describe("formLink", () => {
   it("recognizes the links between the forms", () => {
     expect(formLink("/sign-up")).toEqual({ form: "sign-up", search: "" });

@@ -44,6 +44,7 @@ pub mod error_codes {
         FORM_PASSWORD_PWNED => "form_password_pwned",
         FORM_PASSWORD_LENGTH_TOO_SHORT => "form_password_length_too_short",
         FORM_PASSWORD_NOT_STRONG_ENOUGH => "form_password_not_strong_enough",
+        FORM_PASSWORD_UNCHANGED => "form_password_unchanged",
         FORM_USERNAME_INVALID_LENGTH => "form_username_invalid_length",
         FORM_USERNAME_INVALID_CHARACTER => "form_username_invalid_character",
         FORM_CODE_INCORRECT => "form_code_incorrect",

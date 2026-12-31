@@ -330,6 +330,7 @@ pub(crate) fn user_json(
         primary_email_address_id: user.primary_email_address_id.clone(),
         primary_phone_number_id: user.primary_phone_number_id.clone(),
         password_enabled: user.password_hash.is_some(),
+        password_reset_required: opts.backend.then_some(user.password_reset_required),
         totp_enabled: user.totp_verified,
         backup_code_enabled: user
             .backup_codes

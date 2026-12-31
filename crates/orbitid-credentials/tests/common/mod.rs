@@ -117,6 +117,7 @@ pub fn user_json(user: &UserRow) -> UserJson {
         primary_email_address_id: user.primary_email_address_id.clone(),
         primary_phone_number_id: None,
         password_enabled: false,
+        password_reset_required: None,
         totp_enabled: false,
         backup_code_enabled: false,
         two_factor_enabled: false,

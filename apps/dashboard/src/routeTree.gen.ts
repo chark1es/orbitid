@@ -7,6 +7,7 @@ import { Route as ConsoleRouteImport } from './routes/_console'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OauthConsentRouteImport } from './routes/oauth-consent'
 import { Route as SignInRouteImport } from './routes/sign-in'
+import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as ConsoleIndexRouteImport } from './routes/_console.index'
 import { Route as ConsoleSplatRouteImport } from './routes/_console.$'
 import { Route as ConsoleApiKeysRouteImport } from './routes/_console.api-keys'
@@ -44,6 +45,9 @@ const OauthConsentRoute = OauthConsentRouteImport.update({
           }as any)
 const SignInRoute = SignInRouteImport.update({
             id: '/sign-in',path: '/sign-in',getParentRoute: () => rootRouteImport
+          }as any)
+const SignUpRoute = SignUpRouteImport.update({
+            id: '/sign-up',path: '/sign-up',getParentRoute: () => rootRouteImport
           }as any)
 const ConsoleIndexRoute = ConsoleIndexRouteImport.update({
             id: '/',path: '/',getParentRoute: () => ConsoleRoute
@@ -122,25 +126,25 @@ const ConsoleUsersIdRoute = ConsoleUsersIdRouteImport.update({
           }as any)
 
 export interface FileRoutesByFullPath {
-'/': typeof ConsoleIndexRoute,'/login': typeof LoginRoute,'/oauth-consent': typeof OauthConsentRoute,'/sign-in': typeof SignInRoute,'/$': typeof ConsoleSplatRoute,'/api-keys': typeof ConsoleApiKeysRoute,'/audit-logs': typeof ConsoleAuditLogsRoute,'/connect': typeof ConsoleConnectRoute,'/enterprise-sso': typeof ConsoleEnterpriseSsoRoute,'/invitations': typeof ConsoleInvitationsRoute,'/jwt-templates': typeof ConsoleJwtTemplatesRoute,'/m2m': typeof ConsoleM2mRoute,'/oauth-apps': typeof ConsoleOauthAppsRoute,'/restrictions': typeof ConsoleRestrictionsRoute,'/roles': typeof ConsoleRolesRoute,'/sessions': typeof ConsoleSessionsRoute,'/waitlist': typeof ConsoleWaitlistRoute,'/webhooks': typeof ConsoleWebhooksRoute,'/organizations/$id': typeof ConsoleOrganizationsIdRoute,'/settings/appearance': typeof ConsoleSettingsAppearanceRoute,'/settings/authentication': typeof ConsoleSettingsAuthenticationRoute,'/settings/email-sms': typeof ConsoleSettingsEmailSmsRoute,'/settings/organizations': typeof ConsoleSettingsOrganizationsRoute,'/settings/sessions': typeof ConsoleSettingsSessionsRoute,'/settings/social': typeof ConsoleSettingsSocialRoute,'/users/$id': typeof ConsoleUsersIdRoute,'/organizations/': typeof ConsoleOrganizationsIndexRoute,'/users/': typeof ConsoleUsersIndexRoute
+'/': typeof ConsoleIndexRoute,'/login': typeof LoginRoute,'/oauth-consent': typeof OauthConsentRoute,'/sign-in': typeof SignInRoute,'/sign-up': typeof SignUpRoute,'/$': typeof ConsoleSplatRoute,'/api-keys': typeof ConsoleApiKeysRoute,'/audit-logs': typeof ConsoleAuditLogsRoute,'/connect': typeof ConsoleConnectRoute,'/enterprise-sso': typeof ConsoleEnterpriseSsoRoute,'/invitations': typeof ConsoleInvitationsRoute,'/jwt-templates': typeof ConsoleJwtTemplatesRoute,'/m2m': typeof ConsoleM2mRoute,'/oauth-apps': typeof ConsoleOauthAppsRoute,'/restrictions': typeof ConsoleRestrictionsRoute,'/roles': typeof ConsoleRolesRoute,'/sessions': typeof ConsoleSessionsRoute,'/waitlist': typeof ConsoleWaitlistRoute,'/webhooks': typeof ConsoleWebhooksRoute,'/organizations/$id': typeof ConsoleOrganizationsIdRoute,'/settings/appearance': typeof ConsoleSettingsAppearanceRoute,'/settings/authentication': typeof ConsoleSettingsAuthenticationRoute,'/settings/email-sms': typeof ConsoleSettingsEmailSmsRoute,'/settings/organizations': typeof ConsoleSettingsOrganizationsRoute,'/settings/sessions': typeof ConsoleSettingsSessionsRoute,'/settings/social': typeof ConsoleSettingsSocialRoute,'/users/$id': typeof ConsoleUsersIdRoute,'/organizations/': typeof ConsoleOrganizationsIndexRoute,'/users/': typeof ConsoleUsersIndexRoute
 }
 export interface FileRoutesByTo {
-'/login': typeof LoginRoute,'/oauth-consent': typeof OauthConsentRoute,'/sign-in': typeof SignInRoute,'/$': typeof ConsoleSplatRoute,'/api-keys': typeof ConsoleApiKeysRoute,'/audit-logs': typeof ConsoleAuditLogsRoute,'/connect': typeof ConsoleConnectRoute,'/enterprise-sso': typeof ConsoleEnterpriseSsoRoute,'/invitations': typeof ConsoleInvitationsRoute,'/jwt-templates': typeof ConsoleJwtTemplatesRoute,'/m2m': typeof ConsoleM2mRoute,'/oauth-apps': typeof ConsoleOauthAppsRoute,'/restrictions': typeof ConsoleRestrictionsRoute,'/roles': typeof ConsoleRolesRoute,'/sessions': typeof ConsoleSessionsRoute,'/waitlist': typeof ConsoleWaitlistRoute,'/webhooks': typeof ConsoleWebhooksRoute,'/': typeof ConsoleIndexRoute,'/organizations/$id': typeof ConsoleOrganizationsIdRoute,'/settings/appearance': typeof ConsoleSettingsAppearanceRoute,'/settings/authentication': typeof ConsoleSettingsAuthenticationRoute,'/settings/email-sms': typeof ConsoleSettingsEmailSmsRoute,'/settings/organizations': typeof ConsoleSettingsOrganizationsRoute,'/settings/sessions': typeof ConsoleSettingsSessionsRoute,'/settings/social': typeof ConsoleSettingsSocialRoute,'/users/$id': typeof ConsoleUsersIdRoute,'/organizations': typeof ConsoleOrganizationsIndexRoute,'/users': typeof ConsoleUsersIndexRoute
+'/login': typeof LoginRoute,'/oauth-consent': typeof OauthConsentRoute,'/sign-in': typeof SignInRoute,'/sign-up': typeof SignUpRoute,'/$': typeof ConsoleSplatRoute,'/api-keys': typeof ConsoleApiKeysRoute,'/audit-logs': typeof ConsoleAuditLogsRoute,'/connect': typeof ConsoleConnectRoute,'/enterprise-sso': typeof ConsoleEnterpriseSsoRoute,'/invitations': typeof ConsoleInvitationsRoute,'/jwt-templates': typeof ConsoleJwtTemplatesRoute,'/m2m': typeof ConsoleM2mRoute,'/oauth-apps': typeof ConsoleOauthAppsRoute,'/restrictions': typeof ConsoleRestrictionsRoute,'/roles': typeof ConsoleRolesRoute,'/sessions': typeof ConsoleSessionsRoute,'/waitlist': typeof ConsoleWaitlistRoute,'/webhooks': typeof ConsoleWebhooksRoute,'/': typeof ConsoleIndexRoute,'/organizations/$id': typeof ConsoleOrganizationsIdRoute,'/settings/appearance': typeof ConsoleSettingsAppearanceRoute,'/settings/authentication': typeof ConsoleSettingsAuthenticationRoute,'/settings/email-sms': typeof ConsoleSettingsEmailSmsRoute,'/settings/organizations': typeof ConsoleSettingsOrganizationsRoute,'/settings/sessions': typeof ConsoleSettingsSessionsRoute,'/settings/social': typeof ConsoleSettingsSocialRoute,'/users/$id': typeof ConsoleUsersIdRoute,'/organizations': typeof ConsoleOrganizationsIndexRoute,'/users': typeof ConsoleUsersIndexRoute
 }
 export interface FileRoutesById {
 '__root__': typeof rootRouteImport,
-'/_console': typeof ConsoleRouteWithChildren,'/login': typeof LoginRoute,'/oauth-consent': typeof OauthConsentRoute,'/sign-in': typeof SignInRoute,'/_console/$': typeof ConsoleSplatRoute,'/_console/api-keys': typeof ConsoleApiKeysRoute,'/_console/audit-logs': typeof ConsoleAuditLogsRoute,'/_console/connect': typeof ConsoleConnectRoute,'/_console/enterprise-sso': typeof ConsoleEnterpriseSsoRoute,'/_console/invitations': typeof ConsoleInvitationsRoute,'/_console/jwt-templates': typeof ConsoleJwtTemplatesRoute,'/_console/m2m': typeof ConsoleM2mRoute,'/_console/oauth-apps': typeof ConsoleOauthAppsRoute,'/_console/restrictions': typeof ConsoleRestrictionsRoute,'/_console/roles': typeof ConsoleRolesRoute,'/_console/sessions': typeof ConsoleSessionsRoute,'/_console/waitlist': typeof ConsoleWaitlistRoute,'/_console/webhooks': typeof ConsoleWebhooksRoute,'/_console/': typeof ConsoleIndexRoute,'/_console/organizations/$id': typeof ConsoleOrganizationsIdRoute,'/_console/settings/appearance': typeof ConsoleSettingsAppearanceRoute,'/_console/settings/authentication': typeof ConsoleSettingsAuthenticationRoute,'/_console/settings/email-sms': typeof ConsoleSettingsEmailSmsRoute,'/_console/settings/organizations': typeof ConsoleSettingsOrganizationsRoute,'/_console/settings/sessions': typeof ConsoleSettingsSessionsRoute,'/_console/settings/social': typeof ConsoleSettingsSocialRoute,'/_console/users/$id': typeof ConsoleUsersIdRoute,'/_console/organizations/': typeof ConsoleOrganizationsIndexRoute,'/_console/users/': typeof ConsoleUsersIndexRoute
+'/_console': typeof ConsoleRouteWithChildren,'/login': typeof LoginRoute,'/oauth-consent': typeof OauthConsentRoute,'/sign-in': typeof SignInRoute,'/sign-up': typeof SignUpRoute,'/_console/$': typeof ConsoleSplatRoute,'/_console/api-keys': typeof ConsoleApiKeysRoute,'/_console/audit-logs': typeof ConsoleAuditLogsRoute,'/_console/connect': typeof ConsoleConnectRoute,'/_console/enterprise-sso': typeof ConsoleEnterpriseSsoRoute,'/_console/invitations': typeof ConsoleInvitationsRoute,'/_console/jwt-templates': typeof ConsoleJwtTemplatesRoute,'/_console/m2m': typeof ConsoleM2mRoute,'/_console/oauth-apps': typeof ConsoleOauthAppsRoute,'/_console/restrictions': typeof ConsoleRestrictionsRoute,'/_console/roles': typeof ConsoleRolesRoute,'/_console/sessions': typeof ConsoleSessionsRoute,'/_console/waitlist': typeof ConsoleWaitlistRoute,'/_console/webhooks': typeof ConsoleWebhooksRoute,'/_console/': typeof ConsoleIndexRoute,'/_console/organizations/$id': typeof ConsoleOrganizationsIdRoute,'/_console/settings/appearance': typeof ConsoleSettingsAppearanceRoute,'/_console/settings/authentication': typeof ConsoleSettingsAuthenticationRoute,'/_console/settings/email-sms': typeof ConsoleSettingsEmailSmsRoute,'/_console/settings/organizations': typeof ConsoleSettingsOrganizationsRoute,'/_console/settings/sessions': typeof ConsoleSettingsSessionsRoute,'/_console/settings/social': typeof ConsoleSettingsSocialRoute,'/_console/users/$id': typeof ConsoleUsersIdRoute,'/_console/organizations/': typeof ConsoleOrganizationsIndexRoute,'/_console/users/': typeof ConsoleUsersIndexRoute
 }
 export interface FileRouteTypes {
 fileRoutesByFullPath: FileRoutesByFullPath
-fullPaths: '/'|'/login'|'/oauth-consent'|'/sign-in'|'/$'|'/api-keys'|'/audit-logs'|'/connect'|'/enterprise-sso'|'/invitations'|'/jwt-templates'|'/m2m'|'/oauth-apps'|'/restrictions'|'/roles'|'/sessions'|'/waitlist'|'/webhooks'|'/organizations/$id'|'/settings/appearance'|'/settings/authentication'|'/settings/email-sms'|'/settings/organizations'|'/settings/sessions'|'/settings/social'|'/users/$id'|'/organizations/'|'/users/'
+fullPaths: '/'|'/login'|'/oauth-consent'|'/sign-in'|'/sign-up'|'/$'|'/api-keys'|'/audit-logs'|'/connect'|'/enterprise-sso'|'/invitations'|'/jwt-templates'|'/m2m'|'/oauth-apps'|'/restrictions'|'/roles'|'/sessions'|'/waitlist'|'/webhooks'|'/organizations/$id'|'/settings/appearance'|'/settings/authentication'|'/settings/email-sms'|'/settings/organizations'|'/settings/sessions'|'/settings/social'|'/users/$id'|'/organizations/'|'/users/'
 fileRoutesByTo: FileRoutesByTo
-to: '/login'|'/oauth-consent'|'/sign-in'|'/$'|'/api-keys'|'/audit-logs'|'/connect'|'/enterprise-sso'|'/invitations'|'/jwt-templates'|'/m2m'|'/oauth-apps'|'/restrictions'|'/roles'|'/sessions'|'/waitlist'|'/webhooks'|'/'|'/organizations/$id'|'/settings/appearance'|'/settings/authentication'|'/settings/email-sms'|'/settings/organizations'|'/settings/sessions'|'/settings/social'|'/users/$id'|'/organizations'|'/users'
-id: '__root__'|'/_console'|'/login'|'/oauth-consent'|'/sign-in'|'/_console/$'|'/_console/api-keys'|'/_console/audit-logs'|'/_console/connect'|'/_console/enterprise-sso'|'/_console/invitations'|'/_console/jwt-templates'|'/_console/m2m'|'/_console/oauth-apps'|'/_console/restrictions'|'/_console/roles'|'/_console/sessions'|'/_console/waitlist'|'/_console/webhooks'|'/_console/'|'/_console/organizations/$id'|'/_console/settings/appearance'|'/_console/settings/authentication'|'/_console/settings/email-sms'|'/_console/settings/organizations'|'/_console/settings/sessions'|'/_console/settings/social'|'/_console/users/$id'|'/_console/organizations/'|'/_console/users/'
+to: '/login'|'/oauth-consent'|'/sign-in'|'/sign-up'|'/$'|'/api-keys'|'/audit-logs'|'/connect'|'/enterprise-sso'|'/invitations'|'/jwt-templates'|'/m2m'|'/oauth-apps'|'/restrictions'|'/roles'|'/sessions'|'/waitlist'|'/webhooks'|'/'|'/organizations/$id'|'/settings/appearance'|'/settings/authentication'|'/settings/email-sms'|'/settings/organizations'|'/settings/sessions'|'/settings/social'|'/users/$id'|'/organizations'|'/users'
+id: '__root__'|'/_console'|'/login'|'/oauth-consent'|'/sign-in'|'/sign-up'|'/_console/$'|'/_console/api-keys'|'/_console/audit-logs'|'/_console/connect'|'/_console/enterprise-sso'|'/_console/invitations'|'/_console/jwt-templates'|'/_console/m2m'|'/_console/oauth-apps'|'/_console/restrictions'|'/_console/roles'|'/_console/sessions'|'/_console/waitlist'|'/_console/webhooks'|'/_console/'|'/_console/organizations/$id'|'/_console/settings/appearance'|'/_console/settings/authentication'|'/_console/settings/email-sms'|'/_console/settings/organizations'|'/_console/settings/sessions'|'/_console/settings/social'|'/_console/users/$id'|'/_console/organizations/'|'/_console/users/'
 fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-ConsoleRoute: typeof ConsoleRouteWithChildren,LoginRoute: typeof LoginRoute,OauthConsentRoute: typeof OauthConsentRoute,SignInRoute: typeof SignInRoute
+ConsoleRoute: typeof ConsoleRouteWithChildren,LoginRoute: typeof LoginRoute,OauthConsentRoute: typeof OauthConsentRoute,SignInRoute: typeof SignInRoute,SignUpRoute: typeof SignUpRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -171,6 +175,13 @@ declare module '@tanstack/react-router' {
           path: '/sign-in'
           fullPath: '/sign-in'
           preLoaderRoute: typeof SignInRouteImport
+          parentRoute: typeof rootRouteImport
+        }
+'/sign-up': {
+          id: '/sign-up'
+          path: '/sign-up'
+          fullPath: '/sign-up'
+          preLoaderRoute: typeof SignUpRouteImport
           parentRoute: typeof rootRouteImport
         }
 '/_console/': {
@@ -364,7 +375,7 @@ const ConsoleRouteChildren: ConsoleRouteChildren = {
 const ConsoleRouteWithChildren = ConsoleRoute._addFileChildren(ConsoleRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
-  ConsoleRoute: ConsoleRouteWithChildren,LoginRoute: LoginRoute,OauthConsentRoute: OauthConsentRoute,SignInRoute: SignInRoute
+  ConsoleRoute: ConsoleRouteWithChildren,LoginRoute: LoginRoute,OauthConsentRoute: OauthConsentRoute,SignInRoute: SignInRoute,SignUpRoute: SignUpRoute
 }
 export const routeTree = rootRouteImport._addFileChildren(rootRouteChildren)._addFileTypes<FileRouteTypes>()
 

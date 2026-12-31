@@ -34,7 +34,8 @@ Rules that apply to every provider:
   user. Two different providers — including two `custom_*` providers on the same instance — keep separate
   account namespaces even when they report the same subject id.
 * Sign-up creation is still gated by `signUp.mode` (`public` / `restricted` / `waitlist`), the allowlist and the
-  blocklist. An existing linked account is unaffected by the sign-up mode.
+  blocklist. An invitation's `ticket`, for the app or an organization, lifts all but the blocklist when the provider
+  reports the invited address. An existing linked account is unaffected by the sign-up mode.
 * An access token returned by the provider is stored encrypted (`external_accounts.access_token_enc`) and can be
   read back through `GET /v1/client/me/external_accounts/:id/access_token`.
 

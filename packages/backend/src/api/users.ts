@@ -38,6 +38,11 @@ export interface CreateUserParams {
   unsafeMetadata?: Metadata;
   skipPasswordChecks?: boolean;
   skipPasswordRequirement?: boolean;
+  /**
+   * Treat the password as temporary: the user's next sign-in stops at `needs_new_password` until they replace it.
+   * Requires `password` or `passwordDigest`. Defaults to `false`.
+   */
+  passwordResetRequired?: boolean;
   createdAt?: string;
 }
 

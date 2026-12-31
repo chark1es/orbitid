@@ -77,7 +77,7 @@ export interface SignUpFlow {
 function readTicket(): string | null {
   if (typeof window === "undefined") return null;
   const params = new URLSearchParams(window.location.search);
-  return params.get("__orbit_ticket");
+  return params.get("__orbit_ticket") || null;
 }
 
 function readTransferIdentifier(): { transfer: boolean; identifier: string } {

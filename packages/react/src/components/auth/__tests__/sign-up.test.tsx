@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { SignUp } from "../index";
 import { authEnvironment, authUser, enterOtp, makeSignUp, renderAuth, setupAuth, SESSION_ID } from "./fake-auth";
+import { resetStepTransitions } from "../_shared/use-step";
 import { fakeSession } from "../../../__tests__/helpers";
 
 describe("SignUp", () => {
@@ -198,5 +199,41 @@ describe("SignUp", () => {
     expect(await screen.findByText(/Sign up is restricted/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     expect(harness.instance.navigations.at(-1)?.to).toBe("/login");
+  });
+
+  describe("from an invitation link", () => {
+    afterEach(() => {
+      resetStepTransitions();
+      window.history.replaceState(null, "", "/");
+    });
+
+    it.each(["restricted", "waitlist"] as const)("lets the invitee choose a password in %s mode", async (mode) => {
+      window.history.replaceState(null, "", "/sign-up?__orbit_ticket=tkt_1&identifier=new%40example.com&redirect_url=%2Fwelcome");
+      const environment = authEnvironment();
+      environment.authConfig.signUpMode = mode;
+      environment.userSettings.signUp = { mode, progressive: true };
+      const harness = setupAuth({ signedIn: false, environment });
+      const signUp = makeSignUp(harness.instance, {
+        create: { status: "missing_requirements", emailAddress: "new@example.com", unverifiedFields: ["email_address"] },
+      });
+      renderAuth(<SignUp />, harness);
+
+      const email = await screen.findByLabelText<HTMLInputElement>(/Email address/);
+      expect(email.value).toBe("new@example.com");
+      fireEvent.change(screen.getByLabelText(/^Password/), { target: { value: "Sup3r-Secret!" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+
+      await waitFor(() =>
+        expect(signUp.create).toHaveBeenCalledWith(
+          expect.objectContaining({ emailAddress: "new@example.com", password: "Sup3r-Secret!", ticket: "tkt_1" }),
+        ),
+      );
+      // The next step still knows the invitation after a remount, and where to go afterwards.
+      await waitFor(() =>
+        expect(harness.instance.navigations.at(-1)?.to).toBe(
+          "/sign-up/verify-email-code?__orbit_ticket=tkt_1&redirect_url=%2Fwelcome",
+        ),
+      );
+    });
   });
 });

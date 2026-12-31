@@ -15,7 +15,7 @@ use orbitid_identity::external_identity::{link_external_account_on, ExternalProf
 use crate::external::{
     sign_in_strategy_for, status_url, ExternalIdentityFlow, ExternalIdentityResult,
 };
-use crate::signin::complete::CompleteOptions;
+use crate::signin::complete::{AfterFirstStatus, CompleteOptions};
 use crate::signin::core::{
     after_first_factor_on, as_sign_in_state, assert_sign_in_allowed, transition_sign_in_on,
     SignInTransition,
@@ -176,16 +176,13 @@ pub(crate) async fn link_and_sign_in_on(
     )
     .await?;
     abandon_other_attempts_on(conn, &flow.client_id, "sign_in", &updated.id).await?;
-    let complete = result.status == Some(crate::signin::complete::AfterFirstStatus::Complete);
+    let status = match result.status {
+        Some(AfterFirstStatus::Complete) => "complete",
+        Some(AfterFirstStatus::NeedsNewPassword) => "needs_new_password",
+        _ => "needs_second_factor",
+    };
     Ok(ExternalIdentityResult {
-        redirect_to: status_url(
-            &flow.target(),
-            if complete {
-                "complete"
-            } else {
-                "needs_second_factor"
-            },
-        ),
+        redirect_to: status_url(&flow.target(), status),
         trusted_device_token: result.trusted_device_token,
         trusted_device_expires_at: result.trusted_device_expires_at,
         clear_trusted_device: result.clear_trusted_device,

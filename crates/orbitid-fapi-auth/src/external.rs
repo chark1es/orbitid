@@ -13,12 +13,14 @@ use orbitid_identity::external_identity::{
     profile_email_may_link, ExternalProfile,
 };
 use orbitid_identity::restrictions::{assert_identifiers_allowed, IdentifiersToCheck};
-use orbitid_identity::users::{find_email, find_user_by_verified_email, get_user_by_id};
+use orbitid_identity::users::{
+    find_email, find_user_by_verified_email, get_user_by_id, normalize_email,
+};
 
 use crate::signin::core::stash_transfer_profile;
 use crate::signup::core::{
-    apply_external_profile, assert_sign_up_identifiers, maybe_complete_sign_up, reload_sign_up,
-    CompleteSignUpOptions, SignUpIdentifierOptions,
+    apply_external_profile, as_sign_up_fields, assert_sign_up_identifiers, invitation_admits,
+    maybe_complete_sign_up, reload_sign_up, CompleteSignUpOptions, SignUpIdentifierOptions,
 };
 use crate::util::with_query;
 
@@ -240,7 +242,7 @@ async fn resolve_external_identity(
                     &IdentifiersToCheck {
                         emails: vec![email.clone()],
                         phones: Vec::new(),
-                        invitation_ticket: None,
+                        invited: false,
                     },
                     false,
                 )
@@ -336,6 +338,11 @@ async fn resolve_external_identity(
             }
         }
         if let Some(email) = &profile.email {
+            // The invitation admits the invited address only, so a sign-up that
+            // named another one is checked like any other.
+            let entered = as_sign_up_fields(&sign_up).email_address;
+            let same = entered.is_none_or(|entered| entered == normalize_email(email));
+            let invited = same && invitation_admits(&state.pool, &sign_up, Some(email)).await?;
             assert_sign_up_identifiers(
                 state,
                 &crate::state::SignUpFields {
@@ -343,8 +350,8 @@ async fn resolve_external_identity(
                     ..Default::default()
                 },
                 &SignUpIdentifierOptions {
+                    invited,
                     verified_email: profile.email_verified == Some(true),
-                    ..Default::default()
                 },
             )
             .await?;

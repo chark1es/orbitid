@@ -136,6 +136,7 @@ export const componentStrings = {
     form_password_pwned: "This password has appeared in a data breach. Choose a different one.",
     form_password_length_too_short: "Password is too short (minimum {{min}} characters).",
     form_password_not_strong_enough: "Password is not strong enough.",
+    form_password_unchanged: "Choose a password that is different from your current one.",
     form_username_invalid_length: "Username must be between {{min}} and {{max}} characters.",
     form_username_invalid_character: "Username contains invalid characters.",
     form_code_incorrect: "That code is incorrect. Try again.",

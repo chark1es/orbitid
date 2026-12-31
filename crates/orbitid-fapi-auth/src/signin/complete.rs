@@ -1,18 +1,15 @@
 //! Session completion for sign-in flows: `completeSignIn` and
 //! `afterFirstFactor` from `modules/auth/signin-core.ts`.
 
-use orbitid_core::error::{error_codes, OrbitError, Result};
+use orbitid_core::error::Result;
 use orbitid_core::models::{SignInRow, UserRow};
 use orbitid_core::resources::SignInFactor;
 use orbitid_core::state::AppState;
 use orbitid_credentials::{supported_second_factors, SecondFactorOptions};
-use orbitid_identity::sessions::{
-    create_session_in_tx, emit_created_session_events_on, CreateSessionInput,
-};
 use orbitid_identity::trusted_devices::redeem_trusted_device;
 
 use crate::signin::core::{
-    as_sign_in_state, reload_sign_in, save_sign_in_state, stale_sign_in, transition_sign_in,
+    as_sign_in_state, complete_sign_in_on, reload_sign_in, save_sign_in_state, transition_sign_in,
     SignInTransition,
 };
 use crate::state::{FactorState, SignInState};
@@ -30,129 +27,37 @@ pub struct CompleteOptions {
 }
 
 pub struct CompletedSignIn {
-    pub session_id: String,
+    /// `None` when the user must choose a new password first: the sign-in is
+    /// then at `needs_new_password` and no session exists.
+    pub session_id: Option<String>,
     pub client_token: Option<String>,
 }
 
-fn method_string(value: orbitid_core::resources::AuthMethod) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_string))
-        .unwrap_or_else(|| "password".to_string())
+impl CompletedSignIn {
+    pub(crate) fn status(&self) -> AfterFirstStatus {
+        match self.session_id {
+            Some(_) => AfterFirstStatus::Complete,
+            None => AfterFirstStatus::NeedsNewPassword,
+        }
+    }
 }
 
-/// Creates the session and marks the sign-in complete.
+/// [`complete_sign_in_on`] in its own transaction.
 pub async fn complete_sign_in(
     state: &AppState,
     row: &SignInRow,
     opts: &CompleteOptions,
 ) -> Result<CompletedSignIn> {
     let mut tx = state.pool.begin().await?;
-    // Global lock order: client -> user -> sign_ups -> sign_ins -> sessions.
-    // The user lock is taken here, before the sign-in row, because the session
-    // creation below locks the user again (and ranks below `sign_ins`).
-    sqlx::query("SELECT id FROM clients WHERE id = $1 FOR UPDATE")
-        .bind(&row.client_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if let Some(user_id) = row.user_id.as_deref() {
-        orbitid_identity::locks::lock_user_on(&mut tx, user_id).await?;
-    }
-    // Claim the attempt atomically before minting anything. The version check
-    // (not just the status) means a request that read the row before another
-    // writer advanced it cannot complete from stale state. Terminal rows never
-    // change again, so exactly one completion can ever succeed.
-    let claimed = sqlx::query_as::<_, SignInRow>(
-        "UPDATE sign_ins SET status = 'complete', version = version + 1, updated_at = $1 \
-         WHERE id = $2 AND version = $3 AND status NOT IN ('complete', 'abandoned') \
-         RETURNING *",
-    )
-    .bind(orbitid_core::http::now())
-    .bind(&row.id)
-    .bind(row.version)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(claimed) = claimed else {
-        // Release the connection before reloading, so this works on a pool of
-        // one; the error text distinguishes an already-complete attempt from a
-        // stale one exactly like every other sign-in writer.
-        tx.rollback().await?;
-        return Err(stale_sign_in(state, &row.id).await);
-    };
-    let Some(user_id) = claimed.user_id.clone() else {
-        tx.rollback().await?;
-        return Err(OrbitError::bad_request(
-            error_codes::CLIENT_STATE_INVALID,
-            "Cannot complete a sign-in without a user",
-        ));
-    };
-    // Everything below is taken from the locked/claimed row: the factors that
-    // were actually verified are the ones stored on the row this transaction
-    // owns, never a caller snapshot that another writer could have advanced.
-    let sign_in_state = as_sign_in_state(&claimed);
-    let method = opts.method.clone().or_else(|| {
-        orbitid_core::http::auth_method::auth_method_of(
-            sign_in_state
-                .first
-                .as_ref()
-                .map(|first| first.strategy.as_str()),
-        )
-        .map(method_string)
-    });
-    let created = create_session_in_tx(
-        state,
-        &mut tx,
-        CreateSessionInput {
-            client_id: claimed.client_id.clone(),
-            user_id,
-            ip: opts.ip.clone(),
-            user_agent: opts.user_agent.clone(),
-            max_lifetime_seconds: None,
-            first_factor: true,
-            second_factor: opts.second_factor,
-            method,
-            rotate_client_token: opts.rotate_client_token,
-        },
-    )
-    .await?;
-    let mut next = sign_in_state;
-    if opts.second_factor {
-        let mut second = next
-            .second
-            .clone()
-            .unwrap_or_else(|| FactorState::new("totp"));
-        second.status = Some("verified".into());
-        next.second = Some(second);
-    }
-    let json = serde_json::to_value(&next).unwrap_or_default();
-    let updated = sqlx::query(
-        "UPDATE sign_ins SET created_session_id = $1, state = $2, version = version + 1, \
-         updated_at = $3 WHERE id = $4 AND version = $5",
-    )
-    .bind(&created.id)
-    .bind(sqlx::types::Json(&json))
-    .bind(orbitid_core::http::now())
-    .bind(&row.id)
-    .bind(claimed.version)
-    .execute(&mut *tx)
-    .await?;
-    if updated.rows_affected() == 0 {
-        tx.rollback().await?;
-        return Err(stale_sign_in(state, &row.id).await);
-    }
-    // The session event rows commit with the completed sign-in; a delivery
-    // failure later is the worker's concern, never a rolled-back change.
-    emit_created_session_events_on(&mut tx, state, &created).await?;
+    let completed = complete_sign_in_on(&mut tx, state, row, opts).await?;
     tx.commit().await?;
-    Ok(CompletedSignIn {
-        session_id: created.id,
-        client_token: created.client_token,
-    })
+    Ok(completed)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AfterFirstStatus {
     NeedsSecondFactor,
+    NeedsNewPassword,
     Complete,
     NeedsSignIn,
 }
@@ -299,8 +204,8 @@ pub async fn after_first_factor(
                     )
                     .await?;
                     return Ok(AfterFirstFactorResult {
-                        status: Some(AfterFirstStatus::Complete),
-                        session_id: Some(completed.session_id),
+                        status: Some(completed.status()),
+                        session_id: completed.session_id,
                         client_token: completed.client_token,
                         trusted_device_token: Some(rotated),
                         trusted_device_expires_at: Some(device.expires_at),
@@ -343,8 +248,8 @@ pub async fn after_first_factor(
     }
     let completed = complete_sign_in(state, row, opts).await?;
     Ok(AfterFirstFactorResult {
-        status: Some(AfterFirstStatus::Complete),
-        session_id: Some(completed.session_id),
+        status: Some(completed.status()),
+        session_id: completed.session_id,
         client_token: completed.client_token,
         ..Default::default()
     })

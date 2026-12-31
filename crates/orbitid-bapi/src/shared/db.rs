@@ -3,7 +3,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgPool};
 
 pub use orbitid_identity::admin::{
-    get_user_or_throw, normalize_email, refuse_user_credential_mutation, ticket_url,
+    get_user_or_throw, normalize_email, refuse_user_credential_mutation,
 };
 
 /// One bound parameter of a dynamic filter.

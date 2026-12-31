@@ -264,10 +264,11 @@ export function useSignInFlow(props: SignInProps, step: SignInStep, go: (step: S
       if (next) {
         setSignIn(next);
         if (next.status === "complete") await complete(next);
+        else if (next.status === "needs_new_password") go("reset-password");
       }
       return next;
     },
-    [orbit, run, complete],
+    [orbit, run, complete, go],
   );
 
   const resetPassword = useCallback(
@@ -366,6 +367,10 @@ export function useSignInFlow(props: SignInProps, step: SignInStep, go: (step: S
       setSignIn(next);
       if (next.status === "complete" && next.created_session_id) {
         await complete(next);
+        return;
+      }
+      if (next.status === "needs_new_password") {
+        go("reset-password");
         return;
       }
     }

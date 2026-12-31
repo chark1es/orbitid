@@ -12,6 +12,9 @@ import { Waitlist } from "../waitlist";
 import { TwoFactorSetup } from "../setup-two-factor";
 import { AuthLoadingScreen } from "../_shared/loading";
 
+/** The invitation that admits this sign-up, and where to go afterwards. */
+const KEPT_PARAMS = ["__orbit_ticket", "redirect_url"];
+
 function SignUpInner(props: SignUpProps) {
   const runtime = useAuthRuntime();
   const { t, environment, navigate } = runtime;
@@ -21,6 +24,7 @@ function SignUpInner(props: SignUpProps) {
     steps: SIGN_UP_STEPS,
     initialStep: initialSignUpStep(pickSignUp(runtime.orbit, null)),
     slugFor: signUpSlug,
+    keepParams: KEPT_PARAMS,
   });
   const flow = useSignUpFlow(props, step, setStep);
   const pendingSession = runtime.session?.status === "pending";
@@ -34,11 +38,14 @@ function SignUpInner(props: SignUpProps) {
 
   if (!runtime.loaded) return <AuthLoadingScreen />;
 
-  if (environment.signUp.mode === "waitlist") {
+  // An invitation admits its holder whatever the mode; the server checks the ticket.
+  const invited = flow.ticket !== null;
+
+  if (environment.signUp.mode === "waitlist" && !invited) {
     return <Waitlist afterJoinWaitlistUrl={props.fallbackRedirectUrl} signInUrl={props.signInUrl} />;
   }
 
-  if (environment.signUp.mode === "restricted") {
+  if (environment.signUp.mode === "restricted" && !invited) {
     return (
       <div className="flex w-full items-center justify-center px-4 py-6">
         <AuthCard title={t("signUp.restricted.title")} subtitle={environment.app.name}>

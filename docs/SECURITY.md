@@ -334,6 +334,8 @@ A proxy that sends only `X-Real-IP` leaves the server seeing the proxy's address
   the profile of any signed-in user who visits a page that starts an authorization for it.
 - **Invitation links.** Opening an organization invitation link while signed in as the invited address accepts it. The
   link is the capability (it was emailed to that address); an inviter cannot use it against anyone but the invitee.
+  Signed out, it leads to `/sign-in`, or to `/sign-up`, which it opens to that address
+  in any sign-up mode.
 
 ## Dashboard sign-in
 

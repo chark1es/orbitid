@@ -74,20 +74,9 @@ pub async fn create_session(state: &AppState, input: CreateSessionInput) -> Resu
     Ok(created)
 }
 
-/// Same as [`create_session`] but joins the caller's transaction. Used by
-/// sign-in/sign-up completion so claiming the attempt and creating its session
-/// commit atomically.
-pub async fn create_session_in_tx(
-    state: &AppState,
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    input: CreateSessionInput,
-) -> Result<CreatedSession> {
-    create_session_on(state, &mut *tx, input).await
-}
-
-/// [`create_session_in_tx`] for a caller that drives a raw connection instead of
-/// a `sqlx::Transaction` value (the Frontend API composes several `_on` helpers
-/// around one connection). Never acquires a pool connection.
+/// Same as [`create_session`] but joins the caller's transaction, so claiming a
+/// sign-in/sign-up attempt and creating its session commit atomically. Never
+/// acquires a pool connection.
 pub async fn create_session_conn(
     state: &AppState,
     conn: &mut sqlx::PgConnection,

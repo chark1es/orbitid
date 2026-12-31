@@ -74,22 +74,6 @@ pub async fn get_user_or_throw(state: &AppState, id: &str) -> Result<UserRow> {
 
 pub use crate::org_shared::merge_metadata;
 
-/// Absolute link for tickets. The app origin comes from
-/// `settings.application.homeUrl`.
-pub fn ticket_url(state: &AppState, path: &str, ticket: &str) -> String {
-    let base = state
-        .settings
-        .get()
-        .application
-        .home_url
-        .trim_end_matches('/')
-        .to_string();
-    format!(
-        "{base}{path}?__orbit_ticket={}",
-        percent_encoding::utf8_percent_encode(ticket, percent_encoding::NON_ALPHANUMERIC)
-    )
-}
-
 /// Revokes every open session of a user (ban / password change) and the OIDC
 /// grants each authorized.
 pub async fn revoke_sessions(

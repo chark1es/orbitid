@@ -234,7 +234,10 @@ pub async fn attempt(
         ..completion_options(&headers, &state)
     };
     let completed = complete_sign_in_on(&mut tx, &state, &saved, &complete_options).await?;
+    // A pending password change revokes every trusted device, so remembering this
+    // browser before it would only leave a dead cookie.
     let trusted_device = if body.trust_device == Some(true)
+        && completed.session_id.is_some()
         && state.settings.get().session.trusted_devices_enabled
     {
         Some(
@@ -270,7 +273,9 @@ pub async fn attempt(
             },
         );
     }
-    notify_session(&state, &user, &completed.session_id).await?;
+    if let Some(session_id) = &completed.session_id {
+        notify_session(&state, &user, session_id).await?;
+    }
     let fresh = reload(&state, &row.id).await?;
     respond_sign_in(&state, &client, azp.as_deref(), &fresh, cookies).await
 }

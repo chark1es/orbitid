@@ -76,6 +76,8 @@ export interface UserJSON {
   primary_email_address_id: string | null;
   primary_phone_number_id: string | null;
   password_enabled: boolean;
+  /** The user must replace their password at the next sign-in. Backend API only. */
+  password_reset_required?: boolean;
   totp_enabled: boolean;
   backup_code_enabled: boolean;
   two_factor_enabled: boolean;

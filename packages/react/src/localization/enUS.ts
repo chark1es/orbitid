@@ -166,6 +166,7 @@ const baseStrings = {
     form_password_pwned: "This password has been found in a data breach. Choose a different password.",
     form_password_length_too_short: "Password must be at least {{min}} characters long.",
     form_password_not_strong_enough: "Your password is not strong enough.",
+    form_password_unchanged: "Choose a password that is different from your current one.",
     form_username_invalid_length: "Username must be between {{min}} and {{max}} characters long.",
     form_username_invalid_character: "Username can only contain letters, numbers, underscores and hyphens.",
     form_code_incorrect: "Incorrect code. Please try again.",

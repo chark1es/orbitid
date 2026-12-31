@@ -90,6 +90,7 @@ export const es: LocalizationResource = {
     form_code_incorrect: "Código incorrecto. Inténtalo de nuevo.",
     form_identifier_exists: "Este identificador ya está en uso.",
     form_password_pwned: "Esta contraseña apareció en una filtración de datos.",
+    form_password_unchanged: "Elige una contraseña distinta de la actual.",
     rate_limit_exceeded: "Demasiadas solicitudes. Inténtalo más tarde.",
     session_reverification_required: "Verifica tu identidad para continuar.",
     unknown_error: "Algo salió mal. Inténtalo de nuevo.",

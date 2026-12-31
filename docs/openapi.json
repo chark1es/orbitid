@@ -891,7 +891,7 @@
         ],
         "summary": "Set a new password during sign-in",
         "operationId": "resetSignInPassword",
-        "description": "Completes the `needs_new_password` state, which is entered after a password-reset code was verified. The password policy is enforced. `sign_out_of_other_sessions` ends the user's other active sessions.",
+        "description": "Completes the `needs_new_password` state, which is entered after a password-reset code was verified, or after every factor was verified for a user whose `password_reset_required` is set. The password policy is enforced; in the second case the password must also differ from the current one (`form_password_unchanged`). `sign_out_of_other_sessions` ends the user's other active sessions.",
         "security": [
           {
             "ClientCookie": []
@@ -1037,7 +1037,7 @@
                   },
                   "ticket": {
                     "type": "string",
-                    "description": "Invitation or waitlist ticket that allows this sign-up."
+                    "description": "Ticket of an app or organization invitation. It admits the invited address whatever the sign-up mode or allowlist; the blocklist still applies."
                   },
                   "transfer": {
                     "type": "boolean"
@@ -1231,7 +1231,7 @@
                   },
                   "ticket": {
                     "type": "string",
-                    "description": "Invitation or waitlist ticket that allows this sign-up."
+                    "description": "Ticket of an app or organization invitation. It admits the invited address whatever the sign-up mode or allowlist; the blocklist still applies."
                   },
                   "transfer": {
                     "type": "boolean"
@@ -5461,7 +5461,7 @@
         ],
         "summary": "Accept an invitation from a link",
         "operationId": "acceptOrganizationInvitation",
-        "description": "Landing page for the link sent in an organization invitation email. Redeems the `ticket`, adds the membership when an account is signed in and redirects to the app with `__orbit_status` set.",
+        "description": "Landing page for the link sent in an organization invitation email. Signed in as the invited address, it adds the membership and redirects to `redirect_url` or the application home URL. Signed out, it redirects to `/sign-up` on the home URL with the invited address as `identifier` and the ticket as `__orbit_ticket`, which admits the sign-up even when it is restricted, or to `/sign-in` when that address already has an account.",
         "security": [],
         "parameters": [
           {
@@ -5485,7 +5485,7 @@
         ],
         "responses": {
           "302": {
-            "description": "Redirect to the app with `__orbit_status` set.",
+            "description": "Redirect to the app, or to its sign-up or sign-in page when signed out.",
             "headers": {
               "Location": {
                 "schema": {
@@ -11586,6 +11586,10 @@
                   "skip_password_requirement": {
                     "type": "boolean",
                     "description": "Accepts `true` and `false` in JSON, and `\"true\"`/`\"1\"` in form bodies."
+                  },
+                  "password_reset_required": {
+                    "type": "boolean",
+                    "description": "Treats the password as temporary: the user's next sign-in stops at `needs_new_password` until they replace it. Requires `password` or `password_digest`. Defaults to `false`. Accepts `true` and `false` in JSON, and `\"true\"`/`\"1\"` in form bodies."
                   },
                   "external_id": {
                     "type": "string"
@@ -22381,6 +22385,10 @@
           },
           "password_enabled": {
             "type": "boolean"
+          },
+          "password_reset_required": {
+            "type": "boolean",
+            "description": "The user must replace their password at the next sign-in. Backend API only."
           },
           "totp_enabled": {
             "type": "boolean"

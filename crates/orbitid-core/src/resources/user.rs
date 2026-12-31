@@ -78,6 +78,9 @@ pub struct UserJson {
     pub primary_email_address_id: Option<String>,
     pub primary_phone_number_id: Option<String>,
     pub password_enabled: bool,
+    /// Backend API only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password_reset_required: Option<bool>,
     pub totp_enabled: bool,
     pub backup_code_enabled: bool,
     pub two_factor_enabled: bool,

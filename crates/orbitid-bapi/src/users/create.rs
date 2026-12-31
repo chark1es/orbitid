@@ -44,6 +44,8 @@ struct CreateBody {
     skip_password_checks: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_opt_bool")]
     skip_password_requirement: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_opt_bool")]
+    password_reset_required: Option<bool>,
     external_id: Option<String>,
     first_name: Option<Option<String>>,
     last_name: Option<Option<String>>,
@@ -103,6 +105,15 @@ async fn create(
         return Err(OrbitError::unprocessable(
             error_codes::FORM_PARAM_MISSING,
             "password is required.",
+        )
+        .with_meta(json!({ "param_name": "password" })));
+    }
+
+    let password_reset_required = body.password_reset_required == Some(true);
+    if password_reset_required && password_hash.is_none() {
+        return Err(OrbitError::unprocessable(
+            error_codes::FORM_PARAM_MISSING,
+            "password_reset_required needs a password or password_digest to replace.",
         )
         .with_meta(json!({ "param_name": "password" })));
     }
@@ -243,8 +254,9 @@ async fn create(
         "INSERT INTO users (id, external_id, username, username_lower, first_name, last_name, \
          password_hash, password_updated_at, public_metadata, private_metadata, unsafe_metadata, \
          totp_secret_enc, totp_verified, backup_codes, delete_self_enabled, \
-         create_organization_enabled, legal_accepted_at, created_at, updated_at) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18) \
+         create_organization_enabled, legal_accepted_at, created_at, updated_at, \
+         password_reset_required) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18,$19) \
          RETURNING *",
     )
     .bind(&id)
@@ -271,6 +283,7 @@ async fn create(
     .bind(body.create_organization_enabled.unwrap_or(true))
     .bind(body.legal_accepted_at)
     .bind(created)
+    .bind(password_reset_required)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -345,7 +358,11 @@ async fn create(
             .actor(orbitid_identity::admin::AUDIT_ACTOR)
             .target_type("user")
             .target_id(id.clone())
-            .metadata(json!({ "email_addresses": emails, "username": username })),
+            .metadata(json!({
+                "email_addresses": emails,
+                "username": username,
+                "password_reset_required": password_reset_required,
+            })),
     )
     .await;
     Ok(json_response(value))

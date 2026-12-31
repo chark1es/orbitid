@@ -3,7 +3,7 @@
 
 use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::now;
-use orbitid_core::models::InvitationRow;
+use orbitid_core::models::{InvitationRow, OrganizationInvitationRow};
 use orbitid_core::resources::{InvitationJson, InvitationStatus, Metadata};
 use orbitid_core::state::AppState;
 use orbitid_platform::webhooks::emit_event_on;
@@ -80,13 +80,16 @@ pub const DISPOSABLE_EMAIL_DOMAINS: &[&str] = &[
 pub struct IdentifiersToCheck {
     pub emails: Vec<String>,
     pub phones: Vec<String>,
-    pub invitation_ticket: Option<String>,
+    /// The caller checked an invitation for these identifiers. It lifts the
+    /// sign-up mode and the allowlist, never the blocklist.
+    pub invited: bool,
 }
 
 /// A ticket only ever grants an invitation; operator-minted sign-in tokens are
 /// no longer honoured anywhere.
 #[derive(Debug, Clone)]
 pub struct TicketGrant {
+    /// `invitation` (to the instance) or `organization_invitation`.
     pub kind: String,
     pub invitation_id: String,
     pub email: String,
@@ -203,7 +206,9 @@ pub fn serialize_invitation(row: &InvitationRow) -> InvitationJson {
     }
 }
 
-/// Validates a one-time invitation ticket without consuming it.
+/// Validates a one-time invitation ticket without consuming it. An organization
+/// invitation counts: whoever may add members to an organization may also bring
+/// in someone who has no account yet.
 pub async fn validate_ticket(state: &AppState, ticket: &str) -> Result<TicketGrant> {
     let hash = orbitid_core::crypto::sha256(ticket);
     let now_ms = now();
@@ -212,30 +217,45 @@ pub async fn validate_ticket(state: &AppState, ticket: &str) -> Result<TicketGra
             .bind(&hash)
             .fetch_optional(&state.pool)
             .await?;
-    let Some(invitation) = invitation else {
-        return Err(OrbitError::unprocessable(
-            error_codes::TICKET_INVALID,
-            "This ticket is invalid.",
-        ));
+    let (status, expires_at, grant) = if let Some(invitation) = invitation {
+        let grant = TicketGrant {
+            kind: "invitation".into(),
+            invitation_id: invitation.id,
+            email: invitation.email,
+            public_metadata: invitation.public_metadata.0,
+        };
+        (invitation.status, invitation.expires_at, grant)
+    } else {
+        let invitation = sqlx::query_as::<_, OrganizationInvitationRow>(
+            "SELECT * FROM organization_invitations WHERE token_hash = $1",
+        )
+        .bind(&hash)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| {
+            OrbitError::unprocessable(error_codes::TICKET_INVALID, "This ticket is invalid.")
+        })?;
+        let grant = TicketGrant {
+            kind: "organization_invitation".into(),
+            invitation_id: invitation.id,
+            email: invitation.email,
+            public_metadata: invitation.public_metadata.0,
+        };
+        (invitation.status, invitation.expires_at, grant)
     };
-    if invitation.status != "pending" {
+    if status != "pending" {
         return Err(OrbitError::unprocessable(
             error_codes::TICKET_INVALID,
             "This invitation has already been used or revoked.",
         ));
     }
-    if invitation.expires_at.map(|at| at <= now_ms) == Some(true) {
+    if expires_at.map(|at| at <= now_ms) == Some(true) {
         return Err(OrbitError::unprocessable(
             error_codes::TICKET_EXPIRED,
             "This invitation has expired.",
         ));
     }
-    Ok(TicketGrant {
-        kind: "invitation".into(),
-        invitation_id: invitation.id,
-        email: invitation.email,
-        public_metadata: invitation.public_metadata.0,
-    })
+    Ok(grant)
 }
 
 /// Throws when sign-up of these identifiers is not permitted. Also enforces the
@@ -307,13 +327,8 @@ pub async fn assert_identifiers_allowed(
         return Ok(AllowedIdentifiers::default());
     }
 
-    // A valid ticket proves the user was invited and bypasses every sign-up
-    // restriction.
-    if let Some(ticket) = &ids.invitation_ticket {
-        let grant = validate_ticket(state, ticket).await?;
-        return Ok(AllowedIdentifiers {
-            invitation_id: Some(grant.invitation_id),
-        });
+    if ids.invited {
+        return Ok(AllowedIdentifiers::default());
     }
 
     let mode = settings.sign_up.mode;

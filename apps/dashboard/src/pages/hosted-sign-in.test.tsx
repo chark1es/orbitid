@@ -90,6 +90,11 @@ describe("hosted sign-in", () => {
 
 describe("oauthReturnUrl", () => {
   const origin = "https://orbit.example";
+  it("comes back to an organization invitation link on this instance", () => {
+    const link = "https://orbit.example/v1/client/organization_invitations/accept?ticket=t";
+    expect(oauthReturnUrl(link, origin)).toBe(link);
+    expect(oauthReturnUrl(link.replace("orbit.example", "evil.example"), origin)).toBeNull();
+  });
   it("keeps authorize requests and the device page on this instance", () => {
     expect(oauthReturnUrl("https://orbit.example/oauth/authorize?x=1", origin)).toBe("https://orbit.example/oauth/authorize?x=1");
     expect(oauthReturnUrl("/oauth/device?user_code=AB", origin)).toBe("https://orbit.example/oauth/device?user_code=AB");

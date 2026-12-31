@@ -9,6 +9,8 @@ export interface StepRoutingOptions<TStep extends string> {
   initialStep: TStep;
   /** Override the URL slug of a step. `"start"` defaults to the bare `path`. */
   slugFor?: (step: TStep) => string;
+  /** Query parameters later steps still need (after a remount or reload); the others go when the step changes. */
+  keepParams?: readonly string[];
 }
 
 export interface StepRouting<TStep extends string> {
@@ -58,6 +60,17 @@ function readSlug(routing: AuthRouting, path: string | undefined, location: Loca
   return pathname.replace(/^\//, "");
 }
 
+function keptSearch(names: readonly string[] = []): string {
+  const current = new URLSearchParams(window.location.search);
+  const kept = new URLSearchParams();
+  for (const name of names) {
+    const value = current.get(name);
+    if (value) kept.set(name, value);
+  }
+  const search = kept.toString();
+  return search ? `?${search}` : "";
+}
+
 /**
  * Step state machine with optional URL mirroring (`path` / `hash`) and back/forward support.
  * Steps are ordinary strings; the component decides how each renders.
@@ -68,6 +81,7 @@ export function useStep<TStep extends string>({
   steps,
   initialStep,
   slugFor,
+  keepParams,
 }: StepRoutingOptions<TStep>): StepRouting<TStep> {
   const runtime = useAuthRuntime();
   const slugify = useMemo(() => slugFor ?? ((step: TStep) => (step === "start" ? "" : kebab(step))), [slugFor]);
@@ -109,14 +123,14 @@ export function useStep<TStep extends string>({
       const base = path ?? window.location.pathname.replace(/\/$/, "");
       if (routing === "hash") {
         const nextHash = slug ? `#/${slug}` : "";
-        const nextUrl = `${base}${nextHash}`;
+        const nextUrl = `${base}${keptSearch(keepParams)}${nextHash}`;
         runtime.navigate(nextUrl);
         return;
       }
       const nextUrl = slug ? `${base}/${slug}` : base;
-      if (window.location.pathname !== nextUrl) runtime.navigate(nextUrl);
+      if (window.location.pathname !== nextUrl) runtime.navigate(`${nextUrl}${keptSearch(keepParams)}`);
     },
-    [routing, path, slugify, runtime, transitionKey],
+    [routing, path, slugify, runtime, transitionKey, keepParams],
   );
 
   useEffect(() => {

@@ -37,6 +37,8 @@ export interface AuthenticateWithRedirectParams {
   strategy: string;
   redirectUrl: string;
   redirectUrlComplete: string;
+  /** An invitation's ticket: admits the invited address when sign-up is restricted. */
+  ticket?: string;
   emailAddress?: string;
   firstName?: string;
   lastName?: string;
@@ -263,6 +265,7 @@ export class SignUp {
   async authenticateWithRedirect(params: AuthenticateWithRedirectParams): Promise<this> {
     await this.create({
       strategy: params.strategy,
+      ticket: params.ticket,
       emailAddress: params.emailAddress,
       firstName: params.firstName,
       lastName: params.lastName,

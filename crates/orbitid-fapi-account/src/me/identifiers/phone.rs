@@ -80,7 +80,7 @@ pub async fn create_phone_number(
             &IdentifiersToCheck {
                 emails: Vec::new(),
                 phones: vec![phone.clone()],
-                invitation_ticket: None,
+                invited: false,
             },
             false,
         )

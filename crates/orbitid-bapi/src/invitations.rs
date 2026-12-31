@@ -10,7 +10,7 @@ use orbitid_core::http::OrbitJson;
 use orbitid_core::models::InvitationRow;
 use orbitid_core::resources::Metadata;
 use orbitid_core::state::AppState;
-use orbitid_identity::restrictions::serialize_invitation;
+use orbitid_identity::restrictions::{invitation_ticket_url, serialize_invitation};
 use orbitid_platform::audit::{audit, AuditInput};
 use orbitid_platform::mail::{send_email, EmailTemplate, SendEmailInput};
 use serde::Deserialize;
@@ -18,8 +18,7 @@ use serde_json::json;
 
 use crate::shared::{
     deserialize_bool, deserialize_opt_int, fetch_all, fetch_count, json_response, normalize_email,
-    order_clause, paginated, ticket_url, to_value, validate_metadata, Bind, ListQuery, QueryPairs,
-    Where,
+    order_clause, paginated, to_value, validate_metadata, Bind, ListQuery, QueryPairs, Where,
 };
 
 const INVITATION_ORDER_COLUMNS: &[(&str, &str)] = &[
@@ -118,7 +117,7 @@ pub(crate) async fn insert_invitation_on(
         input.expires_in_days,
     )
     .await?;
-    let sign_up_url = ticket_url(state, "/sign-up", &ticket);
+    let sign_up_url = invitation_ticket_url(state, &email, &ticket);
     let url = match &row.redirect_url {
         Some(redirect) => format!(
             "{sign_up_url}&redirect_url={}",

@@ -10,6 +10,7 @@ use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::models::{SignInRow, UserRow};
 use orbitid_core::resources::SignInFactor;
 use orbitid_core::state::AppState;
+use orbitid_identity::enterprise_access::enterprise_connection_id_from_provider;
 use orbitid_identity::sessions::{
     create_session_conn, emit_created_session_events_on, CreateSessionInput,
 };
@@ -94,7 +95,57 @@ pub async fn save_sign_in_state_on(
     .await
 }
 
-/// [`crate::signin::complete::complete_sign_in`] on the caller's connection.
+/// Whether this fully verified sign-in must stop for a new password. Read under
+/// the user lock, so a password change that already cleared the flag wins.
+///
+/// Enterprise SSO is exempt: the identity provider owns that credential. So is
+/// an instance without passwords, where nobody could comply.
+async fn new_password_required_on(
+    conn: &mut sqlx::PgConnection,
+    state: &AppState,
+    user_id: &str,
+    current: &SignInState,
+) -> Result<bool> {
+    if !state.settings.get().attributes.password.enabled {
+        return Ok(false);
+    }
+    let required: bool =
+        sqlx::query_scalar("SELECT password_reset_required FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .unwrap_or(false);
+    if !required {
+        return Ok(false);
+    }
+    let strategy = current.first.as_ref().map(|first| first.strategy.as_str());
+    Ok(!is_enterprise_strategy_on(conn, strategy.unwrap_or_default()).await?)
+}
+
+/// An SSO sign-in is recorded as `oauth_oidc_<connection>` or
+/// `oauth_saml_<connection>`. The connection has to exist: a custom social
+/// provider may have a key that merely looks like one.
+async fn is_enterprise_strategy_on(conn: &mut sqlx::PgConnection, strategy: &str) -> Result<bool> {
+    if strategy == "enterprise_sso" {
+        return Ok(true);
+    }
+    let Some(connection_id) = strategy
+        .strip_prefix("oauth_")
+        .and_then(enterprise_connection_id_from_provider)
+    else {
+        return Ok(false);
+    };
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM enterprise_connections WHERE id = $1)")
+            .bind(connection_id)
+            .fetch_one(&mut *conn)
+            .await?,
+    )
+}
+
+/// Creates the session and marks the sign-in complete. Every sign-in method
+/// ends here, after its last factor, so this is also where an account whose
+/// password must be replaced is held at `needs_new_password` instead.
 pub async fn complete_sign_in_on(
     conn: &mut sqlx::PgConnection,
     state: &AppState,
@@ -110,6 +161,24 @@ pub async fn complete_sign_in_on(
         .await?;
     if let Some(user_id) = row.user_id.as_deref() {
         orbitid_identity::locks::lock_user_on(conn, user_id).await?;
+        let mut current = crate::signin::core::as_sign_in_state(row);
+        if new_password_required_on(conn, state, user_id, &current).await? {
+            current.required_reset = Some(true);
+            transition_sign_in_on(
+                conn,
+                row,
+                SignInTransition {
+                    status: Some("needs_new_password"),
+                    state: Some(&current),
+                    ..Default::default()
+                },
+            )
+            .await?;
+            return Ok(CompletedSignIn {
+                session_id: None,
+                client_token: None,
+            });
+        }
     }
     let claimed = sqlx::query_as::<_, SignInRow>(
         "UPDATE sign_ins SET status = 'complete', version = version + 1, updated_at = $1 \
@@ -187,7 +256,7 @@ pub async fn complete_sign_in_on(
     }
     emit_created_session_events_on(conn, state, &created).await?;
     Ok(CompletedSignIn {
-        session_id: created.id,
+        session_id: Some(created.id),
         client_token: created.client_token,
     })
 }
@@ -271,8 +340,8 @@ pub async fn after_first_factor_on(
                     )
                     .await?;
                     return Ok(AfterFirstFactorResult {
-                        status: Some(AfterFirstStatus::Complete),
-                        session_id: Some(completed.session_id),
+                        status: Some(completed.status()),
+                        session_id: completed.session_id,
                         client_token: completed.client_token,
                         trusted_device_token: Some(rotated),
                         trusted_device_expires_at: Some(device.expires_at),
@@ -298,8 +367,8 @@ pub async fn after_first_factor_on(
     }
     let completed = complete_sign_in_on(conn, state, row, opts).await?;
     Ok(AfterFirstFactorResult {
-        status: Some(AfterFirstStatus::Complete),
-        session_id: Some(completed.session_id),
+        status: Some(completed.status()),
+        session_id: completed.session_id,
         client_token: completed.client_token,
         ..Default::default()
     })

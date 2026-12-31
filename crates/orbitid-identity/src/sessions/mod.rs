@@ -7,8 +7,8 @@
 pub mod create;
 
 pub use create::{
-    complete_mfa_enrollment, create_session, create_session_conn, create_session_in_tx,
-    emit_created_session_events_on, send_new_sign_in_email, CreateSessionInput, CreatedSession,
+    complete_mfa_enrollment, create_session, create_session_conn, emit_created_session_events_on,
+    send_new_sign_in_email, CreateSessionInput, CreatedSession,
 };
 
 use orbitid_core::error::{error_codes, OrbitError, Result};

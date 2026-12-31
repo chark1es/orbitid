@@ -11,7 +11,9 @@ use orbitid_core::http::now;
 use orbitid_core::models::OrganizationInvitationRow;
 use orbitid_core::state::AppState;
 use orbitid_identity::org_domains::user_verified_emails;
+use orbitid_identity::org_shared::invitation_url;
 use orbitid_identity::orgs::accept_invitation;
+use orbitid_identity::users::find_email;
 
 use crate::util::validate_redirect_url;
 
@@ -25,6 +27,47 @@ fn redirect(target: &str) -> Result<Response> {
         )
     })?;
     Ok((StatusCode::FOUND, [(header::LOCATION, location)]).into_response())
+}
+
+/// Where a signed-out invitee continues: to create the account the invitation is
+/// for, or to sign in to it when it exists. Creating it joins the organization
+/// once the address is verified. Signing in comes back to this link, which then
+/// accepts; the SDK only follows that when the app shares this server's origin.
+async fn signed_out_target(
+    state: &AppState,
+    home: &str,
+    invitation: &OrganizationInvitationRow,
+    ticket: &str,
+    requested: Option<&str>,
+) -> Result<String> {
+    let has_account = find_email(state, &invitation.email)
+        .await?
+        .is_some_and(|row| row.verified);
+    let page = if has_account { "sign-in" } else { "sign-up" };
+    let mut url = url::Url::parse(&format!("{}/{page}", home.trim_end_matches('/')))
+        .map_err(|_| OrbitError::internal("The application home URL is not a valid URL"))?;
+    let same_origin =
+        url::Url::parse(&state.env.base_url).is_ok_and(|base| base.origin() == url.origin());
+    if !has_account {
+        // The ticket admits the invitee even when sign-up is not open to everyone.
+        url.query_pairs_mut()
+            .append_pair("__orbit_ticket", ticket)
+            .append_pair("identifier", &invitation.email);
+    }
+    let next = if has_account && same_origin {
+        let mut link = invitation_url(state, ticket);
+        if let Some(requested) = requested {
+            link.push_str("&redirect_url=");
+            link.extend(url::form_urlencoded::byte_serialize(requested.as_bytes()));
+        }
+        Some(link)
+    } else {
+        requested.map(str::to_string)
+    };
+    if let Some(next) = next {
+        url.query_pairs_mut().append_pair("redirect_url", &next);
+    }
+    Ok(url.to_string())
 }
 
 pub async fn accept_invitation_link(
@@ -57,6 +100,7 @@ pub async fn accept_invitation_link(
             "Organization invitation has been revoked",
         ));
     }
+    let mut signed_out = false;
     if invitation.status == "pending" {
         if invitation.expires_at.map(|at| at <= now()).unwrap_or(false) {
             return Err(OrbitError::unprocessable(
@@ -71,6 +115,8 @@ pub async fn accept_invitation_link(
             {
                 accept_invitation(&state, &invitation, &caller.user_id).await?;
             }
+        } else {
+            signed_out = true;
         }
     }
     let requested = query
@@ -80,12 +126,15 @@ pub async fn accept_invitation_link(
         .or_else(|| invitation.redirect_url.clone());
     let requested = validate_redirect_url(&state, requested.as_deref(), "redirect_url")?;
     let settings = state.settings.get();
-    let target = requested.unwrap_or_else(|| {
-        if settings.application.home_url.is_empty() {
-            state.env.base_url.clone()
-        } else {
-            settings.application.home_url.clone()
-        }
-    });
-    redirect(&target)
+    let home = if settings.application.home_url.is_empty() {
+        state.env.base_url.clone()
+    } else {
+        settings.application.home_url.clone()
+    };
+    if signed_out {
+        let target =
+            signed_out_target(&state, &home, &invitation, &ticket, requested.as_deref()).await?;
+        return redirect(&target);
+    }
+    redirect(&requested.unwrap_or(home))
 }

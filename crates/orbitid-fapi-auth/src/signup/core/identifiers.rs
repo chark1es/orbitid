@@ -1,6 +1,8 @@
 //! Identifier availability and instance restriction checks for sign-up.
 
 use orbitid_core::error::{error_codes, OrbitError, Result};
+use orbitid_core::http::now;
+use orbitid_core::models::SignUpRow;
 use orbitid_core::state::AppState;
 use orbitid_identity::restrictions::{assert_identifiers_allowed, IdentifiersToCheck};
 use orbitid_identity::users::{find_email, normalize_email};
@@ -24,9 +26,36 @@ fn matches_domain_pattern(identifier: &str, pattern: &str) -> bool {
 
 #[derive(Debug, Clone, Default)]
 pub struct SignUpIdentifierOptions {
-    pub ticket: bool,
-    pub invitation_ticket: Option<String>,
+    /// [`invitation_admits`] this address.
+    pub invited: bool,
     pub verified_email: bool,
+}
+
+/// Whether the invitation this sign-up was started with, to the instance or to
+/// an organization, is still open and was sent to `email`.
+pub async fn invitation_admits(
+    executor: impl sqlx::PgExecutor<'_>,
+    row: &SignUpRow,
+    email: Option<&str>,
+) -> Result<bool> {
+    let (Some(email), true) = (
+        email,
+        row.invitation_id.is_some() || row.org_invitation_id.is_some(),
+    ) else {
+        return Ok(false);
+    };
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM invitations WHERE id = $1 AND email = $3 \
+             AND status = 'pending' AND (expires_at IS NULL OR expires_at > $4)) \
+         OR EXISTS(SELECT 1 FROM organization_invitations WHERE id = $2 AND email = $3 \
+             AND status = 'pending' AND (expires_at IS NULL OR expires_at > $4))",
+    )
+    .bind(&row.invitation_id)
+    .bind(&row.org_invitation_id)
+    .bind(normalize_email(email))
+    .bind(now())
+    .fetch_one(executor)
+    .await?)
 }
 
 /// Rejects identifiers already claimed or blocked by instance restrictions.
@@ -104,7 +133,7 @@ pub async fn assert_sign_up_identifiers(
         let allowlisted = allowlisted
             .iter()
             .any(|pattern| matches_domain_pattern(email, pattern));
-        if !opts.ticket {
+        if !opts.invited {
             if settings.restrictions.allowlist_enabled && !allowlisted {
                 return Err(OrbitError::unprocessable(
                     error_codes::SIGN_UP_RESTRICTED,
@@ -135,7 +164,7 @@ pub async fn assert_sign_up_identifiers(
         &IdentifiersToCheck {
             emails: email.into_iter().collect(),
             phones: fields.phone_number.clone().into_iter().collect(),
-            invitation_ticket: opts.invitation_ticket.clone(),
+            invited: opts.invited,
         },
         false,
     )

@@ -154,6 +154,12 @@ function renderDetail(path = "/users/user_1") {
   );
 }
 
+it("says on the security tab when the next sign-in needs a new password", async () => {
+  mockUserDetail({ user: { password_reset_required: true } });
+  renderDetail("/users/user_1?tab=security");
+  expect(await screen.findByText("New password required")).toBeTruthy();
+});
+
 describe("user detail: guest accounts", () => {
   it("explains what a guest account is and marks the header", async () => {
     mockUserDetail({ user: { is_anonymous: true, password_enabled: false } });

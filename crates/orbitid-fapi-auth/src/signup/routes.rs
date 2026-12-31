@@ -16,7 +16,7 @@ use crate::signin::core::{
 use crate::signin::shared::captcha_token;
 use crate::signup::core::{
     apply_external_profile, as_sign_up_fields, as_sign_up_verifications,
-    assert_sign_up_identifiers, complete_sign_up_on, maybe_complete_sign_up,
+    assert_sign_up_identifiers, complete_sign_up_on, invitation_admits, maybe_complete_sign_up,
     save_and_maybe_complete_on, save_sign_up, CompleteSignUpOptions, SignUpIdentifierOptions,
     SignUpPatch,
 };
@@ -166,6 +166,26 @@ pub async fn create(
         return respond(&state, &client, azp.as_deref(), &row, cookies).await;
     }
 
+    // An invitation admits its address however the sign-up continues: with a
+    // password, through a provider, or from a sign-in that found no account.
+    let mut invitation_email: Option<String> = None;
+    if let Some(ticket) = body.ticket.as_deref().filter(|value| !value.is_empty()) {
+        let grant = redeem_ticket(&state, ticket).await?;
+        let id = Some(Some(grant.invitation_id));
+        let patch = match grant.kind.as_str() {
+            "organization_invitation" => SignUpPatch {
+                org_invitation_id: id,
+                ..Default::default()
+            },
+            _ => SignUpPatch {
+                invitation_id: id,
+                ..Default::default()
+            },
+        };
+        row = save_sign_up(&state, &row, patch).await?;
+        invitation_email = Some(normalize_email(&grant.email));
+    }
+
     if let Some(strategy) = body.strategy.as_deref().filter(|s| s.starts_with("oauth_")) {
         validate_legal(&state, body.legal_accepted)?;
         let update = update_from_create(&body);
@@ -264,10 +284,15 @@ pub async fn create(
         } else {
             updated
         };
+        let fields = as_sign_up_fields(&updated);
         assert_sign_up_identifiers(
             &state,
-            &as_sign_up_fields(&updated),
-            &SignUpIdentifierOptions::default(),
+            &fields,
+            &SignUpIdentifierOptions {
+                invited: invitation_admits(&state.pool, &updated, fields.email_address.as_deref())
+                    .await?,
+                ..Default::default()
+            },
         )
         .await?;
         clear_transfer_profile(&state, &sign_in).await?;
@@ -288,36 +313,11 @@ pub async fn create(
         return respond(&state, &client, azp.as_deref(), &row, cookies).await;
     }
 
-    let mut invitation_email: Option<String> = None;
-    let ticket = body.ticket.as_deref().filter(|value| !value.is_empty());
-    if let Some(ticket) = ticket {
-        let grant = redeem_ticket(&state, ticket).await?;
-        if grant.kind != "invitation" {
-            return Err(OrbitError::unprocessable(
-                error_codes::TICKET_INVALID,
-                "This ticket can only be used to sign in",
-            ));
-        }
-        let email = normalize_email(&grant.email);
-        invitation_email = Some(email.clone());
-        row = save_sign_up(
-            &state,
-            &row,
-            SignUpPatch {
-                invitation_id: Some(Some(grant.invitation_id.clone())),
-                fields: Some(SignUpFields {
-                    email_address: Some(email),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        )
-        .await?;
-    }
-
     validate_legal(&state, body.legal_accepted)?;
     let update = update_from_create(&body);
-    let mut fields = apply_body_fields(&state, &as_sign_up_fields(&row), &update).await?;
+    let mut fields = as_sign_up_fields(&row);
+    fields.email_address = invitation_email.clone().or(fields.email_address);
+    let mut fields = apply_body_fields(&state, &fields, &update).await?;
     if let Some(invitation_email) = &invitation_email {
         if fields.email_address.as_deref() != Some(invitation_email.as_str()) {
             return Err(OrbitError::unprocessable(
@@ -335,9 +335,8 @@ pub async fn create(
             &state,
             &fields,
             &SignUpIdentifierOptions {
-                ticket: ticket.is_some(),
-                invitation_ticket: ticket.map(str::to_string),
-                verified_email: false,
+                invited: invitation_email.is_some(),
+                ..Default::default()
             },
         )
         .await?;
@@ -418,7 +417,16 @@ pub async fn patch(
         || matches!(body.phone_number, Some(serde_json::Value::String(_)));
     let mut verifications = as_sign_up_verifications(&row);
     if identifier_changed {
-        assert_sign_up_identifiers(&state, &fields, &SignUpIdentifierOptions::default()).await?;
+        assert_sign_up_identifiers(
+            &state,
+            &fields,
+            &SignUpIdentifierOptions {
+                invited: invitation_admits(&state.pool, &row, fields.email_address.as_deref())
+                    .await?,
+                ..Default::default()
+            },
+        )
+        .await?;
         if matches!(body.email_address, Some(serde_json::Value::String(_))) {
             verifications.email_address = None;
         }
