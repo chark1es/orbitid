@@ -377,6 +377,55 @@ async fn an_existing_instance_loses_the_permanent_owner_claim() {
     existing.close().await;
 }
 
+/// Updating is replacing the server: the next start brings the database of the
+/// previous release up to date and keeps its rows.
+#[tokio::test]
+async fn a_start_after_an_update_applies_the_new_migrations() {
+    const PREVIOUS: i64 = 26;
+    let db = EphemeralDb::create_empty().await;
+    let pool = pool(&db.url).await;
+    let previous = sqlx::migrate::Migrator {
+        migrations: db::MIGRATOR
+            .iter()
+            .filter(|migration| migration.version <= PREVIOUS)
+            .cloned()
+            .collect::<Vec<_>>()
+            .into(),
+        ignore_missing: false,
+        locking: true,
+        no_tx: false,
+    };
+    previous.run(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, public_metadata, private_metadata, unsafe_metadata, created_at, \
+         updated_at) VALUES ('user_kept', '{}', '{}', '{}', 1, 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let newest: i64 = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(newest, PREVIOUS);
+
+    db::run_migrations(&pool).await.unwrap();
+
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success ORDER BY version")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let embedded: Vec<i64> = db::MIGRATOR.iter().map(|m| m.version).collect();
+    assert_eq!(applied, embedded);
+    let reset_required: bool =
+        sqlx::query_scalar("SELECT password_reset_required FROM users WHERE id = 'user_kept'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!reset_required);
+}
+
 #[tokio::test]
 async fn incomplete_drizzle_database_is_refused_with_a_clear_message() {
     let db = EphemeralDb::create_empty().await;
