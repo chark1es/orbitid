@@ -213,9 +213,7 @@ async fn azp_uses_origin_then_referer() {
 #[tokio::test]
 async fn clear_cookie_expires_it() {
     let app = test_app_state().await;
-    let mut headers = HeaderMap::new();
-    clear_client_cookie(&mut headers, app.state());
-    let line = headers.get("set-cookie").unwrap().to_str().unwrap();
+    let line = clear_client_cookie(&HeaderMap::new(), app.state());
     assert!(line.starts_with("__client=;"));
     assert!(line.contains("Max-Age=0"));
 }

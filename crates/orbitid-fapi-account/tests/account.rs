@@ -394,7 +394,14 @@ async fn changing_the_password_revokes_trusted_devices() {
 
 #[tokio::test]
 async fn starts_an_external_account_link_with_a_browser_binding_cookie() {
-    let h = harness().await;
+    let canonical = "https://auth.example.com";
+    let proxy = "https://auth.example.com/__orbit";
+    let h = harness_with(orbitid_core::config::EnvOverrides {
+        base_url: Some(canonical.into()),
+        proxy_url: Some(proxy.into()),
+        ..Default::default()
+    })
+    .await;
     h.state()
         .settings
         .update(json!({
@@ -411,46 +418,54 @@ async fn starts_an_external_account_link_with_a_browser_binding_cookie() {
     let user = h
         .signed_in("external-start@example.com", "Sup3r-secret!")
         .await;
-    let started = user
-        .client
-        .request(
-            "POST",
-            "/v1/client/me/external_accounts",
-            Some(json!({
-                "strategy": "oauth_google",
-                "redirect_url": "http://localhost:3000/account"
-            })),
-            &[],
-        )
-        .await;
-    assert_status(&started, StatusCode::OK);
-    let response = &started.value()["response"];
-    assert_eq!(response["object"], "external_account");
-    assert_eq!(response["provider"], "google");
-    assert_eq!(response["verification"]["status"], "unverified");
-    assert_eq!(response["verification"]["strategy"], "oauth_google");
-    let redirect = response["verification"]["external_verification_redirect_url"]
-        .as_str()
-        .expect("redirect");
-    assert!(redirect.starts_with("https://accounts.google.com/"));
-    assert!(redirect.contains("state="));
-    assert_eq!(
-        response["external_verification_redirect_url"],
-        response["verification"]["external_verification_redirect_url"]
-    );
-    let cookies: Vec<&str> = started
-        .headers
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .collect();
-    assert!(
-        cookies
+    for (base, path) in [(canonical, "Path=/v1"), (proxy, "Path=/__orbit/v1")] {
+        let started = user
+            .client
+            .request(
+                "POST",
+                "/v1/client/me/external_accounts",
+                Some(json!({
+                    "strategy": "oauth_google",
+                    "redirect_url": format!("{base}/account")
+                })),
+                &[],
+            )
+            .await;
+        assert_status(&started, StatusCode::OK);
+        let response = &started.value()["response"];
+        assert_eq!(response["object"], "external_account");
+        assert_eq!(response["provider"], "google");
+        assert_eq!(response["verification"]["status"], "unverified");
+        assert_eq!(response["verification"]["strategy"], "oauth_google");
+        let redirect = response["verification"]["external_verification_redirect_url"]
+            .as_str()
+            .expect("redirect");
+        assert!(redirect.starts_with("https://accounts.google.com/"));
+        assert!(redirect.contains("state="));
+        let url = url::Url::parse(redirect).unwrap();
+        let (_, callback) = url
+            .query_pairs()
+            .find(|(key, _)| key == "redirect_uri")
+            .unwrap();
+        assert_eq!(callback, format!("{base}/v1/oauth_callback/google"));
+        assert_eq!(
+            response["external_verification_redirect_url"],
+            response["verification"]["external_verification_redirect_url"]
+        );
+        let cookies: Vec<&str> = started
+            .headers
+            .get_all("set-cookie")
             .iter()
-            .any(|cookie| cookie.starts_with("__orbit_oauth=")),
-        "missing browser binding cookie: {cookies:?}"
-    );
-
+            .filter_map(|value| value.to_str().ok())
+            .collect();
+        assert!(
+            cookies
+                .iter()
+                .any(|cookie| cookie.starts_with("__orbit_oauth=")
+                    && cookie.split("; ").any(|part| part == path)),
+            "missing browser binding cookie: {cookies:?}"
+        );
+    }
     // The external account row appears only after the provider callback.
     let listed = get_json(&user.client, "/v1/client/me/external_accounts").await;
     assert_eq!(listed.value()["response"].as_array().map(Vec::len), Some(0));

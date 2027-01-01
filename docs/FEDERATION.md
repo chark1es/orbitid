@@ -14,6 +14,17 @@ OrbitID instance acting as the OIDC provider (through discovery and through manu
 2.0 provider with a nested userinfo document, and a minimal SAML identity provider written in the test (including
 metadata import).
 
+## Registering callbacks behind a proxy
+
+When you set `ORBITID_PROXY_URL`, register both callback URLs shown in the dashboard. Proxied apps use
+the public URL, including its path prefix. The dashboard and hosted forms use `ORBITID_BASE_URL`.
+For SAML, configure both service provider entity IDs and their corresponding ACS URLs. The dashboard
+offers metadata for each. IdP-initiated sign-in uses the public service provider.
+
+Set the SDK’s `proxyUrl` to the public URL. Forward the `X-OrbitID-Proxy: 1` header on SDK requests,
+especially when both URLs share an origin and the proxy strips its path prefix. OrbitID uses this hint
+only to choose between the two configured bases.
+
 ## Claims that are mapped
 
 | External claim | Becomes |
@@ -221,6 +232,14 @@ routes a user already has.
   a failed token exchange) never shows a provider error inside OrbitID: the browser returns to the app's
   `redirect_url` with `__orbit_error` and `__orbit_error_message` query parameters, so the app can render its own
   error page. Nothing is created on a refused flow.
+* `action_complete_redirect_url` receives finished flows only. A login that still needs something (a second factor, a
+  new password, missing sign-up fields) returns to `redirect_url` with `__orbit_status` and `__orbit_attempt`.
+  Custom callback routes must preserve both. Check the attempt against the sign-up for `missing_requirements`
+  and the sign-in for a remaining factor, password reset or transfer, even when the flow began as a sign-up.
+  For a transfer, pass that sign-in ID as `transfer_sign_in_id` and continue with the new sign-up ID.
+  A session that must enrol a second factor also returns here with `__orbit_status=complete` and a `pending`
+  session. Preserve `__orbit_session` so the form can verify the selected session before enrolment.
+  Leave these callback parameters out of the final destination.
 * Tokens returned by a provider are refreshed by signing in again; OrbitID does not call the provider's refresh
   endpoint on the user's behalf.
 * The discovery document is cached in process for an hour, keyed by URL: changing `discovery_url` (enterprise

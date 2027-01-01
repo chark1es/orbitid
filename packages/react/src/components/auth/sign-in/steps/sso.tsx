@@ -1,10 +1,14 @@
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useContext, useEffect, useState, type ReactNode } from "react";
 import { Alert, AlertDescription, AlertTitle, Button } from "@orbitid/ui";
 import { CheckCircle2Icon, Loader2Icon } from "lucide-react";
 import { AuthenticateWithRedirectCallback } from "../../../../control";
+import { OrbitIDOptionsContext } from "../../../../provider";
+import { invitationLinkFromLocation, safeRedirectUrlFromLocation } from "../../../../lib/redirects";
 import { signUpUrlFor } from "../flow";
+import { invitationApi } from "../../_shared/api";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
+import { callbackError, carriesInvitation, param } from "../../_shared/callback";
 import { FormError } from "../../_shared/form-error";
 import { AuthForm } from "../../_shared/auth-form";
 import { requiredText, useAuthForm } from "../../_shared/field";
@@ -63,21 +67,23 @@ export function TransferStep({ flow, props }: StepProps) {
       <Alert>
         <AlertTitle>{t("signIn.transfer.title")}</AlertTitle>
         <AlertDescription>
-          {t("signIn.transfer.message", { identifier: flow.identifier })}
+          {flow.identifier
+            ? t("signIn.transfer.message", { identifier: flow.identifier })
+            : t("signIn.transfer.messageNoIdentifier")}
         </AlertDescription>
       </Alert>
       <Button
         type="button"
         className="w-full"
-        onClick={() =>
-          navigate(
-            signUpUrlFor(
-              props,
-              { identifier: flow.signIn?.identifier ?? flow.identifierDraft },
-              typeof runtime.orbit.buildSignUpUrl === "function" ? runtime.orbit.buildSignUpUrl() : undefined,
-            ),
-          )
-        }
+        onClick={() => {
+          const redirectUrl = param("redirect_url") ? flow.redirectTarget : undefined;
+          navigate(signUpUrlFor(props, {
+            identifier: flow.signIn?.identifier ?? flow.identifierDraft,
+            attemptId: flow.signIn?.id,
+            ticket: param("__orbit_ticket"),
+            redirectUrl,
+          }, runtime.orbit.buildSignUpUrl?.({ redirectUrl })));
+        }}
       >
         {t("signIn.transfer.action")}
       </Button>
@@ -108,10 +114,12 @@ function errorText(error: unknown): string {
   return "We couldn't complete the sign in. Please try again.";
 }
 
-export function SsoCallbackStep({ flow }: StepProps) {
+export function SsoCallbackStep({ flow, props }: StepProps) {
   const runtime = useAuthRuntime();
+  const options = useContext(OrbitIDOptionsContext);
   const { t } = runtime;
-  const [error, setError] = useState<string | null>(null);
+  // The SDK routes email links and invited refusals to the form that owns them.
+  const [error, setError] = useState<string | null>(() => (param("__orbit_error") && !carriesInvitation() ? callbackError(t) : null));
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -131,11 +139,17 @@ export function SsoCallbackStep({ flow }: StepProps) {
     );
   }
 
+  // Carry the app's invitation policy across the handoff, without promoting a sign-in fallback.
+  const invitationTarget = carriesInvitation()
+    ? props.forceRedirectUrl ?? options.signInForceRedirectUrl ?? invitationLinkFromLocation(invitationApi(runtime.orbit)) ??
+      safeRedirectUrlFromLocation({ allowedRedirectOrigins: options.allowedRedirectOrigins })
+    : undefined;
   return (
     <RedirectErrorBoundary>
       <AuthenticateWithRedirectCallback
         signInForceRedirectUrl={flow.redirectTarget}
         signInFallbackRedirectUrl={flow.redirectTarget}
+        signUpForceRedirectUrl={options.signUpForceRedirectUrl ?? invitationTarget}
       >
         <div className="flex flex-col items-center gap-3 py-4 text-sm text-muted-foreground">
           <Loader2Icon className="size-6 animate-spin" aria-hidden="true" />

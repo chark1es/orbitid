@@ -11,7 +11,7 @@ use crate::error::{error_codes, OrbitError, Result};
 use crate::settings::policy::{
     assert_settings_update_usable, normalize_settings, DeliveryEnvironment,
 };
-use crate::settings::types::{InstanceSettings, OrganizationsSettings};
+use crate::settings::types::{InstanceSettings, OrganizationsSettings, VERIFICATION_CODE_LENGTHS};
 
 use super::migration::{parse_settings, rescue_sessions_from_legacy_default};
 use super::*;
@@ -299,6 +299,18 @@ impl SettingsStore {
 
     /// Applies a deep-merged patch, validates the served result and persists it.
     pub async fn update(&self, patch: Value) -> Result<Arc<InstanceSettings>> {
+        // Validate explicit writes before normalization, leaving unrelated patches on legacy rows usable.
+        if patch
+            .pointer("/email/codeLength")
+            .and_then(Value::as_i64)
+            .is_some_and(|length| !VERIFICATION_CODE_LENGTHS.contains(&length))
+        {
+            return Err(OrbitError::unprocessable(
+                error_codes::FORM_PARAM_FORMAT_INVALID,
+                "email.codeLength must be between 4 and 10.",
+            )
+            .with_meta(serde_json::json!({ "param_name": "email.codeLength" })));
+        }
         self.mutate_and_store(move |stored| {
             let base = serde_json::to_value(&stored)
                 .map_err(|_| OrbitError::internal("Internal server error"))?;

@@ -5,7 +5,7 @@ use orbitid_core::error::{error_codes, OrbitError, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::util::bounded;
+use crate::util::{bounded, bounded_completion_redirect};
 
 #[derive(Default, Deserialize)]
 pub struct CreateBody {
@@ -45,10 +45,8 @@ impl CreateBody {
             password: bounded(self.password, 256, "password")?,
             ticket: bounded(self.ticket, 512, "ticket")?,
             redirect_url: bounded(self.redirect_url, 2048, "redirect_url")?,
-            action_complete_redirect_url: bounded(
+            action_complete_redirect_url: bounded_completion_redirect(
                 self.action_complete_redirect_url,
-                2048,
-                "action_complete_redirect_url",
             )?,
             captcha_token: bounded(self.captcha_token, 4096, "captcha_token")?,
             transfer: self.transfer,
@@ -78,12 +76,14 @@ impl std::fmt::Debug for PrepareFirstBody {
 }
 
 impl PrepareFirstBody {
-    pub fn validate(self) -> Result<Self> {
+    pub fn validate(self, strategy: &str) -> Result<Self> {
+        // An email link wraps the encoded invitation destination in the sign-in form URL.
+        let redirect_limit = if strategy == "email_link" { 8192 } else { 2048 };
         Ok(Self {
             strategy: bounded(self.strategy, 64, "strategy")?,
             email_address_id: bounded(self.email_address_id, 64, "email_address_id")?,
             phone_number_id: bounded(self.phone_number_id, 64, "phone_number_id")?,
-            redirect_url: bounded(self.redirect_url, 2048, "redirect_url")?,
+            redirect_url: bounded(self.redirect_url, redirect_limit, "redirect_url")?,
             captcha_token: bounded(self.captcha_token, 4096, "captcha_token")?,
         })
     }

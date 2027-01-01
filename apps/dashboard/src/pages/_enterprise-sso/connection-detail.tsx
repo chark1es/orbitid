@@ -11,7 +11,7 @@ export function ConnectionDetail({ ctl }: { ctl: EnterpriseSsoController }) {
     setSelected,
     updatingAdvanced,
     secretForm,
-    apiBase,
+    bases,
     toggleActive,
     updateAdvanced,
     downloadMetadata,
@@ -57,16 +57,27 @@ export function ConnectionDetail({ ctl }: { ctl: EnterpriseSsoController }) {
             <div className="space-y-2">
               <p className="text-sm font-medium">Service provider details</p>
               <p className="text-xs leading-relaxed text-muted-foreground">Use these values in the SAML application at your IdP.</p>
-              <EndpointRow label="ACS URL" url={samlSpDetails(detail, apiBase).acsUrl} />
-              <EndpointRow label="SP entity ID" url={samlSpDetails(detail, apiBase).entityId} />
-              <EndpointRow label="Metadata URL" url={samlSpDetails(detail, apiBase).metadataUrl} />
-              <Button variant="outline" size="sm" onClick={() => void downloadMetadata(detail)}>
-                <Download className="size-4" aria-hidden /> Download metadata XML
-              </Button>
+              {bases.map(({ url, label, hosted }) => {
+                const sp = samlSpDetails(detail, url, hosted);
+                return (
+                  <div key={url} className="space-y-2">
+                    {label && <p className="text-sm font-medium">{label}</p>}
+                    <EndpointRow label="ACS URL" url={sp.acsUrl} />
+                    <EndpointRow label="SP entity ID" url={sp.entityId} />
+                    <EndpointRow label="Metadata URL" url={sp.metadataUrl} />
+                    <Button variant="outline" size="sm" onClick={() => void downloadMetadata(detail, sp.metadataPath)}>
+                      <Download className="size-4" aria-hidden /> Download metadata XML
+                    </Button>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div className="space-y-2">
               <p className="text-sm font-medium">OpenID Connect</p>
+              {bases.map(({ url, label }) => (
+                <EndpointRow key={url} label="Callback URL" description={label} url={`${url}/v1/client/enterprise/oidc_callback/${detail.id}`} />
+              ))}
               <EndpointRow label="Discovery URL" url={detail.oidc?.discovery_url ?? "Not set"} />
               {detail.oidc?.client_id ? (
                 <div className="flex items-center justify-between gap-3 border-b border-border py-2">

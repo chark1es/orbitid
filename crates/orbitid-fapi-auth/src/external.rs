@@ -56,10 +56,91 @@ impl std::fmt::Debug for ExternalIdentityFlow {
 }
 
 impl ExternalIdentityFlow {
-    pub fn target(&self) -> String {
+    /// Where a finished flow goes. Everything else returns to `redirect_url`, the
+    /// page that started it and can show the next step (a password to choose, a
+    /// second factor, an error).
+    pub fn completed_url(&self) -> &str {
         self.action_complete_redirect_url
-            .clone()
-            .unwrap_or_else(|| self.redirect_url.clone())
+            .as_deref()
+            .unwrap_or(&self.redirect_url)
+    }
+
+    /// The SDK can omit a destination that won't fit inside the form URL.
+    fn form_destination(&self) -> Option<&str> {
+        let destination = self.action_complete_redirect_url.as_deref()?;
+        let form = url::Url::parse(&self.redirect_url).ok()?;
+        if destination == self.redirect_url
+            || form.query_pairs().any(|(key, _)| key == "redirect_url")
+        {
+            return None;
+        }
+        Some(destination)
+    }
+
+    /// Restore a validated destination for retries. Only an invited sign-up may
+    /// carry a cross-origin Accept link under a proxy prefix back to the form.
+    pub(crate) fn error_form_url(&self) -> String {
+        let destination = self.form_destination().filter(|destination| {
+            let Ok(url) = url::Url::parse(destination) else {
+                return false;
+            };
+            const ACCEPT: &str = "/v1/client/organization_invitations/accept";
+            if self.kind == "sign_in" || url.path() == ACCEPT {
+                return true;
+            }
+            self.kind == "sign_up"
+                && url::Url::parse(&self.redirect_url).is_ok_and(|form| {
+                    (form.origin() == url.origin() || url.path().ends_with(ACCEPT))
+                        && form
+                            .query_pairs()
+                            .any(|(k, v)| k == "__orbit_ticket" && !v.is_empty())
+                })
+        });
+        match destination {
+            Some(link) => with_query(&self.redirect_url, &[("redirect_url", Some(link))]),
+            None => self.redirect_url.clone(),
+        }
+    }
+
+    /// The destination for a login that created `session_id`. A session that
+    /// still has to enrol a second factor does so in the form, which then goes on.
+    pub(crate) async fn finished_url(
+        &self,
+        executor: impl sqlx::PgExecutor<'_>,
+        session_id: Option<&str>,
+    ) -> Result<String> {
+        let pending: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = $1 AND status = 'pending')",
+        )
+        .bind(session_id)
+        .fetch_one(executor)
+        .await?;
+        if pending {
+            return Ok(with_query(
+                &self.redirect_url,
+                &[
+                    ("__orbit_status", Some("complete")),
+                    ("__orbit_session", session_id),
+                    ("redirect_url", self.form_destination()),
+                ],
+            ));
+        }
+        Ok(with_query(
+            self.completed_url(),
+            &[("__orbit_status", Some("complete"))],
+        ))
+    }
+
+    /// A provider sign-up can become a sign-in, so use the resulting attempt's id.
+    pub(crate) fn attempt_url(&self, status: &str, id: &str) -> String {
+        with_query(
+            &self.redirect_url,
+            &[
+                ("__orbit_status", Some(status)),
+                ("__orbit_attempt", Some(id)),
+                ("redirect_url", self.form_destination()),
+            ],
+        )
     }
 }
 
@@ -71,6 +152,17 @@ pub struct ExternalIdentityResult {
     pub clear_trusted_device: bool,
 }
 
+impl ExternalIdentityResult {
+    pub(crate) fn trusted_cookie(&self, secure: bool) -> Option<String> {
+        orbitid_identity::trusted_devices::TrustedDeviceCookie {
+            token: self.trusted_device_token.clone(),
+            expires_at: self.trusted_device_expires_at,
+            clear: self.clear_trusted_device,
+        }
+        .header(secure)
+    }
+}
+
 impl std::fmt::Debug for ExternalIdentityResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExternalIdentityResult")
@@ -80,10 +172,6 @@ impl std::fmt::Debug for ExternalIdentityResult {
             .field("clear_trusted_device", &self.clear_trusted_device)
             .finish()
     }
-}
-
-pub(crate) fn status_url(target: &str, status: &str) -> String {
-    with_query(target, &[("__orbit_status", Some(status))])
 }
 
 fn is_enterprise(provider: &str) -> bool {
@@ -190,7 +278,7 @@ pub async fn handle_external_identity(
         Err(error) if error.status.is_server_error() => Err(error),
         Err(error) => Ok(ExternalIdentityResult {
             redirect_to: with_query(
-                &flow.target(),
+                &flow.error_form_url(),
                 &[
                     ("__orbit_error", Some(error.code.as_str())),
                     ("__orbit_error_message", Some(error.message.as_str())),
@@ -274,7 +362,7 @@ async fn resolve_external_identity(
         tx.commit().await?;
         return Ok(ExternalIdentityResult {
             redirect_to: with_query(
-                &flow.target(),
+                flow.completed_url(),
                 &[
                     ("__orbit_status", Some("connected")),
                     ("external_account_id", Some(linked.id.as_str())),
@@ -362,15 +450,15 @@ async fn resolve_external_identity(
         if completed.is_some() {
             abandon_other_attempts(state, &flow.client_id, "sign_up", &sign_up.id).await?;
         }
+        let redirect_to = match &completed {
+            Some(completed) => {
+                flow.finished_url(&state.pool, Some(&completed.session_id))
+                    .await?
+            }
+            None => flow.attempt_url("missing_requirements", &sign_up.id),
+        };
         return Ok(ExternalIdentityResult {
-            redirect_to: status_url(
-                &flow.target(),
-                if completed.is_some() {
-                    "complete"
-                } else {
-                    "missing_requirements"
-                },
-            ),
+            redirect_to,
             ..Default::default()
         });
     }
@@ -413,7 +501,7 @@ async fn resolve_external_identity(
     stash_transfer_profile(state, &row, profile, &strategy).await?;
     abandon_other_attempts(state, &flow.client_id, "sign_in", &row.id).await?;
     Ok(ExternalIdentityResult {
-        redirect_to: status_url(&flow.target(), "transferable"),
+        redirect_to: flow.attempt_url("transferable", &row.id),
         ..Default::default()
     })
 }

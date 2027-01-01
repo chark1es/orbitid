@@ -117,14 +117,7 @@ pub(crate) async fn insert_invitation_on(
         input.expires_in_days,
     )
     .await?;
-    let sign_up_url = invitation_ticket_url(state, &email, &ticket);
-    let url = match &row.redirect_url {
-        Some(redirect) => format!(
-            "{sign_up_url}&redirect_url={}",
-            percent_encoding::utf8_percent_encode(redirect, percent_encoding::NON_ALPHANUMERIC)
-        ),
-        None => sign_up_url,
-    };
+    let url = invitation_ticket_url(state, &row, &ticket)?;
     Ok(Some(CreatedInvitation { row, url }))
 }
 

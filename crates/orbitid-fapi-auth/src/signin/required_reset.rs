@@ -10,7 +10,10 @@ use orbitid_core::models::{SignInRow, UserRow};
 use orbitid_core::state::AppState;
 
 use crate::signin::complete::CompleteOptions;
-use crate::signin::core::{as_sign_in_state, complete_sign_in_on, save_sign_in_state_on};
+use crate::signin::core::{
+    as_sign_in_state, complete_sign_in_on, save_sign_in_state_on, transition_sign_in_on,
+    SignInTransition,
+};
 use crate::signin::helpers::{apply_client_token, completion_options, notify_session};
 use crate::signin::reset::{send_password_changed_email, store_new_password_on};
 
@@ -24,17 +27,16 @@ pub(super) async fn finish(
     sign_out: bool,
     cookies: &mut Vec<String>,
 ) -> Result<()> {
-    orbitid_credentials::assert_password_valid(state, password).await?;
-    if let Some(current) = user.password_hash.as_deref() {
-        if orbitid_credentials::verify_password(current, password).await {
-            return Err(OrbitError::unprocessable(
-                error_codes::FORM_PASSWORD_UNCHANGED,
-                "Choose a password that is different from your current one.",
-            )
-            .with_meta(serde_json::json!({ "param_name": "password" })));
-        }
-    }
-    let password_hash = orbitid_credentials::hash_password(password).await?;
+    // Once the requirement is met elsewhere, this attempt is over whatever was
+    // typed, which may well be the password chosen there.
+    let replacement = if user.password_reset_required {
+        orbitid_credentials::assert_password_valid(state, password).await?;
+        orbitid_credentials::assert_not_current_password(user.password_hash.as_deref(), password)
+            .await?;
+        Some(orbitid_credentials::hash_password(password).await?)
+    } else {
+        None
+    };
     let mut next = as_sign_in_state(row);
     next.required_reset = None;
     let options = CompleteOptions {
@@ -55,12 +57,19 @@ pub(super) async fn finish(
             .fetch_optional(&mut *tx)
             .await?
             .unwrap_or(false);
-    if !still_required {
+    let Some(password_hash) = replacement.filter(|_| still_required) else {
+        // This attempt can never finish, so the browser must not be offered it again.
+        let abandoned = SignInTransition {
+            status: Some("abandoned"),
+            ..Default::default()
+        };
+        transition_sign_in_on(&mut tx, row, abandoned).await?;
+        tx.commit().await?;
         return Err(OrbitError::bad_request(
             error_codes::CLIENT_STATE_INVALID,
             "This password was already changed. Sign in again with the new one.",
         ));
-    }
+    };
     // The version check makes a concurrent duplicate fail here, before it writes.
     let saved = save_sign_in_state_on(&mut tx, row, &next).await?;
     store_new_password_on(&mut tx, state, user, &password_hash, sign_out).await?;

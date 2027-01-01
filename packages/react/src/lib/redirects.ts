@@ -1,4 +1,5 @@
 /** Redirect URL handling: precedence, same-origin validation, URL assembly. */
+import { invitationLinkOrigin, invitationRedirectUrl, type InvitationLinkOptions } from "@orbitid/shared";
 
 export interface RedirectAllowlistOptions {
   /** Current origin; defaults to `window.location.origin` when available. */
@@ -27,9 +28,9 @@ export function isValidRedirectUrl(url: string | null | undefined, options: Redi
   const trimmed = url.trim();
   if (!trimmed) return false;
   // Browsers drop tabs and newlines and read `\` as `/`, so these all turn into `//evil.com`.
-  if (/[\u0000-\u001f]/.test(trimmed)) return false;
+  if (/[\u0000-\u001f\u007f\\]/.test(url)) return false;
   // `//evil.com` is protocol-relative and therefore cross-origin.
-  if (/^[/\\]{2}/.test(trimmed) || trimmed.startsWith("/\\")) return false;
+  if (trimmed.startsWith("//")) return false;
   if (trimmed.startsWith("/")) return true;
   if (!/^https?:\/\//i.test(trimmed)) return false;
   let parsed: URL;
@@ -38,6 +39,7 @@ export function isValidRedirectUrl(url: string | null | undefined, options: Redi
   } catch {
     return false;
   }
+  if (parsed.username || parsed.password) return false;
   const origin = options.origin ?? currentOrigin();
   if (origin && parsed.origin === origin) return true;
   return (options.allowedRedirectOrigins ?? []).some((allowed) =>
@@ -74,6 +76,20 @@ export function getRedirectUrlFromLocation(paramName = "redirect_url"): string |
 export function safeRedirectUrlFromLocation(options: RedirectAllowlistOptions = {}): string | undefined {
   const url = getRedirectUrlFromLocation();
   return url && isValidRedirectUrl(url, options) ? url : undefined;
+}
+
+/**
+ * The `redirect_url` in the current location when it is the link from an organization invitation email. That link lives
+ * on the OrbitID server, usually another origin than the app, and accepts the invitation once its recipient is signed
+ * in. It checks its own `redirect_url`, so it is safe to follow without the app allowlisting the server.
+ */
+export function invitationLinkFromLocation(api: InvitationLinkOptions): string | undefined {
+  return invitationRedirectUrl(getRedirectUrlFromLocation(), api);
+}
+
+/** Whether the `redirect_url` in the current location has the path of an invitation link, on whichever server. */
+export function opensInvitation(api: InvitationLinkOptions): boolean {
+  return !!invitationLinkOrigin(getRedirectUrlFromLocation(), api);
 }
 
 /** Append `param=value` to a relative or absolute URL, before any hash. Idempotent. */

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, onTestFinished, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import Page from "./settings-social";
 import { customProviderErrors } from "./_settings-social/model";
@@ -17,6 +17,34 @@ async function configureFor(label: string): Promise<HTMLElement> {
 }
 
 describe("social connections", () => {
+  it.each([undefined, "http://localhost:4000/", "https://app.example.com/__orbit/", "http://localhost:4000/__orbit"])(
+    "lists provider and custom callbacks for proxy %s", async (proxyUrl) => {
+      const apiUrl = "http://localhost:4000";
+      window.__ORBITID__ = { apiUrl, proxyUrl };
+      onTestFinished(() => { delete window.__ORBITID__; });
+      mockApi();
+      renderPage(<Page />);
+      const bases = [...new Set([proxyUrl?.replace(/\/$/, "") ?? apiUrl, apiUrl])];
+      const check = (dialog: HTMLElement, provider: string) => {
+        const sheet = within(dialog);
+        expect(sheet.getAllByText("Callback URL")).toHaveLength(bases.length);
+        for (const base of bases) expect(sheet.getByText(`${base}/v1/oauth_callback/${provider}`)).toBeTruthy();
+        if (bases.length === 2) {
+          expect(sheet.getByText("Proxied apps")).toBeTruthy();
+          expect(sheet.getByText("Dashboard and hosted forms")).toBeTruthy();
+        }
+      };
+      fireEvent.click(await configureFor("Google"));
+      const dialog = await screen.findByRole("dialog");
+      check(dialog, "google");
+      fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+      fireEvent.click(await screen.findByRole("button", { name: /Add custom provider/ }));
+      const add = await screen.findByRole("dialog", { name: /Add custom provider/ });
+      fireEvent.change(within(add).getByLabelText(/Provider key/), { target: { value: "test" } });
+      check(add, "custom_test");
+    },
+  );
+
   it("requires manual OIDC signing metadata even with a userinfo URL", () => {
     const manual = {
       enabled: true, authenticatableAtSignIn: true, name: "Example", clientId: "app", clientSecret: "secret", scopes: ["openid"],

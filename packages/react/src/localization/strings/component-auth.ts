@@ -36,6 +36,7 @@ export const componentAuthStrings = {
     resetPassword: {
       action: "Reset password",
       signOutOtherDevices: "Sign out of all other devices",
+      startOver: "This password reset is no longer valid. Sign in again.",
       requiredSubtitle: "Your account was set up with a temporary password. Choose a new one to finish signing in.",
       changed: "Your password was changed. Sign in again with your new password.",
     },
@@ -78,6 +79,7 @@ export const componentAuthStrings = {
     transfer: {
       title: "Account exists",
       message: "An account already exists for {{identifier}}. Continue to sign up to transfer it?",
+      messageNoIdentifier: "Nobody here uses this account yet. Continue to sign up with it?",
       action: "Continue to sign up",
     },
     success: {

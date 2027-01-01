@@ -13,7 +13,7 @@ use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::cookies::{
     append_cookie, clear_cookie, get_cookie, set_cookie, CookieOptions, SameSite,
 };
-use orbitid_core::http::{client_ip, now, request_is_secure};
+use orbitid_core::http::{client_ip, now, AuthBase};
 use orbitid_core::ids::{id_prefix, new_id};
 use orbitid_core::keys::cookies::CLIENT;
 use orbitid_core::keys::COOKIE_MAX_AGE_SECONDS;
@@ -32,10 +32,24 @@ pub const CLIENT_COOKIE_RENEW_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Builds the `Set-Cookie` line for the client token.
 pub fn client_cookie(headers: &HeaderMap, state: &AppState, token: &str) -> String {
+    client_cookie_for_base(
+        headers,
+        state,
+        token,
+        AuthBase::for_request(state, headers, None),
+    )
+}
+
+pub fn client_cookie_for_base(
+    headers: &HeaderMap,
+    state: &AppState,
+    token: &str,
+    base: AuthBase,
+) -> String {
     let options = CookieOptions {
         path: "/".into(),
         http_only: true,
-        secure: request_is_secure(headers, &state.env.base_url, state.env.trust_proxy),
+        secure: base.is_secure(state, headers),
         same_site: SameSite::Lax,
         max_age: Some(COOKIE_MAX_AGE_SECONDS),
         domain: None,
@@ -47,9 +61,8 @@ pub fn set_client_cookie(headers: &mut HeaderMap, state: &AppState, token: &str)
     append_cookie(headers, client_cookie(headers, state, token));
 }
 
-pub fn clear_client_cookie(headers: &mut HeaderMap, state: &AppState) {
-    let secure = request_is_secure(headers, &state.env.base_url, state.env.trust_proxy);
-    append_cookie(headers, clear_cookie(CLIENT, "/", secure));
+pub fn clear_client_cookie(headers: &HeaderMap, state: &AppState) -> String {
+    clear_cookie(CLIENT, "/", state.secure_auth_cookies(headers))
 }
 
 fn header(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -188,6 +201,7 @@ pub async fn regenerate_client_token(
     state: &AppState,
     headers: &HeaderMap,
     client_id: &str,
+    base: AuthBase,
 ) -> Result<(String, String)> {
     let token = orbitid_core::crypto::random_token(32);
     let now_ms = now();
@@ -199,7 +213,7 @@ pub async fn regenerate_client_token(
     .bind(client_id)
     .execute(&state.pool)
     .await?;
-    let cookie = client_cookie(headers, state, &token);
+    let cookie = client_cookie_for_base(headers, state, &token, base);
     Ok((token, cookie))
 }
 
@@ -234,7 +248,10 @@ pub async fn rotate_client_token_on_sign_in(
     headers: &HeaderMap,
     client_id: &str,
 ) -> Result<String> {
-    Ok(regenerate_client_token(state, headers, client_id).await?.0)
+    let base = AuthBase::for_request(state, headers, None);
+    Ok(regenerate_client_token(state, headers, client_id, base)
+        .await?
+        .0)
 }
 
 /// A-Z-P for the session token: the request's `Origin`, else the `Referer`
@@ -249,7 +266,7 @@ pub fn client_azp(headers: &HeaderMap) -> Option<String> {
         .map(|url| url.origin().ascii_serialization())
 }
 
-/// Latest in-flight sign-in for the client (completed attempts are hidden).
+/// Latest in-flight sign-in for the client (completed and expired attempts are hidden).
 pub async fn inflight_sign_in(state: &AppState, client_id: &str) -> Result<Option<SignInRow>> {
     let row = sqlx::query_as::<_, SignInRow>(
         "SELECT * FROM sign_ins WHERE client_id = $1 ORDER BY created_at DESC LIMIT 1",
@@ -257,10 +274,12 @@ pub async fn inflight_sign_in(state: &AppState, client_id: &str) -> Result<Optio
     .bind(client_id)
     .fetch_optional(&state.pool)
     .await?;
-    Ok(row.filter(|row| row.status != "complete" && row.status != "abandoned"))
+    Ok(row.filter(|row| {
+        row.status != "complete" && row.status != "abandoned" && row.abandon_at > now()
+    }))
 }
 
-/// Latest in-flight sign-up for the client (completed attempts are hidden).
+/// Latest in-flight sign-up for the client (completed and expired attempts are hidden).
 pub async fn inflight_sign_up(state: &AppState, client_id: &str) -> Result<Option<SignUpRow>> {
     let row = sqlx::query_as::<_, SignUpRow>(
         "SELECT * FROM sign_ups WHERE client_id = $1 ORDER BY created_at DESC LIMIT 1",
@@ -268,7 +287,9 @@ pub async fn inflight_sign_up(state: &AppState, client_id: &str) -> Result<Optio
     .bind(client_id)
     .fetch_optional(&state.pool)
     .await?;
-    Ok(row.filter(|row| row.status != "complete" && row.status != "abandoned"))
+    Ok(row.filter(|row| {
+        row.status != "complete" && row.status != "abandoned" && row.abandon_at > now()
+    }))
 }
 
 /// Wire representation of a client including its sessions (with users).

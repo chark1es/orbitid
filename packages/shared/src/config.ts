@@ -219,7 +219,7 @@ export const instanceSettingsSchema = z.object({
     smtpUrl: z.string().default(""),
     /** Resend API key (re_...). Empty => not configured. */
     resendApiKey: z.string().default(""),
-    codeLength: z.number().default(6),
+    codeLength: z.number().int().min(4).max(10).default(6),
     codeLifetimeSeconds: z.number().default(600),
     linkLifetimeSeconds: z.number().default(3600),
   }).prefault({}),
@@ -249,6 +249,11 @@ export const instanceSettingsSchema = z.object({
 export type InstanceSettings = z.infer<typeof instanceSettingsSchema>;
 export const defaultInstanceSettings = (): InstanceSettings => instanceSettingsSchema.parse({});
 
+/** Email and SMS codes default to six digits on older instances. */
+export function normalizeVerificationCodeLength(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 4 && value <= 10 ? value : 6;
+}
+
 /**
  * Public, secret-free projection of settings returned by `GET /v1/client/environment`.
  * UI components render entirely from this object.
@@ -259,6 +264,7 @@ export interface EnvironmentJSON {
     identification_requirements: string[][]; // e.g. [["email_address"],["oauth_google"]]
     first_factors: string[];
     second_factors: string[];
+    verification_code_length?: number;
     single_session_mode: boolean;
     sign_up_mode: "public" | "restricted" | "waitlist";
     legal_consent_required: boolean;

@@ -10,7 +10,7 @@ use orbitid_core::testing::TestClient;
 use orbitid_credentials::mfa::totp_code_at;
 use orbitid_fapi_auth::external::{handle_external_identity, ExternalIdentityFlow};
 use orbitid_identity::external_identity::ExternalProfile;
-use orbitid_platform::mail::{latest_code_for, EmailTemplate};
+use orbitid_platform::mail::{latest_code_for, latest_link_for, EmailTemplate};
 use serde_json::{json, Value};
 
 const EMAIL: &str = "manual@example.com";
@@ -194,16 +194,179 @@ async fn an_email_code_does_not_get_around_it() {
 }
 
 #[tokio::test]
-async fn the_second_factor_comes_before_the_new_password() {
+async fn an_email_link_does_not_require_the_same_address_again_before_reset() {
+    let h = harness().await;
+    seed_flagged(&h).await;
+    let (status, held) = sign_in_by_email_link(&h).await;
+    assert_held(status, &held);
+    let (status, done) = step(
+        &h.client,
+        &held,
+        "reset_password",
+        json!({ "password": CHOSEN }),
+    )
+    .await;
+    assert_complete(status, &done);
+    assert!(!still_required(&h).await);
+}
+
+#[tokio::test]
+async fn an_email_link_still_requires_a_distinct_verified_address_before_reset() {
     let h = harness().await;
     let user_id = seed_flagged(&h).await;
+    sqlx::query(
+        "INSERT INTO email_addresses (id, user_id, email, verified, created_at, updated_at) \
+         VALUES ('idn_other', $1, 'other@example.com', true, $2, $2)",
+    )
+    .bind(user_id)
+    .bind(orbitid_core::http::now())
+    .execute(&h.state().pool)
+    .await
+    .unwrap();
+    let (status, pending) = sign_in_by_email_link(&h).await;
+    assert_eq!(status, StatusCode::OK, "{pending}");
+    assert_eq!(pending["response"]["status"], "needs_second_factor");
+    let factors = pending["response"]["supported_second_factors"]
+        .as_array()
+        .unwrap();
+    assert_eq!(factors.len(), 1);
+    assert_eq!(factors[0]["email_address_id"], "idn_other");
+    let (status, prepared) = step(
+        &h.client,
+        &pending,
+        "prepare_second_factor",
+        json!({ "strategy": "email_code" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    let code = latest_code_for(h.state(), "other@example.com", None).expect("second code");
+    let (status, held) = step(
+        &h.client,
+        &prepared,
+        "attempt_second_factor",
+        json!({ "strategy": "email_code", "code": code }),
+    )
+    .await;
+    assert_held(status, &held);
+}
+
+async fn sign_in_by_email_link(h: &Harness) -> (StatusCode, Value) {
+    h.state()
+        .settings
+        .update(json!({ "attributes": { "emailAddress": { "usedForSecondFactor": true } } }))
+        .await
+        .unwrap();
+    let (_, created) = post(
+        &h.client,
+        "/v1/client/sign_ins",
+        json!({ "identifier": EMAIL }),
+    )
+    .await;
+    let id = created["response"]["id"].as_str().unwrap();
+    let (status, prepared) = step(
+        &h.client,
+        &created,
+        "prepare_first_factor",
+        json!({ "strategy": "email_link" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    let link = latest_link_for(h.state(), EMAIL).expect("magic link");
+    let click = h.client.get(&link, &[]).await;
+    assert!(click.headers["location"]
+        .to_str()
+        .unwrap()
+        .contains("__orbit_status=verified"));
+    let response = h
+        .client
+        .get(&format!("/v1/client/sign_ins/{id}"), &[])
+        .await;
+    (response.status, response.value())
+}
+
+async fn enable_totp(h: &Harness, user_id: &str) {
     let secret = encrypt(&h.state().env.encryption_key, TOTP_SECRET).unwrap();
     sqlx::query("UPDATE users SET totp_secret_enc = $1, totp_verified = true WHERE id = $2")
         .bind(secret)
-        .bind(&user_id)
+        .bind(user_id)
         .execute(&h.state().pool)
         .await
         .unwrap();
+}
+
+async fn assert_switched_factor(h: &Harness, prepared: &str, strategy: &str, code: &str) {
+    let (_, pending) = sign_in(&h.client, TEMPORARY).await;
+    let (status, sent) = step(
+        &h.client,
+        &pending,
+        "prepare_second_factor",
+        json!({ "strategy": prepared }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{sent}");
+    let verification = &sent["response"]["second_factor_verification"];
+    assert_eq!(verification["strategy"], prepared);
+    assert!(verification["expire_at"].is_number());
+
+    let (status, held) = step(
+        &h.client,
+        &sent,
+        "attempt_second_factor",
+        json!({ "strategy": strategy, "code": code }),
+    )
+    .await;
+    assert_held(status, &held);
+    let verified = &held["response"]["second_factor_verification"];
+    assert_eq!(verified["strategy"], strategy);
+    assert_eq!(verified["status"], "verified", "{verified}");
+    assert!(verified.get("email_address_id").is_none());
+    assert!(verified.get("phone_number_id").is_none());
+    assert!(verified["expire_at"].is_null());
+}
+
+#[tokio::test]
+async fn switching_from_email_to_totp_before_reset_clears_the_prepared_code() {
+    let h = harness().await;
+    let user_id = seed_flagged(&h).await;
+    enable_totp(&h, &user_id).await;
+    h.state()
+        .settings
+        .update(json!({ "attributes": { "emailAddress": { "usedForSecondFactor": true } } }))
+        .await
+        .unwrap();
+    let code = totp_code_at(TOTP_SECRET, orbitid_core::http::now() / 1000).unwrap();
+    assert_switched_factor(&h, "email_code", "totp", &code).await;
+}
+
+#[tokio::test]
+async fn switching_from_sms_to_backup_code_before_reset_clears_the_prepared_code() {
+    let h = harness().await;
+    let user_id = seed_flagged(&h).await;
+    sqlx::query(
+        "INSERT INTO phone_numbers (id, user_id, phone, verified, verified_at, \
+         reserved_for_second_factor, default_second_factor, created_at, updated_at) \
+         VALUES ('idn_p_test', $1, '+15555550100', true, $2, true, true, $2, $2)",
+    )
+    .bind(&user_id)
+    .bind(orbitid_core::http::now())
+    .execute(&h.state().pool)
+    .await
+    .unwrap();
+    let codes = orbitid_credentials::generate_backup_codes(1);
+    sqlx::query("UPDATE users SET backup_codes = $1 WHERE id = $2")
+        .bind(sqlx::types::Json(codes.hashed))
+        .bind(user_id)
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    assert_switched_factor(&h, "phone_code", "backup_code", &codes.plain[0]).await;
+}
+
+#[tokio::test]
+async fn the_second_factor_comes_before_the_new_password() {
+    let h = harness().await;
+    let user_id = seed_flagged(&h).await;
+    enable_totp(&h, &user_id).await;
 
     let (_, pending) = sign_in(&h.client, TEMPORARY).await;
     assert_eq!(pending["response"]["status"], "needs_second_factor");
@@ -240,34 +403,53 @@ async fn the_second_factor_comes_before_the_new_password() {
     assert_ne!(age[1], json!(-1), "{age}");
 }
 
-#[tokio::test]
-async fn a_newer_password_is_not_overwritten_by_a_waiting_sign_in() {
-    let h = harness().await;
-    seed_flagged(&h).await;
-    let (_, waiting) = sign_in(&h.client, TEMPORARY).await;
-
-    // The owner recovers the account elsewhere, which meets the requirement.
-    let owner = h.other_browser();
+async fn verify_recovery(h: &Harness, owner: &TestClient) -> Value {
     let (_, recovery) = post(
-        &owner,
+        owner,
         "/v1/client/sign_ins",
         json!({ "identifier": EMAIL, "strategy": "reset_password_email_code" }),
     )
     .await;
-    step(&owner, &recovery, "prepare_first_factor", json!({})).await;
+    step(owner, &recovery, "prepare_first_factor", json!({})).await;
     let code = latest_code_for(
         &h.app.app_state(),
         EMAIL,
         Some(EmailTemplate::ResetPasswordCode),
     )
     .expect("reset code");
-    step(
-        &owner,
+    let (status, held) = step(
+        owner,
         &recovery,
         "attempt_first_factor",
         json!({ "strategy": "reset_password_email_code", "code": code }),
     )
     .await;
+    assert_held(status, &held);
+    held
+}
+
+#[tokio::test]
+async fn a_newer_password_is_not_overwritten_by_a_waiting_sign_in() {
+    let h = harness().await;
+    seed_flagged(&h).await;
+    let (_, waiting) = sign_in(&h.client, TEMPORARY).await;
+    let third = h.other_browser();
+    let (_, waiting_too) = sign_in(&third, TEMPORARY).await;
+
+    // The owner recovers the account elsewhere, which meets the requirement.
+    let owner = h.other_browser();
+    let recovery = verify_recovery(&h, &owner).await;
+    // Recovery may not keep the password the operator knows either.
+    let (status, same) = step(
+        &owner,
+        &recovery,
+        "reset_password",
+        json!({ "password": TEMPORARY }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(same["errors"][0]["code"], "form_password_unchanged");
+    assert!(still_required(&h).await);
     let (status, recovered) = step(
         &owner,
         &recovery,
@@ -278,6 +460,18 @@ async fn a_newer_password_is_not_overwritten_by_a_waiting_sign_in() {
     assert_complete(status, &recovered);
     assert!(!still_required(&h).await);
 
+    // Whatever is typed there, even the password just chosen.
+    let (status, refused) = step(
+        &third,
+        &waiting_too,
+        "reset_password",
+        json!({ "password": CHOSEN }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused["errors"][0]["code"], "client_state_invalid");
+    let client = third.get("/v1/client", &[]).await.value();
+    assert!(client["response"]["sign_in"].is_null(), "{client}");
     let (status, refused) = step(
         &h.client,
         &waiting,
@@ -287,8 +481,25 @@ async fn a_newer_password_is_not_overwritten_by_a_waiting_sign_in() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(refused["errors"][0]["code"], "client_state_invalid");
-    let (status, value) = sign_in(&h.other_browser(), CHOSEN).await;
+    // That attempt is over, and the same browser can begin another.
+    let client = h.client.get("/v1/client", &[]).await.value();
+    assert!(client["response"]["sign_in"].is_null(), "{client}");
+    let (status, value) = sign_in(&h.client, CHOSEN).await;
     assert_complete(status, &value);
+}
+
+#[tokio::test]
+async fn an_expired_attempt_is_not_offered_again() {
+    let h = harness().await;
+    seed_flagged(&h).await;
+    let (status, held) = sign_in(&h.client, TEMPORARY).await;
+    assert_held(status, &held);
+    sqlx::query("UPDATE sign_ins SET abandon_at = 1")
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    let client = h.client.get("/v1/client", &[]).await.value();
+    assert!(client["response"]["sign_in"].is_null(), "{client}");
 }
 
 #[tokio::test]
@@ -332,7 +543,7 @@ async fn external_sign_in(h: &Harness, provider: &str) -> String {
         owner_id: None,
         user_id: None,
         redirect_url: "http://localhost:3000/done".into(),
-        action_complete_redirect_url: None,
+        action_complete_redirect_url: Some("http://localhost:3000/welcome".into()),
         trusted_device_token: None,
     };
     let profile = ExternalProfile {
@@ -352,12 +563,17 @@ async fn external_sign_in(h: &Harness, provider: &str) -> String {
 async fn a_social_sign_in_is_sent_back_to_choose_a_password() {
     let h = harness().await;
     seed_flagged(&h).await;
+    // Back to the page that asks, not to where a finished sign-in goes.
     let redirect = external_sign_in(&h, "google").await;
-    assert!(
-        redirect.contains("__orbit_status=needs_new_password"),
-        "{redirect}"
-    );
     let client = h.client.get("/v1/client", &[]).await.value();
+    let id = client["response"]["sign_in"]["id"].as_str().unwrap();
+    assert_eq!(
+        redirect,
+        format!(
+            "http://localhost:3000/done?__orbit_status=needs_new_password&__orbit_attempt={id}\
+             &redirect_url=http%3A%2F%2Flocalhost%3A3000%2Fwelcome"
+        )
+    );
     assert_eq!(
         client["response"]["sign_in"]["status"],
         "needs_new_password"
@@ -371,35 +587,78 @@ async fn a_social_sign_in_is_sent_back_to_choose_a_password() {
     );
 }
 
-#[tokio::test]
-async fn enterprise_sso_is_exempt_and_leaves_the_requirement_in_place() {
-    let h = harness().await;
-    let user_id = seed_flagged(&h).await;
+async fn sign_in_then_deactivate_restricted_sso(h: &Harness) {
     let now = orbitid_core::http::now();
     sqlx::query(
         "INSERT INTO enterprise_connections (id, name, protocol, provider, domains, active, \
          allow_subdomains, allow_idp_initiated, sync_user_attributes, \
          disable_additional_identifications, config, created_at, updated_at) \
-         VALUES ('ent_1', 'ent_1', 'oidc', 'custom', '[]'::jsonb, true, false, false, true, \
-         false, '{}'::jsonb, $1, $1)",
+         VALUES ('ent_1', 'ent_1', 'oidc', 'custom', '[\"example.com\"]'::jsonb, \
+         true, false, false, true, true, '{}'::jsonb, $1, $1)",
     )
-    .bind(now)
-    .execute(&h.state().pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO external_accounts (id, user_id, provider, provider_user_id, email_address, \
-         first_name, last_name, approved_scopes, public_metadata, created_at, updated_at) \
-         VALUES ('eac_1', $1, 'oidc_ent_1', 'subject-1', $2, '', '', '', '{}'::jsonb, $3, $3)",
-    )
-    .bind(&user_id)
-    .bind(EMAIL)
     .bind(now)
     .execute(&h.state().pool)
     .await
     .unwrap();
 
-    let redirect = external_sign_in(&h, "oidc_ent_1").await;
-    assert!(redirect.contains("__orbit_status=complete"), "{redirect}");
+    let redirect = external_sign_in(h, "oidc_ent_1").await;
+    assert_eq!(
+        redirect,
+        "http://localhost:3000/welcome?__orbit_status=complete"
+    );
+    sqlx::query("UPDATE enterprise_connections SET active = false WHERE id = 'ent_1'")
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn enterprise_sso_is_exempt_and_leaves_the_requirement_in_place() {
+    let h = harness().await;
+    seed_flagged(&h).await;
+    sign_in_then_deactivate_restricted_sso(&h).await;
     assert!(still_required(&h).await);
+
+    let browser = h.other_browser();
+    let (status, held) = sign_in(&browser, TEMPORARY).await;
+    assert_held(status, &held);
+    let (status, done) = step(
+        &browser,
+        &held,
+        "reset_password",
+        json!({ "password": CHOSEN }),
+    )
+    .await;
+    assert_complete(status, &done);
+    assert!(!still_required(&h).await);
+    let (status, again) = sign_in(&h.other_browser(), CHOSEN).await;
+    assert_complete(status, &again);
+}
+
+#[tokio::test]
+async fn restricted_sso_still_prevents_adding_a_password_through_recovery() {
+    let h = harness().await;
+    orbitid_identity::users::create_user(
+        h.state(),
+        &orbitid_identity::users::CreateUserInput {
+            email: Some(EMAIL.into()),
+            email_verified: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    sign_in_then_deactivate_restricted_sso(&h).await;
+    let browser = h.other_browser();
+    let recovery = verify_recovery(&h, &browser).await;
+    let (status, refused) = step(
+        &browser,
+        &recovery,
+        "reset_password",
+        json!({ "password": CHOSEN }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    assert_eq!(refused["errors"][0]["code"], "not_allowed_access");
+    assert_eq!(count(&h, "SELECT count(password_hash) FROM users").await, 0);
 }

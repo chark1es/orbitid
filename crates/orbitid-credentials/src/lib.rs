@@ -52,9 +52,9 @@ pub use password_digest::{
     parse_scrypt_digest, password_digest_kind, DigestKind, ScryptDigest, MAX_DIGEST_LENGTH,
 };
 pub use passwords::{
-    assert_password_digest, assert_password_hasher, assert_password_policy, assert_password_valid,
-    hash_password, is_password_pwned, password_problems, verify_password, PasswordHasher,
-    PasswordPolicyProblem, PASSWORD_HASHERS,
+    assert_not_current_password, assert_password_digest, assert_password_hasher,
+    assert_password_policy, assert_password_valid, hash_password, is_password_pwned,
+    password_problems, verify_password, PasswordHasher, PasswordPolicyProblem, PASSWORD_HASHERS,
 };
 pub use routes::jwks_router;
 pub use session::{

@@ -2,7 +2,9 @@
 //! used to render every UI component. Ported from `modules/environment.ts`.
 
 use axum::extract::State;
-use orbitid_core::settings::types::{AttributeConfig, InstanceSettings};
+use orbitid_core::settings::types::{
+    normalize_verification_code_length, AttributeConfig, InstanceSettings,
+};
 use orbitid_core::state::AppState;
 use serde_json::{json, Map, Value};
 
@@ -105,6 +107,7 @@ pub fn build_environment(state: &AppState) -> Value {
             "identification_requirements": identification_requirements,
             "first_factors": first_factors,
             "second_factors": second_factors,
+            "verification_code_length": normalize_verification_code_length(settings.email.code_length),
             "single_session_mode": !settings.session.multi_session,
             "sign_up_mode": settings.sign_up.mode,
             "legal_consent_required": settings.sign_up.legal_consent_required,

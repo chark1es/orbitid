@@ -64,6 +64,35 @@ async fn enrolls_totp_and_consumes_backup_codes_once() {
 }
 
 #[tokio::test]
+async fn concurrent_setup_reuses_the_pending_secret_and_never_reopens_a_verified_factor() {
+    let context = test_state().await;
+    let state = &context.state;
+    let user = common::insert_user(&state.pool, "user_ada", "ada@example.com").await;
+    let (callback, waiting) = tokio::try_join!(
+        start_totp_setup(state, &user),
+        start_totp_setup(state, &user),
+    )
+    .unwrap();
+    assert_eq!(callback.uri, waiting.uri);
+    assert_eq!(callback.qr_code, waiting.qr_code);
+    let code = totp_code_at(&callback.secret, now() / 1000).unwrap();
+    finish_totp_setup(state, &user, &code).await.unwrap();
+    // The stale snapshot still says the factor is unverified.
+    let error = start_totp_setup(state, &user).await.unwrap_err();
+    assert_eq!(error.code, "totp_not_enabled");
+    assert!(verify_totp(
+        state,
+        &common::user_row(&state.pool, &user.id).await,
+        &code
+    ));
+    disable_totp(&state.pool, &user.id).await.unwrap();
+    assert_ne!(
+        start_totp_setup(state, &user).await.unwrap().secret,
+        callback.secret
+    );
+}
+
+#[tokio::test]
 async fn finish_rejects_a_wrong_code_and_requires_a_pending_secret() {
     let context = test_state().await;
     let state = &context.state;

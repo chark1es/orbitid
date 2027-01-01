@@ -24,7 +24,8 @@ Set these where OrbitID runs: the container environment, `docker compose`'s `.en
 | `ORBITID_DATABASE_USER` / `PGUSER` | no | `postgres` | Database user. |
 | `ORBITID_DATABASE_PASSWORD` / `PGPASSWORD` | no | none | Database password, passed to the server byte for byte: no URL-encoding, any characters. The docker-compose files use this form. |
 | `ORBITID_DATABASE_NAME` / `PGDATABASE` | no | the user name | Database name. Each `ORBITID_DATABASE_*` part falls back to the standard libpq variable shown next to it. Every command that connects (`start`, `migrate`, `export`, `import`, `copy`, `import-uploads`, `keys`) resolves the connection the same way. |
-| `ORBITID_BASE_URL` | yes in production | `http://localhost:<port>` | The URL browsers and your apps use to reach the server. It is the token issuer. |
+| `ORBITID_BASE_URL` | yes in production | `http://localhost:<port>` | Canonical server URL and token issuer. Include the path prefix if the issuer uses one. |
+| `ORBITID_PROXY_URL` | no | `ORBITID_BASE_URL` | Public Frontend API base for provider callbacks, verification and invitation links, e.g. `https://app.example.com/__orbit`. Set the SDK’s `proxyUrl` to this URL and `issuer` to `ORBITID_BASE_URL`. Register callbacks under both bases. The dashboard and hosted forms use the canonical base. Use an absolute HTTP(S) URL without credentials, query, fragment or literal semicolons in the path. |
 | `PORT` / `ORBITID_PORT` | no | `4000` | Port to listen on. |
 | `ORBITID_BIND` | no | `127.0.0.1` | Read only by `deploy/docker-compose.yml`, not by the server: the host address the port is published on. `0.0.0.0` exposes it on every interface; keep it local until the owner account exists. |
 | `ORBITID_SECRET_KEY` | no | derived from the encryption key | Backend API key. Omit it to derive a strong key; an explicit production key must contain at least 32 random characters. Print the effective key with `orbitid keys`. |

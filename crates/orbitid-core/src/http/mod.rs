@@ -3,6 +3,7 @@
 //! caps, rate limiting, auth middleware and small helpers.
 
 pub mod async_util;
+mod auth_base;
 pub mod auth_method;
 pub mod client_ip;
 pub mod cookies;
@@ -15,6 +16,7 @@ pub mod replay;
 pub mod reserved_claims;
 pub mod security;
 
+pub use auth_base::AuthBase;
 pub use client_ip::{client_ip, now, peer_addr, request_is_secure};
 pub use cookies::{append_cookie, clear_cookie, get_cookie, set_cookie, CookieOptions, SameSite};
 pub use json::{

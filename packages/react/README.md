@@ -41,7 +41,7 @@ subscribes to its listener, and publishes every context below. Safe during SSR: 
 | `localization` | Deep-partial `LocalizationResource` merged over `enUS`, or `false` |
 | `routerPush` / `routerReplace` | Navigation callbacks (Next.js `useRouter`), also forwarded to the SDK |
 | `signInUrl`, `signUpUrl`, `userProfileUrl`, `organizationProfileUrl`, `createOrganizationUrl` | Component routes used by the `RedirectTo*` components |
-| `signInFallbackRedirectUrl`, `signUpFallbackRedirectUrl`, `signInForceRedirectUrl`, `signUpForceRedirectUrl`, `afterSignOutUrl` | Redirect precedence (force → validated `redirect_url` → fallback → default) |
+| `signInFallbackRedirectUrl`, `signUpFallbackRedirectUrl`, `signInForceRedirectUrl`, `signUpForceRedirectUrl`, `afterSignOutUrl` | Redirect precedence (force → validated `redirect_url` → fallback → default). Forcing sign-in also skips the return to an organization invitation link, so an existing user who followed one has to open it again once signed in |
 | `allowedRedirectOrigins` | Extra origins (strings or `RegExp`) accepted as `redirect_url` targets |
 
 Contexts: `OrbitIDContext`, `ClientContext`, `SessionContext`, `UserContext`,

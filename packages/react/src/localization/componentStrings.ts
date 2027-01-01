@@ -49,6 +49,7 @@ export const componentStrings = {
     enabled: "Enabled",
     signOut: "Sign out",
     tryAgain: "Try again",
+    startOver: "Start over",
     passwordsDoNotMatch: "Passwords do not match.",
     internalError: "Something went wrong. Please try again.",
   },

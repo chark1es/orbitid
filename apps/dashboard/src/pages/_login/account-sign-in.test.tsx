@@ -137,6 +137,24 @@ describe("AccountSignIn", () => {
     );
   }
 
+  it("takes a provider login that started on a fresh form as the fresh one when it returns", async () => {
+    window.history.replaceState(null, "", "/sign-in?redirect_url=%2Fx&fresh=1");
+    const signOut = browserWith(["sess_old"]);
+    const view = renderForm(true);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+    expect(await screen.findByText("Sign-in form")).toBeTruthy();
+    expect(signOut).toHaveBeenCalledTimes(1);
+    // Where the provider returns: this page's URL, which no longer asks to end sessions.
+    expect(window.location.search).toBe("?redirect_url=%2Fx");
+    view.unmount();
+
+    const signOutNew = browserWith(["sess_new_pending"]);
+    renderForm(new URLSearchParams(window.location.search).has("fresh"));
+    expect(await screen.findByText("Sign-in form")).toBeTruthy();
+    expect(signOutNew).not.toHaveBeenCalled();
+    window.history.replaceState(null, "", "/");
+  });
+
   it("lets a sign-in paused at MFA enrolment finish when the server did not ask for a fresh one", async () => {
     // A social sign-in comes back with its session paused at enrolment; the form resumes it.
     const signOut = browserWith(["sess_paused"]);

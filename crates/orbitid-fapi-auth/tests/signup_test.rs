@@ -642,3 +642,124 @@ async fn concurrent_sign_up_verifications_create_one_user() {
         assert_eq!(sessions, 1, "round {round}");
     }
 }
+
+#[tokio::test]
+async fn proxied_invited_sign_up_verifies_the_email_link_only_in_the_starting_browser() {
+    let h = common::harness_with(common::proxied()).await;
+    let email = "invited@acme.test";
+    let ticket = common::invite(&h, email).await;
+    let accept = orbitid_identity::org_shared::invitation_url(h.state(), &ticket);
+    assert!(accept.starts_with(
+        "https://app.example.com/__orbit/v1/client/organization_invitations/accept?ticket="
+    ));
+    let created = h
+        .client
+        .post(
+            "/v1/client/sign_ups",
+            Some(serde_json::json!({
+                "email_address": email, "password": "Sup3r-secret!", "ticket": ticket,
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.text());
+    let id = created.value()["response"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let prepared = h
+        .client
+        .post(
+            &format!("/v1/client/sign_ups/{id}/prepare_verification"),
+            Some(serde_json::json!({ "strategy": "email_link", "redirect_url": accept })),
+            &[("origin", "https://app.example.com")],
+        )
+        .await;
+    assert_eq!(prepared.status, StatusCode::OK, "{}", prepared.text());
+    let link = latest_link_for(h.state(), email).unwrap();
+    assert!(link.starts_with("https://app.example.com/__orbit/v1/verify?token="));
+    let path = link.strip_prefix(common::PROXY).unwrap();
+    let other = h.other_browser().get(path, &[]).await;
+    assert!(other.headers["location"]
+        .to_str()
+        .unwrap()
+        .contains("__orbit_status=different_browser"));
+    let verified = h.client.get(path, &[]).await;
+    assert_eq!(verified.status, StatusCode::FOUND, "{}", verified.text());
+    let target = url::Url::parse(verified.headers["location"].to_str().unwrap()).unwrap();
+    assert_eq!(
+        target.origin().ascii_serialization(),
+        "https://app.example.com"
+    );
+    assert_eq!(
+        target.path(),
+        "/__orbit/v1/client/organization_invitations/accept"
+    );
+    let query: std::collections::HashMap<_, _> = target.query_pairs().collect();
+    assert_eq!(query["ticket"], ticket);
+    assert_eq!(query["__orbit_status"], "verified");
+    assert_eq!(query["__orbit_attempt"], id);
+    let client = h.client.get("/v1/client", &[]).await.value();
+    assert_eq!(client["response"]["sessions"].as_array().unwrap().len(), 1);
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM organization_invitations WHERE email = $1")
+            .bind(email)
+            .fetch_one(&h.state().pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "accepted");
+}
+
+#[tokio::test]
+async fn hosted_and_proxied_sign_up_links_follow_the_browser_origin_without_a_redirect() {
+    for canonical in [common::HTTP_CANONICAL, common::CANONICAL] {
+        check_sign_up_links(canonical).await;
+    }
+}
+
+async fn check_sign_up_links(canonical: &str) {
+    let h = common::harness_with(orbitid_core::config::EnvOverrides {
+        base_url: Some(canonical.into()),
+        ..common::proxied()
+    })
+    .await;
+    for (base, email) in [
+        (canonical, "hosted@acme.test"),
+        (common::PROXY, "app@acme.test"),
+    ] {
+        let browser = h.other_browser();
+        let headers = common::browser_headers(base);
+        let created = browser
+            .post(
+                "/v1/client/sign_ups",
+                Some(serde_json::json!({"email_address":email,"password":"Sup3r-secret!"})),
+                &headers,
+            )
+            .await;
+        let id = created.value()["response"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let prepared = browser
+            .post(
+                &format!("/v1/client/sign_ups/{id}/prepare_verification"),
+                Some(serde_json::json!({"strategy":"email_link"})),
+                &headers,
+            )
+            .await;
+        assert_eq!(prepared.status, StatusCode::OK, "{}", prepared.text());
+        let link = latest_link_for(h.state(), email).unwrap();
+        let path = link.strip_prefix(base).unwrap();
+        assert!(path.starts_with("/v1/verify?token="), "{link}");
+        let original = browser.cookie_header().unwrap();
+        let verified = browser.get(path, &[]).await;
+        assert_ne!(browser.cookie_header().unwrap(), original);
+        common::assert_auth_cookie(&verified.headers, "__client", base, false);
+        assert!(verified.headers["location"]
+            .to_str()
+            .unwrap()
+            .contains("__orbit_status=verified"));
+        let client = browser.get("/v1/client", &[]).await.value();
+        assert_eq!(client["response"]["sessions"].as_array().unwrap().len(), 1);
+    }
+}

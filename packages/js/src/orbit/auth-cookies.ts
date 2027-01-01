@@ -6,6 +6,7 @@ import { CrossTabSync, type SyncMessage } from "../cross-tab-sync";
 import { getCookie, clearAuthCookies, setClientUatCookie, setSessionCookie, type CookieOptions } from "../util/cookies";
 import { decodeJwtPayload } from "../util/jwt";
 import { isAuthoritativeSessionEnd } from "./refresh";
+import { completedEnrollment } from "./session-state";
 
 /**
  * Owns the browser-visible auth cookies (`__session`, `__client_uat`) and the cross-tab channel.
@@ -31,7 +32,30 @@ export interface AuthCookieHost {
 }
 
 export class AuthCookies {
+  private enrollmentId?: string;
+
   constructor(private readonly host: AuthCookieHost) {}
+
+  /** A failed mint leaves the client active but the cookie pending, even across later client envelopes. */
+  trackEnrollment(previous: Session | null): void {
+    const session = this.host.session();
+    if (completedEnrollment(previous, session)) this.enrollmentId = session?.id;
+    else if (!this.awaitingEnrollmentToken) this.enrollmentId = undefined;
+  }
+
+  get awaitingEnrollmentToken(): boolean {
+    const session = this.host.session();
+    return session?.status === "active" && session.id === this.enrollmentId;
+  }
+
+  /** The retry may come from getToken(), the refresh timer or another tab. */
+  private tokenInstalled(sessionId: string, token: string): boolean {
+    if (this.enrollmentId !== sessionId || !this.awaitingEnrollmentToken) return true;
+    if (decodeJwtPayload(token)?.sts === "pending" || (this.host.isInBrowser() && getCookie(COOKIES.session) !== token)) return false;
+    this.enrollmentId = undefined;
+    this.host.emit();
+    return true;
+  }
 
   /** Called whenever the token cache stores a freshly minted token. */
   handleToken(info: { sessionId: string; template: string | null; token: string; expiresAt: number }): void {
@@ -45,6 +69,7 @@ export class AuthCookies {
     // its own. Only the default session token — the one every tab of this app already holds — is shared.
     if (!info.template) {
       this.host.crossTab()?.broadcast({ type: "token", sessionId: info.sessionId, template: null, token: info.token });
+      this.tokenInstalled(info.sessionId, info.token);
     }
   }
 
@@ -70,11 +95,13 @@ export class AuthCookies {
     if (!this.host.tokenCache().trustsIssuer(payload.iss)) return false;
     const cached = this.host.tokenCache().get(sessionId);
     if (cached && cached.expiresAt >= payload.exp * 1000) return false;
-    return this.host.tokenCache().setFromSync(sessionId, null, token);
+    if (!this.host.tokenCache().setFromSync(sessionId, null, token)) return false;
+    this.tokenInstalled(sessionId, token);
+    return true;
   }
 
-  async sync(): Promise<void> {
-    if (this.host.isDisposed()) return;
+  async sync(): Promise<boolean> {
+    if (this.host.isDisposed()) return false;
     const session = this.host.session();
     // A pending session (required MFA not enrolled yet) is live: its handshake/token cookies must survive exactly
     // like an active session's. Clearing them here undid the server and Next.js pending-handshake fix and dropped
@@ -82,7 +109,7 @@ export class AuthCookies {
     const live = !!session && (session.status === "active" || session.status === "pending");
     if (!session || !live) {
       clearAuthCookies(this.host.cookieOptions());
-      return;
+      return false;
     }
     // `__client_uat` first: middleware uses it to decide whether a handshake can refresh a missing
     // `__session`, so a token request that fails must not leave the browser looking signed out.
@@ -90,13 +117,16 @@ export class AuthCookies {
     try {
       const token = await session.getToken();
       // The user may have signed out, switched session, or torn the instance down while the request was in flight.
-      if (!this.host.isDisposed() && this.host.isCurrentLiveSession(session)) setSessionCookie(token, this.host.cookieOptions());
+      if (this.host.isDisposed() || !this.host.isCurrentLiveSession(session)) return false;
+      setSessionCookie(token, this.host.cookieOptions());
+      return this.tokenInstalled(session.id, token);
     } catch (error) {
       // A failed token fetch leaves the existing `__session` untouched (the next refresh retries); only an
       // explicit 401/403 is checked against the authoritative client state.
       if (this.host.isCurrentLiveSession(session) && isAuthoritativeSessionEnd(error)) {
         await this.host.reconcileRejected(session);
       }
+      return false;
     }
   }
 
@@ -114,7 +144,10 @@ export class AuthCookies {
     switch (message.type) {
       case "token":
         if (!this.host.tokenCache().setFromSync(message.sessionId, message.template, message.token)) return;
-        if (!message.template && session?.id === message.sessionId) setSessionCookie(message.token, this.host.cookieOptions());
+        if (!message.template && session?.id === message.sessionId) {
+          setSessionCookie(message.token, this.host.cookieOptions());
+          this.tokenInstalled(message.sessionId, message.token);
+        }
         // Align this tab's deadline with the token another tab just minted instead of letting the old timer
         // fire a redundant refresh.
         this.host.scheduleRefresh();

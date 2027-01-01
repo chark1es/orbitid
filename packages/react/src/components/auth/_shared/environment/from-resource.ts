@@ -1,4 +1,4 @@
-import type { EnvironmentJSON } from "@orbitid/shared";
+import { normalizeVerificationCodeLength, type EnvironmentJSON } from "@orbitid/shared";
 import { isRecord } from "../guards";
 import { socialProviderLabel } from "./labels";
 import { createDefaultEnvironment } from "./defaults";
@@ -101,6 +101,7 @@ export function environmentFromResource(raw: unknown): EnvironmentJSON | null {
       second_factors: Array.isArray(pick(auth, "second_factors", "secondFactors"))
         ? (pick(auth, "second_factors", "secondFactors") as string[])
         : defaults.auth_config.second_factors,
+      verification_code_length: normalizeVerificationCodeLength(pick(auth, "verification_code_length", "verificationCodeLength")),
       single_session_mode: booleanValue(auth, "single_session_mode", "singleSessionMode"),
       sign_up_mode: stringValue(auth, "sign_up_mode", "signUpMode", defaults.auth_config.sign_up_mode) as EnvironmentJSON["auth_config"]["sign_up_mode"],
       legal_consent_required: booleanValue(auth, "legal_consent_required", "legalConsentRequired"),

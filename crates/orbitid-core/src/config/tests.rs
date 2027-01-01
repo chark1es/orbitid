@@ -83,6 +83,42 @@ fn strips_one_trailing_slash_and_trust_proxy() {
 }
 
 #[test]
+fn validates_normalizes_and_redacts_the_browser_proxy() {
+    let options = |url: &str| EnvOverrides {
+        database_url: Some("postgres://u:p@localhost:5432/orbit".into()),
+        encryption_key: Some("k".repeat(40)),
+        base_url: Some("https://auth.example.com".into()),
+        proxy_url: Some(url.into()),
+        ..Default::default()
+    };
+    for url in ["https://app.example.com/__orbit", "http://localhost:3000"] {
+        let overrides = options(&format!("{url}/"));
+        assert!(!format!("{overrides:?}").contains(url));
+        let env = base(overrides).unwrap();
+        assert_eq!(env.proxy_url.as_deref(), Some(url));
+        assert_eq!(env.base_url, "https://auth.example.com");
+        assert!(!format!("{env:?}").contains(url));
+    }
+    for url in [
+        "",
+        "/__orbit",
+        "https:///path",
+        "http:app.example.com",
+        "ftp://app.example.com",
+        "https://user:secret@app.example.com",
+        "https://app.example.com/?key=secret",
+        "https://app.example.com/#secret",
+        "https://app.example.com/path;other",
+        r"https://app.example.com/\other",
+        "https://app.example.com/\nother",
+    ] {
+        let error = base(options(url)).unwrap_err().to_string();
+        assert!(error.contains("ORBITID_PROXY_URL"));
+        assert!(!error.contains("secret"));
+    }
+}
+
+#[test]
 fn retention_settings_default_and_accept_overrides() {
     let defaults = base(EnvOverrides {
         database_url: Some("postgres://u:p@localhost:5432/orbit".into()),

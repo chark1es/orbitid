@@ -27,6 +27,9 @@ describe("instance settings", () => {
   it.each([
     { signUp: { mode: "other" } },
     { password: { minLength: 0 } },
+    { email: { codeLength: 3 } },
+    { email: { codeLength: 11 } },
+    { email: { codeLength: 5.5 } },
     { application: { allowedOrigins: "example.test" } },
     { branding: { theme: "night" } },
   ])("rejects invalid settings %j", (input) => {

@@ -161,6 +161,32 @@ async fn keeps_secrets_when_the_mask_is_sent_back_and_validates_urls() {
 }
 
 #[tokio::test]
+async fn verification_code_length_must_be_between_four_and_ten() {
+    let harness = setup().await;
+    for length in [4, 10] {
+        let body = json!({ "email": { "codeLength": length } });
+        assert_eq!(
+            harness.patch("/v1/instance", body).await.status,
+            StatusCode::OK
+        );
+    }
+    for length in [3, 11] {
+        let body = json!({ "email": { "codeLength": length } });
+        let response = harness.patch("/v1/instance", body).await;
+        assert_eq!(
+            response.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{length}"
+        );
+        assert_eq!(
+            response.value()["errors"][0]["meta"]["param_name"],
+            "email.codeLength"
+        );
+    }
+    assert_eq!(harness.state().settings.get().email.code_length, 10);
+}
+
+#[tokio::test]
 async fn refuses_an_organization_role_setting_that_names_a_missing_role() {
     let harness = setup().await;
     assert_eq!(

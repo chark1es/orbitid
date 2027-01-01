@@ -37,8 +37,15 @@ describe("safeRedirectUrlFromLocation", () => {
 });
 
 describe("isValidRedirectUrl", () => {
+  it("rejects credentials even on a same-origin proxy", () => {
+    const url = new URL("/__orbit/v1/client/organization_invitations/accept", window.location.origin);
+    url.username = "user";
+    expect(isValidRedirectUrl(url.href)).toBe(false);
+  });
+
   it("rejects control characters", () => {
     expect(isValidRedirectUrl("/ok\nx")).toBe(false);
+    expect(isValidRedirectUrl("/ok\t")).toBe(false);
     expect(isValidRedirectUrl("/ok")).toBe(true);
   });
 });

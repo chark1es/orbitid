@@ -243,3 +243,33 @@ export function enterOtp(code: string): void {
   if (!(input instanceof HTMLInputElement)) throw new Error("OTP input not found");
   fireEvent.change(input, { target: { value: code } });
 }
+
+/**
+ * Opens a page whose client is still loading, as a browser does after following a link or returning from a provider.
+ * `attempts` is what the server turns out to hold for this browser.
+ */
+export function coldLoad(harness: AuthHarness, url: string, attempts: Partial<NonNullable<FakeInstance["client"]>>) {
+  window.history.replaceState(null, "", url);
+  harness.instance.loaded = false;
+  harness.instance.loadGate = Promise.resolve().then(() => {
+    Object.assign(harness.instance.client!, attempts);
+  });
+}
+
+export function mockNavigation(path: string | null, timeOrigin: number) {
+  vi.spyOn(window.performance, "timeOrigin", "get").mockReturnValue(timeOrigin);
+  const name = path && new URL(path, window.location.href).href;
+  vi.spyOn(window.performance, "getEntriesByType").mockReturnValue(name ? [{ name, type: "navigate" } as PerformanceNavigationTiming] : []);
+}
+
+/** How the server describes a verification it has yet to send; once sent, it has an expiry. */
+export function verificationOf(strategy: string, sent = false) {
+  return { status: "unverified" as const, strategy, attempts: null, expireAt: sent ? Date.now() + 600_000 : null };
+}
+
+export function transferableSignIn(instance: FakeInstance) {
+  return Object.assign(makeSignIn(instance), {
+    status: "needs_first_factor" as const,
+    firstFactorVerification: { ...verificationOf("oauth_google"), status: "transferable" as const },
+  });
+}

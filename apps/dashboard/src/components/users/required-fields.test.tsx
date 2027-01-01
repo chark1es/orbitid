@@ -81,6 +81,10 @@ describe("create user dialog: required attributes", () => {
     fireEvent.change(screen.getByLabelText(/Email address/), { target: { value: "ada@example.com" } });
     fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Temp0rary!" } });
     expect(reset.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/The password above is temporary/)).toBeTruthy();
+    fireEvent.click(reset);
+    expect(screen.getByText("The user keeps the password above.")).toBeTruthy();
+    fireEvent.click(reset);
     fireEvent.click(screen.getByRole("button", { name: "Create user" }));
 
     await waitFor(() => {

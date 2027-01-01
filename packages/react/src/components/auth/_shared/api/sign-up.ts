@@ -18,12 +18,14 @@ export async function signUpUpdate(orbit: OrbitInstance, params: Record<string, 
 export async function signUpPrepareVerification(
   orbit: OrbitInstance,
   strategy: string,
+  /** Where an emailed link comes back to. */
+  redirectUrl?: string,
 ): Promise<SignUpResource | null> {
   const target = signUpTarget(orbit);
   const methods = strategy === "phone_code"
     ? ["preparePhoneNumberVerification", "prepare_phone_number_verification"]
     : ["prepareEmailAddressVerification", "prepare_email_address_verification"];
-  const raw = await invokeMethod(target, methods, { strategy });
+  const raw = await invokeMethod(target, methods, { strategy, ...(redirectUrl ? { redirectUrl } : {}) });
   return pickSignUp(orbit, raw);
 }
 

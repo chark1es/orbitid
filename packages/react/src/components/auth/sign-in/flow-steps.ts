@@ -1,4 +1,5 @@
 import { factorsOf, isTransferable } from "../_shared/api";
+import { handoffUrl } from "../_shared/callback";
 import type { SignInFactorView } from "../_shared/w6";
 import type { SignInProps, SignInResource } from "../_shared/types";
 
@@ -88,6 +89,7 @@ export interface SignInFlow {
   /** True once enrolment finished, so the pending-session guard stops pulling the UI back. */
   setupCompleted: boolean;
   pollCompletion: () => Promise<void>;
+  retryActivation?: () => Promise<void>;
 }
 
 
@@ -97,13 +99,17 @@ export function isEmailIdentifier(value: string): boolean {
 
 export function signUpUrlFor(
   props: SignInProps,
-  transfer?: { identifier?: string | null },
+  transfer?: { identifier?: string | null; attemptId?: string; ticket?: string | null; redirectUrl?: string },
   fallbackBase?: string,
 ): string {
   const base = props.signUpUrl ?? fallbackBase ?? "/sign-up";
-  const params = new URLSearchParams();
-  if (transfer?.identifier) params.set("transfer", "1");
-  if (transfer?.identifier) params.set("identifier", transfer.identifier);
-  const query = params.toString();
-  return query ? `${base}${base.includes("?") ? "&" : "?"}${query}` : base;
+  if (!transfer) return base;
+  // The provider may have shared no address; the sign-up asks for one then.
+  return handoffUrl(base, {
+    transfer: "1",
+    identifier: transfer.identifier,
+    __orbit_attempt: transfer.attemptId,
+    __orbit_ticket: transfer.ticket,
+    redirect_url: transfer.redirectUrl,
+  });
 }

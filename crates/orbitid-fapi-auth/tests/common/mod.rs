@@ -119,3 +119,96 @@ pub async fn seed_user(
         .await
         .expect("create user")
 }
+
+pub const HTTP_CANONICAL: &str = "http://auth.dev.test:4000";
+pub const HTTPS_PROXY: &str = "https://app.dev.test/__orbit";
+pub const CANONICAL: &str = "https://auth.example.com";
+pub const SAME_ORIGIN_PROXY: &str = "https://auth.example.com/__orbit";
+pub const PROXY: &str = "https://app.example.com/__orbit";
+
+pub fn proxied() -> EnvOverrides {
+    EnvOverrides {
+        base_url: Some(CANONICAL.into()),
+        proxy_url: Some(PROXY.into()),
+        ..Default::default()
+    }
+}
+
+pub fn browser_headers(base: &str) -> Vec<(&'static str, &str)> {
+    let mut headers = vec![("origin", base.trim_end_matches("/__orbit"))];
+    if base == SAME_ORIGIN_PROXY {
+        headers.push(("x-orbitid-proxy", "1"));
+    }
+    headers
+}
+
+pub fn assert_binding_cookie(headers: &axum::http::HeaderMap, base: &str, cleared: bool) {
+    assert_auth_cookie(headers, "__orbit_oauth", base, cleared);
+}
+
+// TestClient records cookies by name only, so check the browser-visible scope separately.
+pub fn assert_auth_cookie(headers: &axum::http::HeaderMap, name: &str, base: &str, cleared: bool) {
+    let prefix = format!("{name}=");
+    let cookie = headers
+        .get_all("set-cookie")
+        .iter()
+        .map(|line| line.to_str().unwrap())
+        .find(|line| line.starts_with(&prefix))
+        .unwrap_or_else(|| panic!("missing {name}"));
+    let binding = name == "__orbit_oauth";
+    let expected = if !binding {
+        "Path=/"
+    } else if base.ends_with("/__orbit") {
+        "Path=/__orbit/v1"
+    } else {
+        "Path=/v1"
+    };
+    assert_eq!(
+        cookie.split("; ").find(|part| part.starts_with("Path=")),
+        Some(expected),
+        "{cookie}"
+    );
+    assert!(!cookie.to_lowercase().contains("domain="), "{cookie}");
+    assert_eq!(
+        cookie.starts_with(&format!("{prefix}; Max-Age=0;")),
+        cleared
+    );
+    let secure = base.starts_with("https://");
+    assert_eq!(cookie.contains("; Secure"), secure, "{cookie}");
+    if !cleared {
+        let same_site = if binding && secure {
+            "SameSite=None"
+        } else {
+            "SameSite=Lax"
+        };
+        assert!(cookie.contains(same_site), "{cookie}");
+    }
+}
+
+pub async fn invite(h: &Harness, invited: &str) -> String {
+    let owner = seed_user(h, "owner@acme.test", "Sup3r-secret!").await;
+    let org = orbitid_identity::testing::create_test_organization(
+        h.state(),
+        "Acme",
+        Some("acme"),
+        &owner.user.id,
+    )
+    .await
+    .unwrap();
+    let (_, ticket) = orbitid_identity::orgs::create_organization_invitation(
+        h.state(),
+        &org,
+        &orbitid_identity::orgs::CreateInvitationInput {
+            email: invited.into(),
+            role_key: None,
+            inviter_user_id: Some(owner.user.id.clone()),
+            redirect_url: Some(format!("{:x<1990}", "http://localhost:3000/stored/")),
+            public_metadata: None,
+            private_metadata: None,
+            expires_at: None,
+        },
+    )
+    .await
+    .unwrap();
+    ticket
+}

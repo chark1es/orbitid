@@ -278,10 +278,73 @@ pub fn deleted_object(object: &str, id: &str) -> Value {
     serde_json::json!({ "object": object, "id": id, "deleted": true })
 }
 
+/// Hosted dashboard routes live at the origin root even when the API has an issuer path.
+/// Custom application homes keep their path, query and fragment.
+pub fn application_page(home: &str, page: &str, canonical: &str) -> Result<url::Url> {
+    let invalid = || OrbitError::internal("The application home URL is not a valid URL");
+    let mut url = url::Url::parse(home).map_err(|_| invalid())?;
+    if url::Url::parse(canonical).is_ok_and(|base| {
+        base[..url::Position::BeforePath] == url[..url::Position::BeforePath]
+            && base.path().trim_end_matches('/') == url.path().trim_end_matches('/')
+            && base.query() == url.query()
+            && base.fragment() == url.fragment()
+    }) {
+        url.set_path("/");
+    }
+    url.path_segments_mut()
+        .map_err(|_| invalid())?
+        .pop_if_empty()
+        .push(page);
+    Ok(url)
+}
+
+/// Only a new account needs a ticket. Both forms must discard any previous
+/// callback and use the home's default destination only when there is no override.
+pub fn invitation_form_url(
+    mut url: url::Url,
+    signup: Option<(&str, &str)>,
+    redirect_url: Option<&str>,
+) -> String {
+    let query = url.query().unwrap_or_default().to_owned();
+    let mut pairs = url.query_pairs_mut();
+    pairs.clear();
+    let mut destination = redirect_url.map(std::borrow::Cow::Borrowed);
+    for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        match name.as_ref() {
+            "redirect_url" => {
+                destination.get_or_insert(value);
+            }
+            "identifier"
+            | "transfer"
+            | "__orbit_ticket"
+            | "__orbit_status"
+            | "__orbit_attempt"
+            | "__orbit_session"
+            | "__orbit_error"
+            | "__orbit_error_message" => {}
+            _ => {
+                pairs.append_pair(&name, &value);
+            }
+        }
+    }
+    if let Some((ticket, email)) = signup {
+        pairs
+            .append_pair("__orbit_ticket", ticket)
+            .append_pair("identifier", email);
+    }
+    if let Some(destination) = destination {
+        pairs.append_pair("redirect_url", &destination);
+    }
+    pairs.finish().to_string()
+}
+
 pub fn invitation_url(state: &AppState, ticket: &str) -> String {
+    invitation_url_for_base(state.public_auth_base_url(), ticket)
+}
+
+pub fn invitation_url_for_base(base: &str, ticket: &str) -> String {
     format!(
-        "{}/v1/client/organization_invitations/accept?ticket={}",
-        state.env.base_url,
+        "{base}/v1/client/organization_invitations/accept?ticket={}",
         percent_encoding::utf8_percent_encode(ticket, percent_encoding::NON_ALPHANUMERIC)
     )
 }
@@ -405,4 +468,42 @@ pub fn merge_metadata(base: Option<&Metadata>, patch: Option<&Metadata>) -> Meta
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::application_page;
+
+    #[test]
+    fn application_pages_sit_below_the_home_url() {
+        let canonical = "https://auth.example/issuer";
+        for (home, page) in [
+            ("https://app.example", "https://app.example/sign-up"),
+            ("https://app.example/", "https://app.example/sign-up"),
+            (
+                "https://app.example/portal/",
+                "https://app.example/portal/sign-up",
+            ),
+            (
+                "https://app.example/?locale=fr#top",
+                "https://app.example/sign-up?locale=fr#top",
+            ),
+            (
+                "https://auth.example/issuer/?locale=fr",
+                "https://auth.example/issuer/sign-up?locale=fr",
+            ),
+            (
+                "https://auth.example/issuer#top",
+                "https://auth.example/issuer/sign-up#top",
+            ),
+        ] {
+            assert_eq!(
+                application_page(home, "sign-up", canonical)
+                    .unwrap()
+                    .as_str(),
+                page
+            );
+        }
+        assert!(application_page("not a url", "sign-up", canonical).is_err());
+    }
 }

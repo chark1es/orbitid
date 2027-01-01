@@ -100,6 +100,7 @@ pub async fn try_test_state_with(overrides: EnvOverrides) -> Result<TestContext>
     }
     take!(port);
     take!(base_url);
+    take!(proxy_url);
     take!(trust_proxy);
     take!(database_url);
     take!(encryption_key);

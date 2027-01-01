@@ -173,18 +173,39 @@ async fn strategy_switch_is_refused_but_password_is_preparation_free() {
 }
 
 #[tokio::test]
-async fn email_link_sign_in_advances_the_origin_device() {
+async fn email_link_sign_in_preserves_a_long_invitation_and_advances_the_origin_device() {
     let h = harness().await;
     seed_user(&h, "user@example.com", "Sup3r-secret!").await;
     let sign_in = create_sign_in(&h, serde_json::json!({ "identifier": "user@example.com" })).await;
     let sign_in_id = sign_in["id"].as_str().unwrap().to_string();
-    h.client
+    let link = orbitid_identity::org_shared::invitation_url(h.state(), "inv");
+    let accept = format!("{link}&signed_in=1&redirect_url=http%3A%2F%2Flocalhost%3A3000%2F");
+    let accept = format!("{accept:x<2018}");
+    let mut form = url::Url::parse("http://localhost:3000/sign-in").unwrap();
+    form.query_pairs_mut().append_pair("redirect_url", &accept);
+    assert!(form.as_str().len() > 2048);
+    let prepared = h
+        .client
         .post(
             &format!("/v1/client/sign_ins/{sign_in_id}/prepare_first_factor"),
-            Some(serde_json::json!({ "strategy": "email_link" })),
+            Some(serde_json::json!({ "strategy": "email_link", "redirect_url": form.as_str() })),
             &[],
         )
         .await;
+    assert_eq!(prepared.status, StatusCode::OK, "{}", prepared.text());
+    let resent = h
+        .client
+        .post(
+            &format!("/v1/client/sign_ins/{sign_in_id}/prepare_first_factor"),
+            Some(serde_json::json!({ "redirect_url": form.as_str() })),
+            &[],
+        )
+        .await;
+    assert_eq!(resent.status, StatusCode::OK, "{}", resent.text());
+    assert_eq!(
+        resent.value()["response"]["first_factor_verification"]["strategy"],
+        "email_link"
+    );
     let link = orbitid_platform::mail::latest_link_for(&h.app.app_state(), "user@example.com")
         .expect("magic link");
     let token = url::Url::parse(&link)
@@ -198,13 +219,9 @@ async fn email_link_sign_in_advances_the_origin_device() {
         .get(&format!("/v1/verify?token={token}"), &[])
         .await;
     assert_eq!(verified.status, StatusCode::FOUND);
-    assert!(verified
-        .headers
-        .get("location")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .contains("__orbit_status=verified"));
+    let location = verified.headers["location"].to_str().unwrap();
+    assert!(location.starts_with(form.as_str()));
+    assert!(location.contains("__orbit_status=verified"));
 
     // The link advanced the owning sign-in server-side; the origin device sees
     // the completed session on its next client poll.
@@ -512,43 +529,58 @@ async fn totp_second_factor() {
 
 #[tokio::test]
 async fn trusted_device_skips_the_second_factor() {
-    let h = harness().await;
-    let user = seed_user(&h, "trusted@example.com", "Sup3r-secret!").await;
-    let secret = orbitid_identity::testing::enable_totp(h.state(), &user.user.id)
-        .await
-        .unwrap();
-    orbitid_identity::testing::enable_trusted_devices(h.state(), 30)
-        .await
-        .unwrap();
-    let sign_in = password_sign_in(&h, "trusted@example.com", "Sup3r-secret!").await;
-    let sign_in_id = sign_in["id"].as_str().unwrap().to_string();
-    let code = orbitid_credentials::totp_code_at(&secret, orbitid_core::http::now() / 1000)
-        .expect("totp code");
-    let attempted = h
-        .client
-        .post(
-            &format!("/v1/client/sign_ins/{sign_in_id}/attempt_second_factor"),
-            Some(serde_json::json!({
-                "strategy": "totp",
-                "code": code,
-                "trust_device": true,
-            })),
-            &[],
-        )
+    for base in [common::HTTP_CANONICAL, common::HTTPS_PROXY] {
+        let h = common::harness_with(orbitid_core::config::EnvOverrides {
+            base_url: Some(common::HTTP_CANONICAL.into()),
+            proxy_url: Some(common::HTTPS_PROXY.into()),
+            ..Default::default()
+        })
         .await;
-    assert_eq!(attempted.status, StatusCode::OK, "{}", attempted.text());
-    assert!(h
-        .client
-        .cookie_header()
-        .unwrap()
-        .contains("__orbit_trusted="));
+        let headers = common::browser_headers(base);
+        let credentials =
+            serde_json::json!({"identifier":"trusted@example.com","password":"Sup3r-secret!"});
+        let user = seed_user(&h, "trusted@example.com", "Sup3r-secret!").await;
+        let secret = orbitid_identity::testing::enable_totp(h.state(), &user.user.id)
+            .await
+            .unwrap();
+        orbitid_identity::testing::enable_trusted_devices(h.state(), 30)
+            .await
+            .unwrap();
+        let first = h
+            .client
+            .post("/v1/client/sign_ins", Some(credentials.clone()), &headers)
+            .await;
+        let sign_in = &first.value()["response"];
+        let sign_in_id = sign_in["id"].as_str().unwrap().to_string();
+        let code = orbitid_credentials::totp_code_at(&secret, orbitid_core::http::now() / 1000)
+            .expect("totp code");
+        let attempted = h
+            .client
+            .post(
+                &format!("/v1/client/sign_ins/{sign_in_id}/attempt_second_factor"),
+                Some(serde_json::json!({
+                    "strategy": "totp",
+                    "code": code,
+                    "trust_device": true,
+                })),
+                &headers,
+            )
+            .await;
+        assert_eq!(attempted.status, StatusCode::OK, "{}", attempted.text());
+        common::assert_auth_cookie(&attempted.headers, "__orbit_trusted", base, false);
 
-    let second = password_sign_in(&h, "trusted@example.com", "Sup3r-secret!").await;
-    assert_eq!(second["status"], "complete");
-    assert_eq!(
-        second["second_factor_verification"]["strategy"],
-        "trusted_device"
-    );
+        let second = h
+            .client
+            .post("/v1/client/sign_ins", Some(credentials), &headers)
+            .await;
+        common::assert_auth_cookie(&second.headers, "__orbit_trusted", base, false);
+        let second = &second.value()["response"];
+        assert_eq!(second["status"], "complete");
+        assert_eq!(
+            second["second_factor_verification"]["strategy"],
+            "trusted_device"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1010,5 +1042,54 @@ async fn concurrent_second_factor_attempts_mint_one_session() {
         .await
         .unwrap();
         assert_eq!(complete, 1, "round {round}");
+    }
+}
+
+#[tokio::test]
+async fn hosted_and_proxied_email_sign_ins_return_to_the_initiating_browser() {
+    for (canonical, proxy) in [
+        (common::HTTP_CANONICAL, common::PROXY),
+        (common::CANONICAL, common::PROXY),
+        (common::CANONICAL, common::SAME_ORIGIN_PROXY),
+    ] {
+        let h = common::harness_with(orbitid_core::config::EnvOverrides {
+            base_url: Some(canonical.into()),
+            proxy_url: Some(proxy.into()),
+            ..Default::default()
+        })
+        .await;
+        let email = "member@example.com";
+        seed_user(&h, email, "Sup3r-secret!").await;
+        for base in [canonical, proxy] {
+            let browser = h.other_browser();
+            let headers = common::browser_headers(base);
+            let created = browser
+                .post(
+                    "/v1/client/sign_ins",
+                    Some(serde_json::json!({"identifier":email})),
+                    &headers,
+                )
+                .await;
+            let id = created.value()["response"]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let prepared = browser.post(&format!("/v1/client/sign_ins/{id}/prepare_first_factor"),
+                Some(serde_json::json!({"strategy":"email_link","redirect_url":format!("{base}/sign-in")})), &headers).await;
+            assert_eq!(prepared.status, StatusCode::OK, "{}", prepared.text());
+            let link = orbitid_platform::mail::latest_link_for(h.state(), email).unwrap();
+            let path = link.strip_prefix(base).unwrap();
+            assert!(path.starts_with("/v1/verify?token="), "{link}");
+            let original = browser.cookie_header().unwrap();
+            let verified = browser.get(path, &[]).await;
+            assert_ne!(browser.cookie_header().unwrap(), original);
+            common::assert_auth_cookie(&verified.headers, "__client", base, false);
+            assert!(verified.headers["location"]
+                .to_str()
+                .unwrap()
+                .contains("__orbit_status=verified"));
+            let client = browser.get("/v1/client", &[]).await.value();
+            assert_eq!(client["response"]["sessions"].as_array().unwrap().len(), 1);
+        }
     }
 }

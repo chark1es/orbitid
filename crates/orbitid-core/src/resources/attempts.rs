@@ -27,6 +27,16 @@ pub struct SignInFactor {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SecondFactorVerificationJson {
+    #[serde(flatten)]
+    pub verification: VerificationJson,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email_address_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phone_number_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SignInUserData {
     pub first_name: Option<String>,
     pub last_name: Option<String>,
@@ -43,7 +53,7 @@ pub struct SignInJson {
     pub supported_first_factors: Option<Vec<SignInFactor>>,
     pub supported_second_factors: Option<Vec<SignInFactor>>,
     pub first_factor_verification: Option<VerificationJson>,
-    pub second_factor_verification: Option<VerificationJson>,
+    pub second_factor_verification: Option<SecondFactorVerificationJson>,
     pub identifier: Option<String>,
     pub user_data: Option<SignInUserData>,
     pub created_session_id: Option<String>,

@@ -3,8 +3,10 @@
 use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::now;
 use orbitid_core::models::SignUpRow;
+use orbitid_core::settings::types::SignUpMode;
+use orbitid_core::settings::InstanceSettings;
 use orbitid_core::state::AppState;
-use orbitid_identity::restrictions::{assert_identifiers_allowed, IdentifiersToCheck};
+use orbitid_identity::restrictions::{assert_identifiers_allowed_on, IdentifiersToCheck};
 use orbitid_identity::users::{find_email, normalize_email};
 
 use crate::state::SignUpFields;
@@ -58,6 +60,119 @@ pub async fn invitation_admits(
     .await?)
 }
 
+/// The address this sign-up's open invitation was sent to, unless an account has
+/// verified it already.
+pub(super) async fn invited_email(state: &AppState, row: &SignUpRow) -> Result<Option<String>> {
+    if row.invitation_id.is_none() && row.org_invitation_id.is_none() {
+        return Ok(None);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT i.email FROM ( \
+             SELECT email, status, expires_at FROM invitations WHERE id = $1 \
+             UNION ALL \
+             SELECT email, status, expires_at FROM organization_invitations WHERE id = $2 \
+         ) i WHERE i.status = 'pending' AND (i.expires_at IS NULL OR i.expires_at > $3) \
+         AND NOT EXISTS (SELECT 1 FROM email_addresses e WHERE e.email = i.email AND e.verified) \
+         LIMIT 1",
+    )
+    .bind(&row.invitation_id)
+    .bind(&row.org_invitation_id)
+    .bind(now())
+    .fetch_optional(&state.pool)
+    .await?)
+}
+
+async fn is_allowlisted(executor: impl sqlx::PgExecutor<'_>, email: &str) -> Result<bool> {
+    let patterns: Vec<String> = sqlx::query_scalar("SELECT identifier FROM allowlist_identifiers")
+        .fetch_all(executor)
+        .await?;
+    Ok(patterns
+        .iter()
+        .any(|pattern| matches_domain_pattern(email, pattern)))
+}
+
+/// The sign-up mode and the allowlist, which an invitation lifts.
+fn assert_open_to_everyone(settings: &InstanceSettings, allowlisted: bool) -> Result<()> {
+    let (code, message) = if settings.restrictions.allowlist_enabled && !allowlisted {
+        (
+            error_codes::SIGN_UP_RESTRICTED,
+            "Sign-ups are restricted to allowlisted identifiers",
+        )
+    } else if settings.sign_up.mode == SignUpMode::Waitlist {
+        (
+            error_codes::WAITLIST_MODE,
+            "Sign-ups are currently limited to the waitlist",
+        )
+    } else if settings.sign_up.mode == SignUpMode::Restricted && !allowlisted {
+        (
+            error_codes::SIGN_UP_RESTRICTED,
+            "Sign-ups are restricted on this instance",
+        )
+    } else {
+        return Ok(());
+    };
+    Err(OrbitError::unprocessable(code, message)
+        .with_meta(serde_json::json!({ "param_name": "email_address" })))
+}
+
+/// The instance's rules on who may sign up: the blocklist for everyone, the
+/// sign-up mode and the allowlist unless `invited`. They are checked when a
+/// sign-up names its identifiers, and again when it creates the account: that is
+/// the check nothing gets around, and until then an invitation can be revoked.
+pub(super) async fn assert_may_sign_up_on(
+    conn: &mut sqlx::PgConnection,
+    state: &AppState,
+    email: Option<&str>,
+    phone: Option<&str>,
+    invited: bool,
+) -> Result<()> {
+    let settings = state.settings.get();
+    let email = email.map(normalize_email);
+    let refused = |message: &str| {
+        OrbitError::unprocessable(error_codes::IDENTIFIER_NOT_ALLOWED, message)
+            .with_meta(serde_json::json!({ "param_name": "email_address" }))
+    };
+    if let Some(email) = &email {
+        let local = email.split('@').next().unwrap_or_default();
+        if settings.restrictions.block_email_subaddresses && local.contains('+') {
+            return Err(refused("Email subaddresses are not allowed"));
+        }
+        let blocked: Vec<String> =
+            sqlx::query_scalar("SELECT identifier FROM blocklist_identifiers")
+                .fetch_all(&mut *conn)
+                .await?;
+        if blocked
+            .iter()
+            .any(|pattern| matches_domain_pattern(email, pattern))
+        {
+            return Err(refused("This identifier is not allowed"));
+        }
+    }
+    if !invited {
+        match &email {
+            Some(email) => {
+                let allowlisted = is_allowlisted(&mut *conn, email).await?;
+                assert_open_to_everyone(&settings, allowlisted)?;
+            }
+            // Nothing that could be on a list. A phone number is looked up below.
+            None if phone.is_none() => assert_open_to_everyone(&settings, false)?,
+            None => {}
+        }
+    }
+    assert_identifiers_allowed_on(
+        conn,
+        state,
+        &IdentifiersToCheck {
+            emails: email.into_iter().collect(),
+            phones: phone.map(str::to_string).into_iter().collect(),
+            invited,
+        },
+        false,
+    )
+    .await?;
+    Ok(())
+}
+
 /// Rejects identifiers already claimed or blocked by instance restrictions.
 pub async fn assert_sign_up_identifiers(
     state: &AppState,
@@ -102,72 +217,14 @@ pub async fn assert_sign_up_identifiers(
             )
             .with_meta(serde_json::json!({ "param_name": "email_address" })));
         }
-        if settings.restrictions.block_email_subaddresses {
-            let local = email.split('@').next().unwrap_or_default();
-            if local.contains('+') {
-                return Err(OrbitError::unprocessable(
-                    error_codes::IDENTIFIER_NOT_ALLOWED,
-                    "Email subaddresses are not allowed",
-                )
-                .with_meta(serde_json::json!({ "param_name": "email_address" })));
-            }
-        }
-        let blocked: Vec<String> =
-            sqlx::query_scalar("SELECT identifier FROM blocklist_identifiers")
-                .fetch_all(&state.pool)
-                .await?;
-        if blocked
-            .iter()
-            .any(|pattern| matches_domain_pattern(email, pattern))
-        {
-            return Err(OrbitError::unprocessable(
-                error_codes::IDENTIFIER_NOT_ALLOWED,
-                "This identifier is not allowed",
-            )
-            .with_meta(serde_json::json!({ "param_name": "email_address" })));
-        }
-        let allowlisted: Vec<String> =
-            sqlx::query_scalar("SELECT identifier FROM allowlist_identifiers")
-                .fetch_all(&state.pool)
-                .await?;
-        let allowlisted = allowlisted
-            .iter()
-            .any(|pattern| matches_domain_pattern(email, pattern));
-        if !opts.invited {
-            if settings.restrictions.allowlist_enabled && !allowlisted {
-                return Err(OrbitError::unprocessable(
-                    error_codes::SIGN_UP_RESTRICTED,
-                    "Sign-ups are restricted to allowlisted identifiers",
-                )
-                .with_meta(serde_json::json!({ "param_name": "email_address" })));
-            }
-            if settings.sign_up.mode == orbitid_core::settings::types::SignUpMode::Waitlist {
-                return Err(OrbitError::unprocessable(
-                    error_codes::WAITLIST_MODE,
-                    "Sign-ups are currently limited to the waitlist",
-                )
-                .with_meta(serde_json::json!({ "param_name": "email_address" })));
-            }
-            if settings.sign_up.mode == orbitid_core::settings::types::SignUpMode::Restricted
-                && !allowlisted
-            {
-                return Err(OrbitError::unprocessable(
-                    error_codes::SIGN_UP_RESTRICTED,
-                    "Sign-ups are restricted on this instance",
-                )
-                .with_meta(serde_json::json!({ "param_name": "email_address" })));
-            }
-        }
     }
-    assert_identifiers_allowed(
+    let mut conn = state.pool.acquire().await?;
+    assert_may_sign_up_on(
+        &mut conn,
         state,
-        &IdentifiersToCheck {
-            emails: email.into_iter().collect(),
-            phones: fields.phone_number.clone().into_iter().collect(),
-            invited: opts.invited,
-        },
-        false,
+        email.as_deref(),
+        fields.phone_number.as_deref(),
+        opts.invited,
     )
-    .await?;
-    Ok(())
+    .await
 }

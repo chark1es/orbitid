@@ -213,6 +213,25 @@ fn verify_scrypt(digest: &str, password: &str) -> bool {
     ))
 }
 
+/// Refuses to keep a temporary password (`users.password_reset_required`): whoever
+/// set it still knows it. Every route that replaces such a password checks this.
+pub async fn assert_not_current_password(
+    password_hash: Option<&str>,
+    password: &str,
+) -> Result<()> {
+    let Some(hash) = password_hash else {
+        return Ok(());
+    };
+    if !verify_password(hash, password).await {
+        return Ok(());
+    }
+    Err(OrbitError::unprocessable(
+        error_codes::FORM_PASSWORD_UNCHANGED,
+        "Choose a password that is different from your current one.",
+    )
+    .with_meta(serde_json::json!({ "param_name": "password" })))
+}
+
 /// Verifies a stored digest of any supported format. Never panics and never
 /// spends more than the parser-approved work factor.
 pub async fn verify_password(password_hash: &str, password: &str) -> bool {

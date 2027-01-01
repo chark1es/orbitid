@@ -77,6 +77,47 @@ pub async fn create(
         Some(&client_ip(&state, &headers)),
     )
     .await?;
+    // Refused before anything is stored or an earlier attempt is given up.
+    let oauth = body
+        .strategy
+        .as_deref()
+        .filter(|strategy| strategy.starts_with("oauth_"));
+    if let Some(strategy) = oauth {
+        let provider = orbitid_federation::provider_key_from_strategy(strategy);
+        if !orbitid_federation::is_provider_enabled(&state, provider) {
+            return Err(OrbitError::bad_request(
+                error_codes::OAUTH_PROVIDER_NOT_ENABLED,
+                format!("Social provider \"{provider}\" is not enabled"),
+            )
+            .with_meta(serde_json::json!({ "param_name": "strategy" })));
+        }
+    }
+    // Resolve the callback's sign-in before replacing any existing sign-up.
+    let transfer = if body.transfer == Some(true)
+        && oauth.is_none()
+        && body.strategy.as_deref() != Some("anonymous")
+    {
+        let expected = body.transfer_sign_in_id.as_deref();
+        let sign_in = latest_transferable_sign_in(&state, &client.id)
+            .await?
+            .filter(|row| {
+                row.status == "needs_first_factor"
+                    && row.abandon_at > orbitid_core::http::now()
+                    && expected.is_none_or(|id| id == row.id)
+            });
+        let profile = sign_in
+            .as_ref()
+            .and_then(|sign_in| read_transfer_profile(&state, sign_in));
+        let (Some(sign_in), Some(profile)) = (sign_in, profile) else {
+            return Err(OrbitError::bad_request(
+                error_codes::CLIENT_STATE_INVALID,
+                "There is no transferable sign-in to continue",
+            ));
+        };
+        Some((sign_in, profile))
+    } else {
+        None
+    };
     abandon_previous(&state, &client.id).await?;
     let redirect_url = validate_redirect_url(&state, body.redirect_url.as_deref(), "redirect_url")?;
     let action_complete = validate_redirect_url(
@@ -186,7 +227,8 @@ pub async fn create(
         invitation_email = Some(normalize_email(&grant.email));
     }
 
-    if let Some(strategy) = body.strategy.as_deref().filter(|s| s.starts_with("oauth_")) {
+    if let Some(strategy) = oauth {
+        let provider = orbitid_federation::provider_key_from_strategy(strategy).to_string();
         validate_legal(&state, body.legal_accepted)?;
         let update = update_from_create(&body);
         let mut fields = apply_body_fields(&state, &SignUpFields::default(), &update).await?;
@@ -202,20 +244,15 @@ pub async fn create(
             },
         )
         .await?;
-        let provider = orbitid_federation::provider_key_from_strategy(strategy).to_string();
-        if !orbitid_federation::is_provider_enabled(&state, &provider) {
-            return Err(OrbitError::bad_request(
-                error_codes::OAUTH_PROVIDER_NOT_ENABLED,
-                format!("Social provider \"{provider}\" is not enabled"),
-            )
-            .with_meta(serde_json::json!({ "param_name": "strategy" })));
-        }
         let home = state.settings.get().application.home_url.clone();
+        let auth_base =
+            orbitid_core::http::AuthBase::for_request(&state, &headers, redirect_url.as_deref());
         let (nonce, browser_hash) = orbitid_federation::bind_browser();
         let authorization = orbitid_federation::create_oauth_authorization(
             &state,
             &provider,
             orbitid_federation::oauth::OAuthFlow {
+                auth_base,
                 client_id: client.id.clone(),
                 kind: "sign_up".into(),
                 owner_id: Some(row.id.clone()),
@@ -228,7 +265,9 @@ pub async fn create(
             browser_hash,
         )
         .await?;
-        cookies.push(crate::util::oauth_browser_cookie(&state, &headers, &nonce));
+        cookies.push(crate::util::oauth_browser_cookie(
+            &state, &headers, &nonce, auth_base,
+        ));
         row = save_sign_up(
             &state,
             &row,
@@ -248,22 +287,19 @@ pub async fn create(
         .await?;
         return respond(&state, &client, azp.as_deref(), &row, cookies).await;
     }
-    if body.transfer == Some(true) {
-        let sign_in = latest_transferable_sign_in(&state, &client.id).await?;
-        let profile = sign_in
-            .as_ref()
-            .and_then(|sign_in| read_transfer_profile(&state, sign_in));
-        let (Some(sign_in), Some(profile)) = (sign_in, profile) else {
-            return Err(OrbitError::bad_request(
-                error_codes::CLIENT_STATE_INVALID,
-                "There is no transferable sign-in to continue",
-            ));
-        };
+    if let Some((sign_in, profile)) = transfer {
+        // What the form already has is kept. The address is the provider's, which
+        // vouches for it; only without one does the typed address count.
+        let mut update = update_from_create(&body);
+        if profile.email.is_some() {
+            update.email_address = None;
+        }
+        let fields = apply_body_fields(&state, &SignUpFields::default(), &update).await?;
         row = save_sign_up(
             &state,
             &row,
             SignUpPatch {
-                fields: Some(SignUpFields::default()),
+                fields: Some(fields),
                 ..Default::default()
             },
         )
@@ -285,16 +321,23 @@ pub async fn create(
             updated
         };
         let fields = as_sign_up_fields(&updated);
-        assert_sign_up_identifiers(
-            &state,
-            &fields,
-            &SignUpIdentifierOptions {
-                invited: invitation_admits(&state.pool, &updated, fields.email_address.as_deref())
+        // A provider may share no address; the sign-up then asks for one.
+        if fields.email_address.is_some() || fields.phone_number.is_some() {
+            assert_sign_up_identifiers(
+                &state,
+                &fields,
+                &SignUpIdentifierOptions {
+                    invited: invitation_admits(
+                        &state.pool,
+                        &updated,
+                        fields.email_address.as_deref(),
+                    )
                     .await?,
-                ..Default::default()
-            },
-        )
-        .await?;
+                    ..Default::default()
+                },
+            )
+            .await?;
+        }
         clear_transfer_profile(&state, &sign_in).await?;
         let completed = maybe_complete_sign_up(
             &state,

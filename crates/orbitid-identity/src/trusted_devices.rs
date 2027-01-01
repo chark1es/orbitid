@@ -8,7 +8,7 @@
 use axum::http::HeaderMap;
 use orbitid_core::error::Result;
 use orbitid_core::http::cookies::{clear_cookie, get_cookie, set_cookie, CookieOptions, SameSite};
-use orbitid_core::http::{now, request_is_secure};
+use orbitid_core::http::now;
 use orbitid_core::ids::{id_prefix, new_id};
 use orbitid_core::keys::cookies;
 use orbitid_core::models::TrustedDeviceRow;
@@ -73,23 +73,25 @@ pub fn set_trusted_device_cookie(
     token: &str,
     expires_at: i64,
 ) {
+    let value = trusted_device_cookie(token, expires_at, state.secure_auth_cookies(headers));
+    orbitid_core::http::cookies::append_cookie(headers, value);
+}
+
+fn trusted_device_cookie(token: &str, expires_at: i64, secure: bool) -> String {
     let max_age = ((expires_at - now()) / 1000).max(1);
     let options = CookieOptions {
         path: "/".into(),
         http_only: true,
-        secure: request_is_secure(headers, &state.env.base_url, state.env.trust_proxy),
+        secure,
         same_site: SameSite::Lax,
         max_age: Some(max_age),
         domain: None,
     };
-    orbitid_core::http::cookies::append_cookie(
-        headers,
-        set_cookie(cookies::TRUSTED_DEVICE, token, &options),
-    );
+    set_cookie(cookies::TRUSTED_DEVICE, token, &options)
 }
 
 pub fn clear_trusted_device_cookie(headers: &mut HeaderMap, state: &AppState) {
-    let secure = request_is_secure(headers, &state.env.base_url, state.env.trust_proxy);
+    let secure = state.secure_auth_cookies(headers);
     orbitid_core::http::cookies::append_cookie(
         headers,
         clear_cookie(cookies::TRUSTED_DEVICE, "/", secure),
@@ -121,15 +123,14 @@ impl std::fmt::Debug for TrustedDeviceCookie {
     }
 }
 
-pub fn apply_trusted_device_cookie(
-    headers: &mut HeaderMap,
-    state: &AppState,
-    result: &TrustedDeviceCookie,
-) {
-    if let (Some(token), Some(expires_at)) = (&result.token, result.expires_at) {
-        set_trusted_device_cookie(headers, state, token, expires_at);
-    } else if result.clear {
-        clear_trusted_device_cookie(headers, state);
+impl TrustedDeviceCookie {
+    pub fn header(&self, secure: bool) -> Option<String> {
+        if let (Some(token), Some(expires_at)) = (&self.token, self.expires_at) {
+            Some(trusted_device_cookie(token, expires_at, secure))
+        } else {
+            self.clear
+                .then(|| clear_cookie(cookies::TRUSTED_DEVICE, "/", secure))
+        }
     }
 }
 

@@ -157,6 +157,8 @@ const baseStrings = {
     unknown_error: "Something went wrong. Please try again.",
     // delivery
     email_delivery_failed: "We couldn't send the email. Please try again.",
+    attempt_superseded: "This attempt has expired or been replaced. Please start again.",
+    link_superseded: "This link has expired because the original attempt ended. Use the latest email or start again.",
     link_different_browser: "Open the link in the browser where you started signing in, or ask for an email code instead.",
 
     // identifiers / credentials

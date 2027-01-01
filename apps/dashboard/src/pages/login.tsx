@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseSearch } from "../lib/search";
 import { useNavigate } from "@tanstack/react-router";
+import { verifiedAttemptSession } from "@orbitid/shared";
+import { resolveRedirectUrl } from "@orbitid/react";
 import { AppIcon, Button } from "@orbitid/ui";
 import { RefreshCw, Sun } from "lucide-react";
+import { accountApiUrl } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { usePageLocation } from "../lib/page-location";
 import { errorMessage } from "../lib/errors";
@@ -19,6 +22,8 @@ export default function LoginPage({ initialForm = "sign-in" }: { initialForm?: A
   const { authenticated, checking, status, statusError, refresh, openConsole } = useAuth();
   const navigate = useNavigate();
   const { location, isCurrent } = usePageLocation();
+  const [failedCallback, setFailedCallback] = useState<string>();
+  const callbackFailed = failedCallback === location.searchStr;
   const [retrying, setRetrying] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const [form, setForm] = useState<AccountForm>(initialForm);
@@ -50,11 +55,41 @@ export default function LoginPage({ initialForm = "sign-in" }: { initialForm?: A
     setForm("sign-in");
     if (authenticated || !isCurrent()) return;
     const params = new URLSearchParams(location.searchStr);
-    const handedOver = ["transfer", "identifier", "__orbit_ticket"].filter((name) => params.has(name));
-    if (handedOver.length === 0) return;
-    for (const name of handedOver) params.delete(name);
-    void navigate({ to: "/login", search: parseSearch(params.toString()), hash: true, replace: true, state: true });
-  }, [view, authenticated, location, isCurrent, navigate]);
+    const callback = params.get("__orbit_status");
+    const cleanup = () => {
+      const handedOver = [
+        "transfer", "identifier", "__orbit_ticket", "form", "invitation", "__orbit_status", "__orbit_attempt",
+        "__orbit_error", "__orbit_error_message", "__orbit_session",
+      ];
+      if (callback || params.has("__orbit_attempt") || params.has("__orbit_session")) handedOver.push("redirect_url");
+      if (!handedOver.some((name) => params.has(name))) return;
+      for (const name of handedOver) params.delete(name);
+      void navigate({ to: "/login", search: parseSearch(params.toString()), hash: true, replace: true, state: true });
+    };
+    // A verification link can finish the sign-up before the dashboard loads, so the SDK form never mounts.
+    const href = resolveRedirectUrl({ redirectUrl: params.get("redirect_url") });
+    if (
+      view !== "account" || initialForm !== "sign-up" || !params.get("__orbit_ticket") ||
+      params.has("__orbit_error") || !href
+    ) return cleanup();
+    const follow = () => void navigate({ href, replace: true, reloadDocument: true });
+    // A session-bound callback belongs to the pending enrollment form, never a signed-in account.
+    if (callback === "complete") return params.has("__orbit_session") ? cleanup() : follow();
+    const id = params.get("__orbit_attempt");
+    if (callback !== "verified" || !id) return cleanup();
+    if (callbackFailed) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    verifiedAttemptSession(accountApiUrl(), "sign_up", id, signal).then(
+      (session) => {
+        if (signal.aborted || !isCurrent()) return;
+        if (session?.status === "active" && session.user?.id === status?.user?.id) follow();
+        else cleanup();
+      },
+      () => { if (!signal.aborted && isCurrent()) setFailedCallback(location.searchStr); },
+    );
+    return () => controller.abort();
+  }, [view, authenticated, initialForm, location, isCurrent, navigate, status?.user?.id, callbackFailed]);
 
   const retry = useCallback(async () => {
     setRetrying(true);
@@ -146,6 +181,12 @@ export default function LoginPage({ initialForm = "sign-in" }: { initialForm?: A
           {statusErrorNotice}
           {view === "setup" ? <OwnerSetup onDone={enter} /> : null}
           {view === "account" && status?.user ? <SignedInAccount account={status.user} unclaimed={unclaimed} onOpened={enter} /> : null}
+          {view === "account" && callbackFailed ? (
+            <div className="mt-5 space-y-2">
+              <FormError id="callback-error" title="Could not check your invitation" message="Try again to continue." />
+              <Button variant="outline" size="sm" onClick={() => setFailedCallback(undefined)}>Try again</Button>
+            </div>
+          ) : null}
           {view === "account" ? openErrorNotice : null}
         </section>
 

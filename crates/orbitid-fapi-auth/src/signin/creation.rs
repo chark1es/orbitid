@@ -4,7 +4,7 @@
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use orbitid_core::error::{error_codes, OrbitError, Result};
-use orbitid_core::http::OrbitJson;
+use orbitid_core::http::{AuthBase, OrbitJson};
 use orbitid_core::ids::{id_prefix, new_id};
 use orbitid_core::state::AppState;
 use orbitid_identity::client_auth::client_azp;
@@ -82,6 +82,7 @@ pub async fn create(
     }
     abandon_previous(&state, &client.id).await?;
     let redirect_url = validate_redirect_url(&state, body.redirect_url.as_deref(), "redirect_url")?;
+    let auth_base = AuthBase::for_request(&state, &headers, redirect_url.as_deref());
     let action_complete = validate_redirect_url(
         &state,
         body.action_complete_redirect_url.as_deref(),
@@ -128,6 +129,7 @@ pub async fn create(
             &state,
             &provider,
             orbitid_federation::oauth::OAuthFlow {
+                auth_base,
                 client_id: client.id.clone(),
                 kind: "sign_in".into(),
                 owner_id: Some(row.id.clone()),
@@ -140,7 +142,9 @@ pub async fn create(
             browser_hash,
         )
         .await?;
-        cookies.push(crate::util::oauth_browser_cookie(&state, &headers, &nonce));
+        cookies.push(crate::util::oauth_browser_cookie(
+            &state, &headers, &nonce, auth_base,
+        ));
         let mut next = state_json;
         next.first = Some(crate::state::FactorState {
             strategy: strategy.to_string(),
@@ -218,7 +222,15 @@ pub async fn create(
         )
         .await?;
         row = reload(&state, &id).await?;
-        start_enterprise(&state, &row, &connection.id, identifier, &state_json).await?;
+        start_enterprise(
+            &state,
+            auth_base,
+            &row,
+            &connection.id,
+            identifier,
+            &state_json,
+        )
+        .await?;
         row = reload(&state, &id).await?;
         return respond_sign_in(&state, &client, azp.as_deref(), &row, cookies).await;
     }
@@ -282,7 +294,15 @@ pub async fn create(
             )
             .await?;
             row = reload(&state, &id).await?;
-            start_enterprise(&state, &row, &connection.id, &identifier, &state_json).await?;
+            start_enterprise(
+                &state,
+                auth_base,
+                &row,
+                &connection.id,
+                &identifier,
+                &state_json,
+            )
+            .await?;
             row = reload(&state, &id).await?;
             return respond_sign_in(&state, &client, azp.as_deref(), &row, cookies).await;
         }
@@ -354,7 +374,15 @@ pub async fn create(
         if let Some(connection) =
             enterprise_connection_for_email(&state, &normalize_email(&identifier)).await?
         {
-            start_enterprise(&state, &row, &connection.id, &identifier, &state_json).await?;
+            start_enterprise(
+                &state,
+                auth_base,
+                &row,
+                &connection.id,
+                &identifier,
+                &state_json,
+            )
+            .await?;
             row = reload(&state, &id).await?;
             return respond_sign_in(&state, &client, azp.as_deref(), &row, cookies).await;
         }

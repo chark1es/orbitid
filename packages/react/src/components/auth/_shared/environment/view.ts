@@ -138,6 +138,7 @@ export function normalizeEnvironment(
     },
     singleSessionMode: Boolean(env.auth_config?.single_session_mode),
     secondFactors: env.auth_config?.second_factors ?? [],
+    verificationCodeLength: env.auth_config?.verification_code_length ?? 6,
     trustedDevices: {
       enabled: Boolean(env.auth_config?.trusted_devices?.enabled),
       days: Number(env.auth_config?.trusted_devices?.days ?? 30),

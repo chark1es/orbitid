@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { SignIn } from "../index";
-import { authEnvironment, authUser, enterOtp, makeSignIn, renderAuth, setupAuth, SESSION_ID } from "./fake-auth";
+import { authEnvironment, authUser, coldLoad, enterOtp, makeSignIn, renderAuth, setupAuth, SESSION_ID } from "./fake-auth";
 import { fakeSession } from "../../../__tests__/helpers";
 
 function renderSignIn(
@@ -62,6 +62,21 @@ describe("SignIn", () => {
     const sentence = action.closest("p");
     expect(sentence?.className).toContain("text-sm");
     expect(action.className).toContain("text-sm");
+  });
+
+  it("does not prepare another sign-in's second factor or follow a superseded link", async () => {
+    const harness = setupAuth();
+    const signIn = makeSignIn(harness.instance);
+    Object.assign(signIn, { status: "needs_second_factor", supportedSecondFactors: [{ strategy: "email_code" }] });
+    coldLoad(harness, "/sign-in?__orbit_attempt=sia_old&__orbit_status=verified&redirect_url=%2Fold", { signIn });
+    try {
+      renderSignIn(harness);
+      expect(await screen.findByText(/link has expired/i)).toBeTruthy();
+      expect(signIn.prepareSecondFactor).not.toHaveBeenCalled();
+      expect(harness.instance.navigations).toEqual([]);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("tells the visitor when a magic link was opened in the wrong browser", async () => {
@@ -161,6 +176,7 @@ describe("SignIn", () => {
     await waitFor(() => expect(user.verifyTOTP).toHaveBeenCalledWith({ code: "123456" }));
     expect(await screen.findAllByTestId("setup-two-factor-code")).toHaveLength(10);
 
+    harness.instance.session!.status = "active";
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(harness.instance.setActiveCalls).toHaveLength(1));
     const activated = harness.instance.setActiveCalls[0]?.session;
@@ -183,7 +199,7 @@ describe("SignIn", () => {
 
     await waitFor(() => expect(harness.instance.setActiveCalls.length).toBe(1));
     const paths = harness.instance.navigations.map((entry) => entry.to);
-    expect(paths).toContain("/sign-in/factor-one");
+    expect(paths).toContain("/sign-in/factor-one?__orbit_attempt=sia_1");
     expect(paths.at(-1)).toBe("/dashboard");
     expect(paths).not.toContain("/sign-in/success");
   });

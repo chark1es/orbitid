@@ -11,7 +11,7 @@ use orbitid_identity::users::{
 };
 
 use crate::state::SignUpFields;
-use crate::util::{bounded, nullable_bounded, Reply};
+use crate::util::{bounded, bounded_completion_redirect, nullable_bounded, Reply};
 
 #[derive(Default, serde::Deserialize)]
 pub struct CreateBody {
@@ -27,6 +27,7 @@ pub struct CreateBody {
     pub action_complete_redirect_url: Option<String>,
     pub ticket: Option<String>,
     pub transfer: Option<bool>,
+    pub transfer_sign_in_id: Option<String>,
     pub unsafe_metadata: Option<serde_json::Value>,
     pub legal_accepted: Option<bool>,
     pub captcha_token: Option<String>,
@@ -50,6 +51,7 @@ impl std::fmt::Debug for CreateBody {
             )
             .field("ticket", &self.ticket)
             .field("transfer", &self.transfer)
+            .field("transfer_sign_in_id", &self.transfer_sign_in_id)
             .field("unsafe_metadata", &self.unsafe_metadata)
             .field("legal_accepted", &self.legal_accepted)
             .field("captcha_token", &"<redacted>")
@@ -68,12 +70,10 @@ impl CreateBody {
         body.password = bounded(body.password, 256, "password")?;
         body.strategy = bounded(body.strategy, 64, "strategy")?;
         body.redirect_url = bounded(body.redirect_url, 2048, "redirect_url")?;
-        body.action_complete_redirect_url = bounded(
-            body.action_complete_redirect_url,
-            2048,
-            "action_complete_redirect_url",
-        )?;
+        body.action_complete_redirect_url =
+            bounded_completion_redirect(body.action_complete_redirect_url)?;
         body.ticket = bounded(body.ticket, 512, "ticket")?;
+        body.transfer_sign_in_id = bounded(body.transfer_sign_in_id, 256, "transfer_sign_in_id")?;
         body.captcha_token = bounded(body.captcha_token, 4096, "captcha_token")?;
         if let Some(value) = &body.external_id {
             nullable_bounded(Some(value.clone()), 256, "external_id")?;

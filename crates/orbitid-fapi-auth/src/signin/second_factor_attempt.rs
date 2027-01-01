@@ -220,14 +220,12 @@ pub async fn attempt(
         .with_meta(serde_json::json!({ "param_name": "code" })));
     }
     reset_failed_attempts_on(&mut tx, &user.id).await?;
-    let mut next = current.clone();
-    let mut second = next
+    let mut next = current;
+    let second = next
         .second
-        .clone()
-        .unwrap_or_else(|| FactorState::new(&strategy));
-    second.strategy = strategy.clone();
-    second.status = Some("verified".into());
-    next.second = Some(second);
+        .filter(|prepared| prepared.strategy == strategy)
+        .unwrap_or_else(|| FactorState::new(strategy));
+    next.second = Some(second.status("verified"));
     let saved = save_sign_in_state_on(&mut tx, &row, &next).await?;
     let complete_options = CompleteOptions {
         second_factor: true,
@@ -264,6 +262,7 @@ pub async fn attempt(
     );
     if let Some((device, token)) = trusted_device {
         apply_trusted_device(
+            &headers,
             &state,
             &mut cookies,
             &TrustedDeviceCookie {

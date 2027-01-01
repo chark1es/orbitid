@@ -1,12 +1,13 @@
-import { useEffect } from "react";
 import { AuthAppearanceScope } from "../_shared/appearance";
+import { ActivationRetry } from "../_shared/use-activation";
 import { AuthCard } from "../_shared/auth-card";
 import { useAuthRuntime } from "../_shared/w6";
 import type { TranslateFn } from "../_shared/w6";
 import { pickSignIn } from "../_shared/api";
 import type { SignInProps, SignInResource } from "../_shared/types";
-import { useStep } from "../_shared/use-step";
-import { AuthLoadingScreen } from "../_shared/loading";
+import { clearEnrollment, useEnrollmentStep, useStep } from "../_shared/use-step";
+import { callbackStatus, param } from "../_shared/callback";
+import { AfterLoad } from "../_shared/loading";
 import { resetPasswordSubtitleKey, SIGN_IN_STEPS, signInSlug, signInStepFromStatus, useSignInFlow, type SignInStep } from "./flow";
 import { TwoFactorSetup } from "../setup-two-factor";
 import {
@@ -27,32 +28,36 @@ import {
 } from "./steps";
 
 /** Where to go afterwards, for example back to the invitation being accepted. */
-const KEPT_PARAMS = ["redirect_url"];
+const KEPT_PARAMS = ["redirect_url", "__orbit_attempt"];
 
-function SignInInner(props: SignInProps) {
+function SignInInner({ resume, finished, ...props }: SignInProps & { resume: boolean; finished: boolean }) {
   const runtime = useAuthRuntime();
   const { t, environment } = runtime;
-  const initialStep = signInStepFromStatus(pickSignIn(runtime.orbit, null));
-  const { step, setStep } = useStep<SignInStep>({
+  const initialStep = finished ? "success" : resume ? signInStepFromStatus(pickSignIn(runtime.orbit, null)) : "start";
+  const route = useStep<SignInStep>({
     routing: props.routing ?? "path",
     path: props.path ?? "/sign-in",
     steps: SIGN_IN_STEPS,
     initialStep,
+    callbackStep: param("__orbit_error")
+      ? "start"
+      : callbackStatus() && initialStep !== "start"
+        ? initialStep
+        : null,
     slugFor: signInSlug,
     keepParams: KEPT_PARAMS,
   });
-  const flow = useSignInFlow(props, step, setStep);
-  const pendingSession = runtime.session?.status === "pending";
+  // The chooser also opens before identification. A loaded SDK alone cannot tell us whose attempt it holds.
+  const resumeStep = route.step === "choose-strategy"
+    ? resume && Boolean(route.transitionAttemptId || param("__orbit_attempt"))
+    : resume || (route.step !== "start" && route.step !== "success");
+  const flow = useSignInFlow(props, route, resumeStep);
+  const { step, sessionId } = useEnrollmentStep(route, flow.pendingSessionId);
 
-  // A pending session can only enrol a second factor, whether sign-in just created it or the page reloaded.
-  useEffect(() => {
-    if (runtime.loaded && pendingSession && !flow.setupCompleted && step !== "setup-mfa") {
-      setStep("setup-mfa");
-    }
-  }, [runtime.loaded, pendingSession, flow.setupCompleted, step, setStep]);
-
-  if (!runtime.loaded) return <AuthLoadingScreen />;
-
+  if (flow.retryActivation) {
+    return <ActivationRetry error={flow.error} busy={flow.busy} retry={flow.retryActivation} />;
+  }
+  if (step === "setup-mfa" && flow.setupCompleted) return null;
   const copy = stepCopy(step, t, environment.app.name, flow.signIn);
 
   return (
@@ -73,8 +78,12 @@ function SignInInner(props: SignInProps) {
         {step === "sso-callback" ? <SsoCallbackStep flow={flow} props={props} /> : null}
         {step === "setup-mfa" ? (
           <TwoFactorSetup
-            sessionId={flow.pendingSessionId ?? runtime.session?.id ?? null}
-            onComplete={flow.completeSetup}
+            key={sessionId}
+            sessionId={sessionId ?? null}
+            onComplete={() => {
+              clearEnrollment(sessionId);
+              flow.completeSetup();
+            }}
           />
         ) : null}
         {step === "success" ? <SuccessStep flow={flow} props={props} /> : null}
@@ -147,7 +156,9 @@ function stepCopy(
 export function SignIn(props: SignInProps) {
   return (
     <AuthAppearanceScope appearance={props.appearance}>
-      <SignInInner {...props} />
+      <AfterLoad form="sign_in" routing={props.routing} path={props.path ?? "/sign-in"} keepParams={KEPT_PARAMS}>
+        {(resume, finished) => <SignInInner {...props} resume={resume} finished={finished} />}
+      </AfterLoad>
     </AuthAppearanceScope>
   );
 }

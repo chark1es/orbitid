@@ -84,7 +84,7 @@ pub async fn end_session_on(
     Ok(Some(updated))
 }
 
-/// Updates activity and the active organization on a caller-owned connection.
+/// Selects the session and updates its activity and active organization together.
 ///
 /// The user-activity column is deliberately **not** written here: `touch` runs
 /// on every token refresh for every browser, and taking the user row would put
@@ -93,10 +93,25 @@ pub async fn end_session_on(
 /// the write holds no session lock and cannot participate in a cycle.
 pub async fn touch_session_on(
     conn: &mut sqlx::PgConnection,
-    _state: &AppState,
+    state: &AppState,
     row: &SessionRow,
     options: TouchSessionOptions,
 ) -> Result<SessionRow> {
+    // Lock the client before the session (rank 2 → 7). The session checked by
+    // the HTTP guard may have expired or been revoked while we waited.
+    crate::locks::lock_client_on(conn, &row.client_id).await?;
+    let row = sqlx::query_as::<_, SessionRow>(
+        "SELECT * FROM sessions WHERE id = $1 AND client_id = $2 \
+         AND status IN ('active', 'pending') FOR UPDATE",
+    )
+    .bind(&row.id)
+    .bind(&row.client_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .filter(|session| !crate::sessions::is_session_expired(state, session))
+    .ok_or_else(|| {
+        OrbitError::unauthorized(error_codes::AUTHENTICATION_INVALID, "Session ended")
+    })?;
     let now_ms = now();
     let mut organization_id = row.last_active_organization_id.clone();
     if let Some(requested) = &options.organization_id {
@@ -133,7 +148,16 @@ pub async fn touch_session_on(
     .bind(&row.id)
     .execute(&mut *conn)
     .await?;
-    let mut updated = row.clone();
+    sqlx::query(
+        "UPDATE clients SET last_active_session_id = $1, updated_at = $2 \
+         WHERE id = $3 AND last_active_session_id IS DISTINCT FROM $1",
+    )
+    .bind(&row.id)
+    .bind(now_ms)
+    .bind(&row.client_id)
+    .execute(&mut *conn)
+    .await?;
+    let mut updated = row;
     updated.last_active_at = now_ms;
     updated.updated_at = now_ms;
     updated.ip = options.ip.or(updated.ip);

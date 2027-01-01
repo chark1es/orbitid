@@ -891,7 +891,7 @@
         ],
         "summary": "Set a new password during sign-in",
         "operationId": "resetSignInPassword",
-        "description": "Completes the `needs_new_password` state, which is entered after a password-reset code was verified, or after every factor was verified for a user whose `password_reset_required` is set. The password policy is enforced; in the second case the password must also differ from the current one (`form_password_unchanged`). `sign_out_of_other_sessions` ends the user's other active sessions.",
+        "description": "Completes the `needs_new_password` state, which is entered after a password-reset code was verified, or after every factor was verified for a user whose `password_reset_required` is set. The password policy is enforced; while `password_reset_required` is set the password must also differ from the current one (`form_password_unchanged`). `sign_out_of_other_sessions` ends the user's other active sessions.",
         "security": [
           {
             "ClientCookie": []
@@ -1041,6 +1041,10 @@
                   },
                   "transfer": {
                     "type": "boolean"
+                  },
+                  "transfer_sign_in_id": {
+                    "type": "string",
+                    "description": "When transferring, require the sign-in identified by the provider callback."
                   },
                   "unsafe_metadata": {
                     "type": "object",
@@ -1228,10 +1232,6 @@
                   },
                   "action_complete_redirect_url": {
                     "type": "string"
-                  },
-                  "ticket": {
-                    "type": "string",
-                    "description": "Ticket of an app or organization invitation. It admits the invited address whatever the sign-up mode or allowlist; the blocklist still applies."
                   },
                   "transfer": {
                     "type": "boolean"
@@ -1814,7 +1814,7 @@
         ],
         "summary": "Change the password",
         "operationId": "changeMyPassword",
-        "description": "Needs the current password and a recent first-factor verification. The new password must satisfy the instance policy.",
+        "description": "Needs the current password and a recent first-factor verification. The new password must satisfy the instance policy, and replace a temporary one (`password_reset_required`) with a different password (`form_password_unchanged`).",
         "security": [
           {
             "ClientCookie": []
@@ -5461,7 +5461,7 @@
         ],
         "summary": "Accept an invitation from a link",
         "operationId": "acceptOrganizationInvitation",
-        "description": "Landing page for the link sent in an organization invitation email. Signed in as the invited address, it adds the membership and redirects to `redirect_url` or the application home URL. Signed out, it redirects to `/sign-up` on the home URL with the invited address as `identifier` and the ticket as `__orbit_ticket`, which admits the sign-up even when it is restricted, or to `/sign-in` when that address already has an account.",
+        "description": "Landing page for the link sent in an organization invitation email. Signed in as the invited address, it adds the membership and redirects to `redirect_url` or the application home URL. Signed out, it redirects to `/sign-up` on the home URL with the invited address as `identifier` and the ticket as `__orbit_ticket`, which admits the sign-up even when it is restricted, or to `/sign-in` when that address already has an account, with this link as `redirect_url` so that signing in accepts the invitation. A `redirect_url` on another origin than the home URL is always reached through this link.",
         "security": [],
         "parameters": [
           {
@@ -22819,7 +22819,17 @@
           "second_factor_verification": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Verification"
+                "$ref": "#/components/schemas/Verification",
+                "properties": {
+                  "phone_number_id": {
+                    "type": "string",
+                    "description": "Phone selected for the prepared SMS code."
+                  },
+                  "email_address_id": {
+                    "type": "string",
+                    "description": "Email address selected for the prepared email code."
+                  }
+                }
               },
               {
                 "type": "null"
@@ -24868,6 +24878,13 @@
                   "type": "string"
                 }
               },
+              "verification_code_length": {
+                "type": "integer",
+                "minimum": 4,
+                "maximum": 10,
+                "default": 6,
+                "description": "Number of digits in email and SMS codes. Authenticator codes always use six digits."
+              },
               "single_session_mode": {
                 "type": "boolean"
               },
@@ -26093,7 +26110,9 @@
               },
               "codeLength": {
                 "default": 6,
-                "type": "number"
+                "type": "integer",
+                "minimum": 4,
+                "maximum": 10
               },
               "codeLifetimeSeconds": {
                 "default": 600,

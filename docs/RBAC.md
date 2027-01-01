@@ -40,7 +40,7 @@ not assign it to anyone.
 | `org:sys_profile:manage` | yes | no | update the organization name, slug, logo and metadata; organization API keys |
 | `org:sys_profile:delete` | yes | no | delete the organization |
 | `org:sys_memberships:read` | yes | yes | view members, invitations, requests and roles |
-| `org:sys_memberships:manage` | yes | no | add, remove and re-role members; manage invitations and requests. An invitation lets a newcomer create an account even when sign-up is restricted, waitlisted or allowlisted |
+| `org:sys_memberships:manage` | yes | no | add, remove and re-role members; manage invitations and requests. An invitation lets a newcomer create an account even when sign-up is restricted, waitlisted or allowlisted, until it is revoked or expires; switching organizations off does not withdraw it |
 | `org:sys_domains:read` | yes | yes | view organization domains |
 | `org:sys_domains:manage` | yes | no | add, verify, update and remove domains |
 | `org:sys_billing:manage` | yes | no | open the organization's Billing page and its billing portal (`GET /v1/client/organizations/{id}/billing`) |
@@ -78,6 +78,9 @@ shared organization roles.
 Organization roles are assigned through a membership or an invitation (`POST /v1/organizations/{id}/memberships`
 with `role`, `PATCH …/memberships/{userId}`, `POST …/invitations`). An `app:` key is refused with `422`, because it
 would leak an instance-scoped key into `org_role` and grant nothing.
+
+To invite a new user to an organization, enable email addresses on the instance. When email addresses are
+disabled, both APIs return `422` unless the invited address belongs to an existing account.
 
 Instance roles are assigned only by an operator:
 

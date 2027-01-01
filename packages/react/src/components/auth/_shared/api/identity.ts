@@ -1,5 +1,5 @@
 import { decodePublishableKey } from "@orbitid/shared";
-import type { UserJSON } from "@orbitid/shared";
+import type { InvitationLinkOptions, UserJSON } from "@orbitid/shared";
 import type { OrbitInstance, OrbitUser, SignInFactorView } from "../w6";
 import type { SignInResource, VerificationLike } from "../types";
 import { isRecord } from "../guards";
@@ -61,7 +61,8 @@ export function apiOrigin(orbit: OrbitInstance): string {
   const transport: unknown = orbit.fapi;
   const transportBaseUrl =
     isRecord(transport) && typeof transport.baseUrl === "string" ? transport.baseUrl : null;
-  const candidates = [transportBaseUrl, orbit.frontendApi, orbit.frontendApiUrl, orbit.apiUrl];
+  if (transportBaseUrl) return transportBaseUrl.replace(/\/$/, "");
+  const candidates = [orbit.frontendApi, orbit.frontendApiUrl, orbit.apiUrl];
   if (typeof orbit.publishableKey === "string") {
     try {
       candidates.push(decodePublishableKey(orbit.publishableKey).frontendApi);
@@ -81,6 +82,21 @@ export function apiOrigin(orbit: OrbitInstance): string {
     if (typeof candidate === "string" && candidate.length > 0) return candidate.replace(/\/$/, "");
   }
   return "";
+}
+
+/** The request base can be a proxy, while invitation emails still name the canonical API. */
+export function invitationApi(orbit: OrbitInstance): InvitationLinkOptions {
+  const configured = isRecord(orbit.options) ? orbit.options : orbit;
+  const options = isRecord(orbit.fapi) && orbit.fapi.proxyUrl ? orbit.fapi : configured;
+  const origin = typeof window === "undefined" ? undefined : window.location.origin;
+  if (typeof options.proxyUrl !== "string" || !options.proxyUrl) return { frontendApi: apiOrigin(orbit), origin };
+  return {
+    origin,
+    proxyUrl: options.proxyUrl,
+    domain: typeof options.domain === "string" ? options.domain : undefined,
+    frontendApi: typeof options.frontendApi === "string" ? options.frontendApi : undefined,
+    publishableKey: orbit.publishableKey,
+  };
 }
 
 export async function apiRequest<T = unknown>(

@@ -1,3 +1,4 @@
+import { CallbackUrls } from "./callback-urls";
 import { useEffect, useState } from "react";
 import type { SocialProviderConfig } from "@orbitid/shared";
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Textarea } from "@orbitid/ui";
@@ -6,7 +7,6 @@ import { api } from "../../lib/api";
 import { errorMessage, listToText, providerLabel, secretInputValue, secretIsConfigured, textToList } from "../_config/settings";
 import {
   CheckboxRow,
-  CopyButton,
   DetailSheet,
   ErrorAlert,
   Field,
@@ -94,19 +94,15 @@ function TestPanel({ busy, result, error, run }: {
 export function ProviderSheet({
   providerKey,
   config,
-  apiUrl,
   open,
   onOpenChange,
-  callbackUrl,
   onChange,
   onDelete,
 }: {
   providerKey: string;
   config: SocialProviderConfig;
-  apiUrl: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  callbackUrl: string;
   onChange: (patch: Partial<SocialProviderConfig>) => void;
   onDelete: () => void;
 }) {
@@ -266,7 +262,7 @@ export function ProviderSheet({
               />
             </Field>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Register <code className="font-data">{callbackUrl}</code> as the return URL in the Apple developer console, and request the{" "}
+              Register each callback below as a return URL in the Apple developer console, and request the{" "}
               <code className="font-data">name</code> and <code className="font-data">email</code> scopes. A client secret is optional: if one is stored it is used verbatim instead of signing the .p8 key.
             </p>
             <SecretInput
@@ -385,13 +381,7 @@ export function ProviderSheet({
           )}
         </form.Field>
 
-        <div className="flex items-center justify-between gap-4 border-y border-border py-2">
-          <div className="min-w-0">
-            <p className="text-[0.8125rem] font-medium">Callback URL</p>
-            <code className="block truncate font-data text-xs text-muted-foreground">{callbackUrl}</code>
-          </div>
-          <CopyButton value={callbackUrl} size="sm" variant="outline" label="Copy" />
-        </div>
+        <CallbackUrls provider={providerKey} />
 
         {custom ? (
           <TestPanel

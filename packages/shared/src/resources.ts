@@ -8,6 +8,9 @@ export type Metadata = Record<string, unknown>;
 export interface VerificationJSON {
   status: "unverified" | "verified" | "transferable" | "failed" | "expired";
   strategy: string; // email_code | email_link | phone_code | from_oauth_google | passkey | totp | backup_code | ...
+  /** Prepared second-factor target, when the strategy sends a code. */
+  phone_number_id?: string;
+  email_address_id?: string;
   attempts: number | null;
   expire_at: number | null;
   external_verification_redirect_url?: string | null; // oauth

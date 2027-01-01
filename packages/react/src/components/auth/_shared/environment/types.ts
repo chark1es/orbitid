@@ -67,6 +67,7 @@ export interface EnvironmentView {
   passkey: { allowAutofill: boolean; showSignInButton: boolean };
   singleSessionMode: boolean;
   secondFactors: string[];
+  verificationCodeLength: number;
   /** Trusted browsers may skip the second factor (from `auth_config.trusted_devices`). */
   trustedDevices: { enabled: boolean; days: number };
   /** Guest sign-up is available (from `auth_config.anonymous`). */

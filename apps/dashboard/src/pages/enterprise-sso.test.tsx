@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, onTestFinished, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import Page from "./enterprise-sso";
 import { mockApi, renderPage } from "./_config/__tests__/harness";
@@ -24,6 +24,26 @@ const CONNECTION = {
 };
 
 describe("enterprise SSO", () => {
+  it.each(["oidc", "saml"])("lists both %s callback bases when a proxy is configured", async (protocol) => {
+    const apiUrl = "http://localhost:4000";
+    const proxyUrl = "https://app.example.com/__orbit";
+    window.__ORBITID__ = { apiUrl, proxyUrl };
+    onTestFinished(() => { delete window.__ORBITID__; });
+    const connection = { ...CONNECTION, protocol, saml: { acs_url: `${proxyUrl}/v1/saml/ent_1/acs` } };
+    mockApi({
+      handle: (call) => call.url.includes("/v1/enterprise_connections")
+        ? Response.json({ data: [connection], total_count: 1 }) : undefined,
+    });
+    renderPage(<Page />);
+    fireEvent.click(await screen.findByTitle("Details"));
+    const dialog = within(await screen.findByRole("dialog"));
+    for (const base of [apiUrl, proxyUrl]) {
+      const path = protocol === "saml" ? "/v1/saml/ent_1/acs" : "/v1/client/enterprise/oidc_callback/ent_1";
+      expect(dialog.getByText(base + path)).toBeTruthy();
+    }
+    if (protocol === "saml") expect(dialog.getByText(apiUrl + "/v1/saml/ent_1/metadata?auth_base=canonical")).toBeTruthy();
+  });
+
   it("offers a write-only secret replacement and never renders a stored one", async () => {
     const calls = mockApi({
       handle: (call) =>

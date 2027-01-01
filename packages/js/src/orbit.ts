@@ -11,15 +11,15 @@ import { Organization } from "./resources/organization";
 import { Session } from "./resources/session";
 import { ApiKey, type CreateApiKeyParams } from "./resources/api-key";
 import { unwrap } from "./resources/base";
-import { isOrbitAPIResponseError } from "./util/errors";
 import { inBrowser } from "./util/browser";
+import { OrbitAPIResponseError } from "./util/errors";
 import { readLastUsedStrategy } from "./util/last-used-strategy";
 import { clearAuthCookies, setClientUatCookie, setSessionCookie, type CookieOptions } from "./util/cookies";
 import type { PaginatedResponse, PaginationParams } from "./util/pagination";
 import { OrbitIDNavigation } from "./orbit/navigation-base";
 import { TokenRefresh } from "./orbit/refresh";
 import { AuthCookies } from "./orbit/auth-cookies";
-import { isCurrentSession } from "./orbit/session-state";
+import { isCurrentSession, isLiveSession } from "./orbit/session-state";
 import { handleRedirectCallback as runRedirectCallback } from "./orbit/redirect-callback";
 import type {
   HandleRedirectCallbackParams,
@@ -62,6 +62,7 @@ export class OrbitID extends OrbitIDNavigation {
   private readonly organizationFetches = new Map<string, Promise<Organization>>();
   private crossTab: CrossTabSync | null = null;
   private readonly tokenRefresh: TokenRefresh;
+  private tokenRefreshStopped = false;
   private readonly authCookies: AuthCookies;
   private loadPromise: Promise<void> | null = null;
   private refreshPromise: Promise<Client | null> | null = null;
@@ -90,6 +91,7 @@ export class OrbitID extends OrbitIDNavigation {
       frontendApi: options.frontendApi,
       fetch: options.fetch,
       retry: options.retry,
+      pendingSessionId: () => this._session?.status === "pending" ? this._session.id : undefined,
       onClient: (client) => this.handleClient(client),
       navigate: (url, navigateOptions) => this.navigate(url, navigateOptions),
     });
@@ -132,7 +134,7 @@ export class OrbitID extends OrbitIDNavigation {
       setCrossTab: (sync) => { this.crossTab = sync; },
       refreshClient: () => this.refreshClient(),
       reconcileRejected: (session) => this.reconcileRejectedSession(session),
-      scheduleRefresh: () => this.tokenRefresh.schedule(),
+      scheduleRefresh: () => { if (!this.tokenRefreshStopped) this.tokenRefresh.schedule(); },
       emit: () => this.emit(),
     });
   }
@@ -201,7 +203,7 @@ export class OrbitID extends OrbitIDNavigation {
   on = this.addListener;
 
   private emit(): void {
-    if (this.disposed || !this.listeners.size) return;
+    if (this.disposed || !this.listeners.size || this.authCookies.awaitingEnrollmentToken) return;
     const state = this.state;
     for (const listener of [...this.listeners]) {
       try {
@@ -213,15 +215,20 @@ export class OrbitID extends OrbitIDNavigation {
   }
 
   private applyClient(raw: ClientJSON): void {
-    const previousId = this._session?.id ?? null;
+    const previous = this._session;
     this._client = Client.fromJSON(this.fapi, raw, this.tokenCache);
+    this.tokenCache.updateSessions(this._client.sessions);
     // `lastActiveSessionId` is server-side per client, so a sign-in in another tab would otherwise move this
     // tab to the newly activated account on its next refresh. Keep the session this tab is already using while
     // it is still usable; an explicit `setActive` (or a fresh sign-in, when there is no previous session) still
     // follows the client's pointer.
-    const previous = previousId ? this._client.sessions.find((session) => session.id === previousId) : undefined;
-    const keep = previous && (previous.status === "active" || previous.status === "pending") ? previous : null;
+    const keep = previous && this._client.sessions.find((session) => session.id === previous.id && isLiveSession(session));
     this._session = keep ?? this._client.session;
+    this.authCookies.trackEnrollment(previous);
+    // The signed-out timer may have stopped before a client update selected a session without setActive.
+    if (this._loaded && !this.tokenRefreshStopped && !isLiveSession(previous) && isLiveSession(this._session)) {
+      this.startTokenRefresh();
+    }
     this._user = this._session?.user ?? null;
     const organizationId = this._session?.lastActiveOrganizationId ?? null;
     // Signing out (or switching to a session with no organization) must not leave the previous
@@ -263,7 +270,7 @@ export class OrbitID extends OrbitIDNavigation {
       if (this.disposed) return;
       this.loading = false;
       this._loaded = true;
-      this.startTokenRefresh();
+      if (!this.tokenRefreshStopped) this.startTokenRefresh();
       this.authCookies.startCrossTab();
       this.emit();
     })().catch((error: unknown) => {
@@ -286,6 +293,7 @@ export class OrbitID extends OrbitIDNavigation {
       const raw = await this.fapi.get<unknown>("/v1/client");
       if (this.disposed) return this._client;
       this.applyClient(unwrap<ClientJSON>(raw).data);
+      if (!this.skipCookieSync && this.authCookies.awaitingEnrollmentToken) await this._session?.getToken();
       await this.ensureOrganization();
       return this._client;
     })().finally(() => {
@@ -308,20 +316,18 @@ export class OrbitID extends OrbitIDNavigation {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Tokens & cookies
-  // ---------------------------------------------------------------------------
-
   /** Refreshes the session JWT now; the loop's tolerance rules live in `orbit/refresh.ts`. */
   private refreshSessionToken(): Promise<void> {
     return this.tokenRefresh.refreshNow();
   }
 
   private startTokenRefresh(): void {
+    this.tokenRefreshStopped = false;
     this.tokenRefresh.start();
   }
 
   stopTokenRefresh(): void {
+    this.tokenRefreshStopped = true;
     this.tokenRefresh.stop();
   }
 
@@ -345,7 +351,7 @@ export class OrbitID extends OrbitIDNavigation {
       }
       if (this.disposed) return true;
       // A pending-MFA session is still live: a rejected mint is not a sign-out, exactly like an active one.
-      if (this._session?.status === "active" || this._session?.status === "pending") return false;
+      if (isLiveSession(this._session)) return false;
       // The server confirmed the session is gone: cancel any in-flight token request for it before clearing.
       this.tokenCache.removeSession(session.id);
       this._session = null;
@@ -353,7 +359,7 @@ export class OrbitID extends OrbitIDNavigation {
       this._organization = null;
       clearAuthCookies(this.cookieOptions);
       this.crossTab?.broadcast({ type: "signout" });
-      this.stopTokenRefresh();
+      this.tokenRefresh.stop();
       this.emit();
       return true;
     } finally {
@@ -362,9 +368,7 @@ export class OrbitID extends OrbitIDNavigation {
     }
   }
 
-  // ---------------------------------------------------------------------------
   // Session lifecycle
-  // ---------------------------------------------------------------------------
 
   async setActive(params: SetActiveParams = {}): Promise<SetActiveResult> {
     const { session, organization, beforeEmit, redirectUrl } = params;
@@ -373,18 +377,17 @@ export class OrbitID extends OrbitIDNavigation {
       this._user = null;
       this._organization = null;
       clearAuthCookies(this.cookieOptions);
-      this.stopTokenRefresh();
+      this.tokenRefresh.stop();
       this.emit();
       if (redirectUrl) this.navigate(redirectUrl, { replace: true });
       return { session: null };
     }
 
-    const target =
-      typeof session === "object"
-        ? session
-        : typeof session === "string"
-          ? (this._client?.sessions.find((candidate) => candidate.id === session) ?? null)
-          : this._session;
+    const byId = typeof session === "string";
+    const target = byId ? this._client?.sessions.find((candidate) => candidate.id === session) : session ?? this._session;
+    if (!target && byId) {
+      throw new OrbitAPIResponseError(0, [{ code: "session_not_found", message: "Session not found on this client" }]);
+    }
     if (!target) throw new Error("setActive requires a session");
 
     const organizationId =
@@ -401,7 +404,7 @@ export class OrbitID extends OrbitIDNavigation {
     // A newly activated session has its own token deadline; restart the schedule and clear the failure backoff.
     // `start()` also re-binds the resume listeners after a previous sign-out stopped the loop.
     this.tokenRefresh.reset();
-    this.tokenRefresh.start();
+    this.startTokenRefresh();
 
     await beforeEmit?.(this.state);
     this.emit();
@@ -422,7 +425,7 @@ export class OrbitID extends OrbitIDNavigation {
       this._user = null;
       this._organization = null;
       clearAuthCookies(this.cookieOptions);
-      this.stopTokenRefresh();
+      this.tokenRefresh.stop();
       this.crossTab?.broadcast({ type: "signout" });
       try {
         await this.refreshClient();
@@ -436,9 +439,7 @@ export class OrbitID extends OrbitIDNavigation {
     return this;
   }
 
-  // ---------------------------------------------------------------------------
   // Organizations
-  // ---------------------------------------------------------------------------
 
   async createOrganization(params: { name: string; slug?: string }): Promise<Organization> {
     const raw = await this.fapi.post<unknown>("/v1/client/organizations", { body: { name: params.name, slug: params.slug } });
@@ -467,6 +468,7 @@ export class OrbitID extends OrbitIDNavigation {
     return runRedirectCallback(
       {
         options: this.options,
+        api: this.fapi,
         client: () => this._client,
         signUp: () => this.signUp,
         refreshClient: () => this.refreshClient(),

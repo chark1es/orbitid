@@ -4,14 +4,12 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use orbitid_core::error::{error_codes, OrbitError, Result};
-use orbitid_core::http::cookies::{set_cookie, CookieOptions, SameSite};
 use orbitid_core::http::{now, OrbitJson};
 use orbitid_core::models::ExternalAccountRow;
 use orbitid_core::state::AppState;
 use orbitid_federation::{
-    bind_browser, create_oauth_authorization, get_oauth_adapter, is_provider_enabled,
-    provider_key_from_strategy, OAuthFlow, BROWSER_COOKIE, BROWSER_COOKIE_PATH,
-    BROWSER_COOKIE_TTL_SECONDS,
+    bind_browser, create_oauth_authorization, get_oauth_adapter_for_base, is_provider_enabled,
+    oauth_browser_cookie, provider_key_from_strategy, OAuthFlow,
 };
 use orbitid_identity::enterprise_access::assert_additional_identifications_allowed;
 use orbitid_identity::external_identity::delete_external_account_on;
@@ -40,27 +38,6 @@ pub async fn list_external_accounts(
     Ok(json_reply(json!({ "response": response }), cookies))
 }
 
-fn browser_cookie(state: &AppState, _headers: &HeaderMap, nonce: &str) -> String {
-    // `bindBrowser` in the TS server keys `secure` on the base URL alone.
-    let secure = state.env.base_url.starts_with("https://");
-    set_cookie(
-        BROWSER_COOKIE,
-        nonce,
-        &CookieOptions {
-            path: BROWSER_COOKIE_PATH.into(),
-            http_only: true,
-            secure,
-            same_site: if secure {
-                SameSite::None
-            } else {
-                SameSite::Lax
-            },
-            max_age: Some(BROWSER_COOKIE_TTL_SECONDS),
-            domain: None,
-        },
-    )
-}
-
 pub async fn create_external_account(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -86,7 +63,12 @@ pub async fn create_external_account(
         )
         .with_meta(json!({ "param_name": "strategy" })));
     }
-    if get_oauth_adapter(&state, &provider).await?.is_none() {
+    let auth_base =
+        orbitid_core::http::AuthBase::for_request(&state, &headers, body.redirect_url.as_deref());
+    if get_oauth_adapter_for_base(&state, &provider, auth_base)
+        .await?
+        .is_none()
+    {
         return Err(OrbitError::bad_request(
             error_codes::OAUTH_PROVIDER_NOT_ENABLED,
             "Unsupported provider",
@@ -115,6 +97,7 @@ pub async fn create_external_account(
         &state,
         &provider,
         OAuthFlow {
+            auth_base,
             client_id: me.client.id.clone(),
             kind: "connect".into(),
             owner_id: None,
@@ -127,7 +110,7 @@ pub async fn create_external_account(
         browser_hash,
     )
     .await?;
-    cookies.push(browser_cookie(&state, &headers, &nonce));
+    cookies.push(oauth_browser_cookie(&state, &headers, &nonce, auth_base));
     let timestamp = now();
     Ok(json_reply(
         json!({

@@ -1,3 +1,4 @@
+import { invitationLinkOrigin, invitationRedirectUrl, type InvitationLinkOptions } from "@orbitid/shared";
 import { inBrowser } from "./browser";
 
 export interface RedirectValidationOptions {
@@ -18,7 +19,7 @@ export function isAbsoluteUrl(url: string): boolean {
 }
 
 /** C0 control characters and DEL, which browsers drop or truncate in a URL and so change what it means. */
-const UNSAFE_CHARS = /[\u0000-\u001f\u007f]/;
+export const UNSAFE_CHARS = /[\u0000-\u001f\u007f]/;
 
 /**
  * True when `url` is same-origin with the current app (or an explicitly allowed origin).
@@ -89,6 +90,68 @@ export function appendQuery(url: string, params: Record<string, string | undefin
     .join("&");
   const base = query ? `${path}${separator}${query}` : path;
   return hash ? `${base}#${hash}` : base;
+}
+
+export const MAX_REDIRECT_LENGTH = 2048;
+const MAX_COMPLETE_REDIRECT_LENGTH = 8192;
+
+function sameOriginUrl(value: string | null | undefined, origin: string) {
+  return value && isSafeRedirectUrl(value, { origin }) ? new URL(value, origin).href : null;
+}
+
+function keepRedirectParams(url: URL, ...keys: string[]) {
+  for (const key of [...url.searchParams.keys()]) {
+    if (key !== "redirect_url" && !keys.includes(key)) url.searchParams.delete(key);
+  }
+  url.hash = "";
+}
+
+/** Fit the form callback within 2048 characters. The separate completion URL can carry up to 8192. */
+export function fitInvitationRedirect(value?: string, complete?: string, api?: InvitationLinkOptions): string | undefined {
+  if (complete && complete.length > MAX_COMPLETE_REDIRECT_LENGTH) throw new RangeError("Invitation redirect URL is too long");
+  if (!value || value.length <= MAX_REDIRECT_LENGTH) return value;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return value;
+  }
+  const target = url.searchParams.get("redirect_url");
+  const targetOrigin = invitationLinkOrigin(target, api);
+  const accept = invitationLinkOrigin(value, api) ? url
+    : target && targetOrigin ? new URL(target, targetOrigin) : null;
+  const destination = sameOriginUrl(target, url.origin);
+  const duplicate = target === complete || (destination !== null && destination === sameOriginUrl(complete, url.origin)) ||
+    (api?.proxyUrl && complete && invitationRedirectUrl(target, api) === complete);
+  // Keep the form's routing parameters and hash when the completion URL already carries the destination.
+  if (target && duplicate) {
+    url.searchParams.delete("redirect_url");
+    if (url.href.length <= MAX_REDIRECT_LENGTH) return url.href;
+  } else if (!accept && !url.searchParams.has("__orbit_ticket") && !destination) return value;
+
+  // An identifier or other form parameters can be the only reason the destination doesn't fit.
+  url.searchParams.delete("identifier");
+  if (url.href.length <= MAX_REDIRECT_LENGTH) return url.href;
+  if (accept !== url) keepRedirectParams(url, "__orbit_ticket");
+  if (url.href.length <= MAX_REDIRECT_LENGTH) return url.href;
+  if (accept !== url && duplicate) return undefined;
+  if (accept?.searchParams.get("ticket")) {
+    keepRedirectParams(accept, "ticket", "signed_in");
+    if (accept !== url) url.searchParams.set("redirect_url", accept.href);
+    if (url.href.length <= MAX_REDIRECT_LENGTH) return url.href;
+    accept.searchParams.delete("redirect_url");
+    if (accept !== url) url.searchParams.set("redirect_url", accept.href);
+  } else if (target) {
+    // Same-origin destinations can travel as paths, provided they cannot become protocol-relative.
+    const path = target.startsWith(url.origin + "/") ? target.slice(url.origin.length) : null;
+    if (path && !/^[\/\\]{2}/.test(path) && !UNSAFE_CHARS.test(path)) {
+      url.searchParams.set("redirect_url", path);
+      if (url.href.length <= MAX_REDIRECT_LENGTH) return url.href;
+    }
+    if (!duplicate) throw new RangeError("Invitation redirect URL is too long");
+    url.searchParams.delete("redirect_url");
+  }
+  return url.href.length <= MAX_REDIRECT_LENGTH ? url.href : undefined;
 }
 
 /** Appends `redirect_url` to a sign-in/sign-up/profile URL. */

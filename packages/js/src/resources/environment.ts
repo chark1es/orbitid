@@ -1,4 +1,4 @@
-import type { EnvironmentJSON } from "@orbitid/shared";
+import { normalizeVerificationCodeLength, type EnvironmentJSON } from "@orbitid/shared";
 
 export interface AttributeSettings {
   enabled: boolean;
@@ -66,6 +66,7 @@ export class AuthConfig {
   identificationRequirements: string[][];
   firstFactors: string[];
   secondFactors: string[];
+  verificationCodeLength: number;
   singleSessionMode: boolean;
   signUpMode: "public" | "restricted" | "waitlist";
   legalConsentRequired: boolean;
@@ -78,6 +79,7 @@ export class AuthConfig {
     this.identificationRequirements = json.identification_requirements ?? [];
     this.firstFactors = json.first_factors ?? [];
     this.secondFactors = json.second_factors ?? [];
+    this.verificationCodeLength = normalizeVerificationCodeLength(json.verification_code_length);
     this.singleSessionMode = json.single_session_mode ?? false;
     this.signUpMode = json.sign_up_mode ?? "public";
     this.legalConsentRequired = json.legal_consent_required ?? false;

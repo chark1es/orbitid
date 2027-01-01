@@ -1,8 +1,11 @@
+// @vitest-environment-options {"url":"https://auth.example.com"}
+import hostedInvitations from "../test/hosted-invitations.json";
+import { setApiUrl } from "../lib/api";
 import { TestRouter } from "../test/router";
 import { useLocation } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { getRouter } from "../router";
 import { formLink } from "./_login/account-sign-in";
 
@@ -48,7 +51,7 @@ vi.mock("@orbitid/react", async (importOriginal) => {
         <button type="button" onClick={() => sdk.routerPush?.(signUpUrl ?? "/sign-up")}>
           Sign up
         </button>
-        <button type="button" onClick={() => sdk.routerPush?.(`${signUpUrl ?? "/sign-up"}?transfer=1&identifier=ada%40example.com&redirect_url=%2Fx`)}>
+        <button type="button" onClick={() => sdk.routerPush?.(`${signUpUrl ?? "/sign-up"}?transfer=1&identifier=ada%40example.com&__orbit_attempt=sia_1&redirect_url=%2Fx`)}>
           Create an account from this Google account
         </button>
       </div>
@@ -91,7 +94,7 @@ const NEW_ACCOUNT = {
   console_access: false,
 };
 
-function mockServer() {
+function mockServer(createdSessionId = "sess_1", failOnce = false) {
   let account: typeof NEW_ACCOUNT | null = null;
   sdk.onSignedUp = () => {
     account = NEW_ACCOUNT;
@@ -105,6 +108,16 @@ function mockServer() {
     }
     if (url.includes("/v1/operator_sessions/status")) {
       return json({ object: "operator_status", operator_session: null, user: account, setup_required: false, console_unclaimed: false });
+    }
+    if (url.endsWith("/v1/client/sign_ups/sua_1")) {
+      if (failOnce) {
+        failOnce = false;
+        return json({}, 503);
+      }
+      return json({
+        response: { id: "sua_1", status: "complete", created_session_id: createdSessionId },
+        client: { last_active_session_id: "sess_1", sessions: [{ id: "sess_1", status: "active", user: account }] },
+      });
     }
     if (url.endsWith("/health")) return json({ status: "ok", publishable_key: "pk_test_demo" });
     return json({ data: [], total_count: 0 });
@@ -145,7 +158,7 @@ describe("creating an account from the sign-in screen", () => {
 
     expect(await screen.findByTestId("sdk-sign-up")).toBeTruthy();
     expect(screen.queryByTestId("sdk-sign-in")).toBeNull();
-    expect(here).toEqual({ pathname: "/login", search: "", state: { from: "/users" } });
+    expect(here).toEqual({ pathname: "/login", search: "?form=sign-up", state: { from: "/users" } });
     expect(screen.getByRole("main", { name: "Create your account" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Create your account" }).className).toContain("sr-only");
     expect(document.title).toBe("Create your account · OrbitID");
@@ -154,8 +167,27 @@ describe("creating an account from the sign-in screen", () => {
     expect(await screen.findByTestId("sdk-sign-in")).toBeTruthy();
     expect(screen.queryByTestId("sdk-sign-up")).toBeNull();
     expect(here.pathname).toBe("/login");
+    expect(here.search).toBe("");
     expect(screen.getByRole("main", { name: "Sign in" })).toBeTruthy();
     expect(document.title).toBe("Sign in · OrbitID");
+  });
+
+  it("returns an unfinished email verification to the sign-up form on /login", async () => {
+    mockServer();
+    renderLogin({ browser: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Sign up" }));
+    await screen.findByTestId("sdk-sign-up");
+    const callback = new URL(window.location.href);
+    callback.searchParams.set("__orbit_status", "verified");
+    callback.searchParams.set("__orbit_attempt", "sua_1");
+    cleanup();
+    window.history.replaceState(null, "", callback);
+    render(<TestRouter dashboard={getRouter} browser />);
+    expect(await screen.findByTestId("sdk-sign-up")).toBeTruthy();
+    expect(sdk.signUpSawSearch.at(-1)).toBe(callback.search);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByTestId("sdk-sign-in");
+    expect(window.location.search).toBe("");
   });
 
   it("hands the sign-up form the identifier and external account to adopt, and nothing else", async () => {
@@ -165,8 +197,8 @@ describe("creating an account from the sign-in screen", () => {
 
     expect(await screen.findByTestId("sdk-sign-up")).toBeTruthy();
     // What the SDK reads when the form mounts, in the address bar the browser actually shows.
-    expect(sdk.signUpSawSearch[0]).toBe("?transfer=1&identifier=ada%40example.com");
-    expect(here).toEqual({ pathname: "/login", search: "?transfer=1&identifier=ada%40example.com", state: { from: "/users" } });
+    expect(sdk.signUpSawSearch[0]).toBe("?transfer=1&identifier=ada%40example.com&__orbit_attempt=sia_1&form=sign-up");
+    expect(here).toEqual({ pathname: "/login", search: "?transfer=1&identifier=ada%40example.com&__orbit_attempt=sia_1&form=sign-up", state: { from: "/users" } });
 
     // Back on the sign-in form, the carried-over values are gone.
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
@@ -179,7 +211,7 @@ describe("creating an account from the sign-in screen", () => {
     renderLogin({ browser: true });
     fireEvent.click(await screen.findByRole("button", { name: "Create an account from this Google account" }));
     expect(await screen.findByTestId("sdk-sign-up")).toBeTruthy();
-    expect(window.location.search).toBe("?transfer=1&identifier=ada%40example.com");
+    expect(window.location.search).toBe("?transfer=1&identifier=ada%40example.com&__orbit_attempt=sia_1&form=sign-up");
     fireEvent.click(screen.getByRole("button", { name: "Create account" }));
 
     expect(await screen.findByRole("button", { name: /Sign out/ })).toBeTruthy();
@@ -204,7 +236,82 @@ describe("creating an account from the sign-in screen", () => {
   });
 });
 
+// The account API integration test verifies these URLs against its signed-out redirects.
+it.each(["sign-in", "sign-up"] as const)("routes a prefixed issuer's invitation to the hosted %s form", async (page) => {
+  mockServer();
+  setApiUrl("https://auth.example.com/issuer");
+  window.history.replaceState(null, "", hostedInvitations[page]);
+  render(<TestRouter dashboard={getRouter} browser />);
+  expect(await screen.findByTestId(`sdk-${page}`)).toBeTruthy();
+  expect(window.location.href).toBe(hostedInvitations[page]);
+});
+
 describe("an invitation link to /sign-up on the instance", () => {
+  it.each([
+    ["verified", "/welcome?team=one", false],
+    ["verified", "/welcome?team=one", true],
+    ["complete", `${window.location.origin}/v1/client/organization_invitations/accept?ticket=tkt_1`, false],
+  ] as const)("follows the cold %s callback to %s (retry %s)", async (status, destination, retry) => {
+    mockServer("sess_1", retry);
+    sdk.onSignedUp();
+    const search = new URLSearchParams({ __orbit_ticket: "tkt_1", __orbit_status: status, redirect_url: destination });
+    if (status === "verified") search.set("__orbit_attempt", "sua_1");
+    const navigate = vi.fn(async () => {});
+    const dashboard: typeof getRouter = (history) => {
+      const router = getRouter(history);
+      vi.spyOn(router, "navigate").mockImplementation(navigate);
+      return router;
+    };
+    render(<TestRouter dashboard={dashboard} initialEntries={[`/sign-up?${search}`]} />);
+    if (retry) {
+      const button = await screen.findByRole("button", { name: "Try again" });
+      expect(navigate).not.toHaveBeenCalled();
+      fireEvent.click(button);
+    }
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ href: destination, replace: true, reloadDocument: true }));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(sdk.signUpSawSearch).toEqual([]);
+  });
+
+  it("cleans up a spent link without following its destination under another session", async () => {
+    mockServer("sess_previous");
+    sdk.onSignedUp();
+    const link = "/sign-up?__orbit_ticket=tkt_1&__orbit_status=verified&__orbit_attempt=sua_1&redirect_url=%2Fold&keep=1";
+    render(<TestRouter dashboard={getRouter} initialEntries={[link]}><LocationProbe /></TestRouter>);
+    await screen.findByRole("button", { name: /Sign out/ });
+    await waitFor(() => expect(here.pathname).toBe("/login"));
+    expect(here.search).toBe("?keep=1");
+    expect(sdk.signUpSawSearch).toEqual([]);
+  });
+
+  it.each([
+    ["verified", "/welcome"],
+    ["verified", "https://elsewhere.example/welcome"],
+    ["verified", "//elsewhere.example/welcome"],
+    ["expired", "/welcome"],
+    ["", "/welcome"],
+  ])("keeps the account screen for status '%s' and destination '%s'", async (status, destination) => {
+    mockServer();
+    sdk.onSignedUp();
+    const search = new URLSearchParams({ __orbit_ticket: "tkt_1", redirect_url: destination });
+    if (status) search.set("__orbit_status", status);
+    if (status === "expired") search.set("__orbit_attempt", "sua_old");
+    render(<TestRouter dashboard={getRouter} initialEntries={[`/sign-up?${search}`]}><LocationProbe /></TestRouter>);
+    await screen.findByRole("button", { name: /Sign out/ });
+    await waitFor(() => expect(here.pathname).toBe("/login"));
+    expect(here.search).not.toContain("__orbit_attempt");
+  });
+
+  it.each(["", "&__orbit_status=complete&__orbit_ticket=tkt_1"])("drops a pending redirect under an active account (%s)", async (callback) => {
+    mockServer();
+    sdk.onSignedUp();
+    const link = `/sign-up?__orbit_session=sess_old&redirect_url=%2Fold&keep=1${callback}`;
+    render(<TestRouter dashboard={getRouter} initialEntries={[link]}><LocationProbe /></TestRouter>);
+    await screen.findByRole("button", { name: /Sign out/ });
+    await waitFor(() => expect(here.pathname).toBe("/login"));
+    expect(here.search).toBe("?keep=1");
+  });
+
   it("opens the sign-up form with the invitation, and drops it once the account exists", async () => {
     mockServer();
     const link = "/sign-up?__orbit_ticket=tkt_1&identifier=ada%40example.com";
@@ -218,17 +325,73 @@ describe("an invitation link to /sign-up on the instance", () => {
     expect(sdk.signUpSawSearch[0]).toBe("?__orbit_ticket=tkt_1&identifier=ada%40example.com");
     expect(document.title).toBe("Create your account · OrbitID");
 
+    // A look at the sign-in form does not lose what admits this sign-up, and a provider login started there, which
+    // leaves and returns to this URL, comes back to that form with it.
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByTestId("sdk-sign-in")).toBeTruthy();
+    const left = window.location.pathname + window.location.search;
+    expect(new URLSearchParams(window.location.search).has("__orbit_ticket")).toBe(false);
+    cleanup();
+    window.history.replaceState(null, "", `${left}&__orbit_status=transferable&__orbit_attempt=sia_1`);
+    render(
+      <TestRouter dashboard={getRouter} browser>
+        <LocationProbe />
+      </TestRouter>,
+    );
+    expect(await screen.findByTestId("sdk-sign-in")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Back to your invitation" }));
+    expect(await screen.findByTestId("sdk-sign-up")).toBeTruthy();
+    expect(sdk.signUpSawSearch.at(-1)).toBe("?__orbit_ticket=tkt_1&identifier=ada%40example.com");
+
     fireEvent.click(screen.getByRole("button", { name: "Create account" }));
     expect(await screen.findByRole("button", { name: /Sign out/ })).toBeTruthy();
     expect(window.location.search).toBe("");
   });
 });
 
+describe("a provider sign-up on the instance that turned into a sign-in", () => {
+  it("keeps the step, the destination and the invitation in the URL of the sign-in form", async () => {
+    mockServer();
+    window.history.replaceState(null, "", "/sign-up?__orbit_ticket=tkt_1&redirect_url=%2Fx&__orbit_status=needs_new_password&__orbit_attempt=sia_1");
+    render(
+      <TestRouter dashboard={getRouter} browser>
+        <LocationProbe />
+      </TestRouter>,
+    );
+    expect(await screen.findByTestId("sdk-sign-up")).toBeTruthy();
+    act(() => sdk.routerPush?.("/sign-in?redirect_url=%2Fx&__orbit_status=needs_new_password&__orbit_attempt=sia_1"));
+    expect(await screen.findByTestId("sdk-sign-in")).toBeTruthy();
+    const search = new URLSearchParams(window.location.search);
+    expect(Object.fromEntries(search)).toEqual({
+      redirect_url: "/x",
+      __orbit_status: "needs_new_password",
+      __orbit_attempt: "sia_1",
+      form: "sign-in",
+      invitation: "__orbit_ticket=tkt_1&redirect_url=%2Fx",
+    });
+  });
+});
+
 describe("formLink", () => {
+  it.each(["sign-in", "sign-up"] as const)("keeps the pending session on the %s form", (form) => {
+    const search = "?redirect_url=%2Fx&__orbit_status=complete&__orbit_session=sess_1" + (form === "sign-up" ? "&__orbit_ticket=inv" : "");
+    expect(formLink(`/${form}${search}`)).toEqual({ form, search });
+  });
+
+  it("keeps the invited sign-up attempt through the callback route", () => {
+    const search = "?redirect_url=%2Fx&__orbit_status=missing_requirements&__orbit_attempt=sua_1&__orbit_ticket=inv";
+    expect(formLink(`/sign-up${search}`)).toEqual({ form: "sign-up", search });
+  });
+
   it("recognizes the links between the forms", () => {
     expect(formLink("/sign-up")).toEqual({ form: "sign-up", search: "" });
     expect(formLink("/sign-in")).toEqual({ form: "sign-in", search: "" });
     expect(formLink("/login")).toEqual({ form: "sign-in", search: "" });
+    // A provider sign-up that left a sign-in to finish hands over the step and the destination.
+    expect(formLink("/sign-in?redirect_url=%2Fx&__orbit_status=needs_second_factor&other=1")).toEqual({
+      form: "sign-in",
+      search: "?redirect_url=%2Fx&__orbit_status=needs_second_factor",
+    });
     expect(formLink(`${window.location.origin}/sign-up?identifier=ada`)).toEqual({ form: "sign-up", search: "?identifier=ada" });
   });
 

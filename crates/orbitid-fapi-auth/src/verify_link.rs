@@ -10,12 +10,12 @@
 use axum::extract::{RawQuery, State};
 use axum::http::HeaderMap;
 use orbitid_core::error::{error_codes, OrbitError, Result};
+use orbitid_core::http::AuthBase;
 use orbitid_core::models::UserRow;
 use orbitid_core::models::{SignInRow, SignUpRow};
 use orbitid_core::state::AppState;
-use orbitid_credentials::mfa::fapi::supported_second_factors_on;
-use orbitid_credentials::SecondFactorOptions;
-use orbitid_identity::client_auth::{client_cookie, find_client};
+use orbitid_credentials::mfa::fapi::{supported_second_factors_on, user_has_mfa_on};
+use orbitid_identity::client_auth::{client_cookie_for_base, find_client};
 use orbitid_identity::locks;
 use orbitid_identity::users::{get_user_by_id_on, CreateUserInput};
 use orbitid_identity::verifications::{
@@ -26,6 +26,7 @@ use crate::signin::complete::CompleteOptions;
 use crate::signin::core::{
     after_first_factor_on, as_sign_in_state, assert_sign_in_allowed, save_sign_in_state_on,
 };
+use crate::signin::second_factor::factor_options;
 use crate::signup::core::{
     as_sign_up_fields, as_sign_up_verifications, complete_sign_up_on, compute_requirements,
     email_is_verified, phone_is_verified, save_sign_up_on, CompleteSignUpOptions, SignUpPatch,
@@ -58,49 +59,47 @@ pub async fn verify(
     let Some(row) = get_verification_by_token(&state, token).await? else {
         return Ok(status_to(&home, "failed"));
     };
-    let target = row.redirect_url.clone().unwrap_or_else(|| home.clone());
+    let mut target = row.redirect_url.clone().unwrap_or(home);
+    let owner_query = match row.purpose.as_str() {
+        "sign_in_first_factor" => {
+            Some("SELECT client_id, status, abandon_at FROM sign_ins WHERE id = $1")
+        }
+        "sign_up_email" => Some("SELECT client_id, status, abandon_at FROM sign_ups WHERE id = $1"),
+        _ => None,
+    };
+    // Even a repeated click must identify its own attempt. The client may now
+    // be working on a different invitation in the same browser.
+    let owner_client_id = if let Some(query) = owner_query {
+        target = with_query(&target, &[("__orbit_attempt", Some(&row.owner_id))]);
+        let owner = sqlx::query_as::<_, (String, String, i64)>(query)
+            .bind(&row.owner_id)
+            .fetch_optional(&state.pool)
+            .await?;
+        let Some((client_id, status, abandon_at)) = owner else {
+            return Ok(status_to(&target, "expired"));
+        };
+        if status == "abandoned"
+            || (status != "complete" && abandon_at <= orbitid_core::http::now())
+        {
+            return Ok(status_to(&target, "expired"));
+        }
+        Some(client_id)
+    } else {
+        None
+    };
     if row.expires_at <= orbitid_core::http::now() && row.verified_at.is_none() {
         return Ok(status_to(&target, "expired"));
     }
     if row.verified_at.is_some() || row.consumed_at.is_some() {
         return Ok(status_to(&target, "verified"));
     }
-    if row.purpose == "sign_in_first_factor" || row.purpose == "sign_up_email" {
-        let owner_client = if row.purpose == "sign_in_first_factor" {
-            sqlx::query_as::<_, SignInRow>("SELECT * FROM sign_ins WHERE id = $1")
-                .bind(&row.owner_id)
-                .fetch_optional(&state.pool)
-                .await?
-                .map(|row| row.client_id)
-        } else {
-            sqlx::query_scalar::<_, String>("SELECT client_id FROM sign_ups WHERE id = $1")
-                .bind(&row.owner_id)
-                .fetch_optional(&state.pool)
-                .await?
-        };
+    if let Some(owner) = &owner_client_id {
         let client = find_client(&state, &headers).await?;
-        let matches = match (&owner_client, &client) {
-            (Some(owner), Some(client)) => owner == &client.id,
-            _ => false,
-        };
-        if !matches {
+        if client.as_ref().map(|client| &client.id) != Some(owner) {
             return Ok(status_to(&target, "different_browser"));
         }
     }
     let mut cookies: Vec<String> = Vec::new();
-    // The verification row is consumed (rank 6) before the attempt's client is
-    // locked, so resolve and take the client lock (rank 2) first.
-    let owner_client_id: Option<String> =
-        sqlx::query_scalar("SELECT client_id FROM sign_ins WHERE id = $1")
-            .bind(&row.owner_id)
-            .fetch_optional(&state.pool)
-            .await?
-            .or(
-                sqlx::query_scalar("SELECT client_id FROM sign_ups WHERE id = $1")
-                    .bind(&row.owner_id)
-                    .fetch_optional(&state.pool)
-                    .await?,
-            );
     // `sign_ins.user_id` is written when the first factor identifies the user
     // and set to NULL when that user is deleted, so the id read before the row
     // is locked can be stale. Lock client -> user -> sign_in/sign_up in rank
@@ -157,6 +156,10 @@ pub async fn verify(
             post_commit
         }
         Err(error) => {
+            if error.code == error_codes::VERIFICATION_EXPIRED {
+                rollback_logged(tx).await;
+                return Ok(status_to(&target, "expired"));
+            }
             tracing::warn!(flow_id = %row.owner_id, error = %error.message, "verify link could not advance its flow");
             rollback_logged(tx).await;
             return Ok(status_to(&target, "failed"));
@@ -233,6 +236,15 @@ async fn take_locks(
     Ok(Locked::Ready(None))
 }
 
+// The attempt can be abandoned between the initial lookup and the row lock.
+// Roll back consumption if the locked attempt can no longer advance.
+fn expired_attempt() -> OrbitError {
+    OrbitError::unprocessable(
+        error_codes::VERIFICATION_EXPIRED,
+        "That attempt has expired",
+    )
+}
+
 async fn advance(
     conn: &mut sqlx::PgConnection,
     state: &AppState,
@@ -241,6 +253,13 @@ async fn advance(
     owners: &Option<Vec<String>>,
     cookies: &mut Vec<String>,
 ) -> Result<Option<(UserRow, CreateUserInput)>> {
+    // A mail app may open the link without Origin or Referer. Older links lack this field.
+    let base = row
+        .data
+        .as_ref()
+        .and_then(|data| data.get("auth_base"))
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_else(|| AuthBase::for_request(state, headers, None));
     if row.purpose == "sign_in_first_factor" {
         // Global lock order: client before the attempt row.
         if let Some(client_id) =
@@ -256,12 +275,12 @@ async fn advance(
             .bind(&row.owner_id)
             .fetch_optional(&mut *conn)
             .await?;
-        let Some(sign_in) = sign_in else {
-            return Ok(None);
-        };
-        if sign_in.status == "complete" || sign_in.status == "abandoned" {
-            return Ok(None);
-        }
+        let sign_in = sign_in
+            .filter(|attempt| {
+                !matches!(attempt.status.as_str(), "complete" | "abandoned")
+                    && attempt.abandon_at > orbitid_core::http::now()
+            })
+            .ok_or_else(expired_attempt)?;
         let Some(user_id) = sign_in.user_id.clone() else {
             return Ok(None);
         };
@@ -269,17 +288,19 @@ async fn advance(
             return Ok(None);
         };
         assert_sign_in_allowed(&user)?;
-        // Pure reads, computed before any write in this transaction.
-        let factors =
-            supported_second_factors_on(conn, state, &user, SecondFactorOptions::default()).await?;
-        let enrolled = !factors.is_empty();
         let mut next = as_sign_in_state(&sign_in);
-        next.first = Some(crate::state::FactorState {
-            strategy: row.strategy.clone(),
-            status: Some("verified".into()),
-            verification_id: Some(row.id.clone()),
-            ..Default::default()
-        });
+        // Keep the prepared email ID so only the address used by this link is excluded.
+        let first = next
+            .first
+            .as_mut()
+            .filter(|first| {
+                first.strategy == row.strategy && first.verification_id.as_ref() == Some(&row.id)
+            })
+            .ok_or_else(expired_attempt)?;
+        first.status = Some("verified".into());
+        let factors =
+            supported_second_factors_on(conn, state, &user, factor_options(&next)).await?;
+        let enrolled = user_has_mfa_on(conn, state, &user).await?;
         let fresh = save_sign_in_state_on(conn, &sign_in, &next).await?;
         let result = after_first_factor_on(
             conn,
@@ -302,7 +323,7 @@ async fn advance(
         )
         .await?;
         if let Some(token) = result.client_token {
-            cookies.push(client_cookie(headers, state, &token));
+            cookies.push(client_cookie_for_base(headers, state, &token, base));
         }
         return Ok(None);
     }
@@ -321,12 +342,12 @@ async fn advance(
             .bind(&row.owner_id)
             .fetch_optional(&mut *conn)
             .await?;
-        let Some(sign_up) = sign_up else {
-            return Ok(None);
-        };
-        if sign_up.status == "complete" || sign_up.status == "abandoned" {
-            return Ok(None);
-        }
+        let sign_up = sign_up
+            .filter(|attempt| {
+                !matches!(attempt.status.as_str(), "complete" | "abandoned")
+                    && attempt.abandon_at > orbitid_core::http::now()
+            })
+            .ok_or_else(expired_attempt)?;
         let verifications = as_sign_up_verifications(&sign_up);
         let current = verifications.email_address.clone();
         let matches = as_sign_up_fields(&sign_up).email_address.as_deref()
@@ -382,7 +403,7 @@ async fn advance(
             )
             .await?;
             if let Some(token) = completed.client_token {
-                cookies.push(client_cookie(headers, state, &token));
+                cookies.push(client_cookie_for_base(headers, state, &token, base));
             }
             return Ok(Some((completed.user, user_input)));
         } else {

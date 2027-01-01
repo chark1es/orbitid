@@ -9,7 +9,7 @@ import type {
 } from "../w6";
 import { normalizeUser } from "../normalize";
 import { isRecord } from "../guards";
-import { AuthUIError, invokeMethod } from "./errors";
+import { invokeMethod, toAuthError } from "./errors";
 import { currentClient } from "./client";
 
 // ---------- session activation ----------
@@ -27,17 +27,32 @@ export async function activateSession(orbit: OrbitInstance, sessionId: string): 
   await invokeMethod(targets, ["setActive", "set_active"], { session });
 }
 
-export async function finishAuth(
-  runtime: AuthRuntime,
-  sessionId: string | null,
-  redirectUrl?: string,
-): Promise<void> {
-  if (!sessionId) {
-    throw new AuthUIError("session_missing", "The sign in did not create a session.");
+/** The SDK can keep a tab's session even when another tab has changed the server's selection. */
+export function selectedSession(orbit: OrbitInstance, id: string | null | undefined, verified = false): boolean {
+  const { client, session } = orbit;
+  if (!id || !client || session?.id !== id || client.lastActiveSessionId !== id) return false;
+  const selected = client.sessions.find((candidate) => candidate.id === id);
+  return selected?.status === session.status && (session.status === "pending" || (verified && session.status === "active"));
+}
+
+/** Select the completed attempt's own session before leaving the form or enrolling a factor. */
+export async function finishAuth(runtime: AuthRuntime, sessionId: string): Promise<"pending" | "active" | "superseded"> {
+  const { orbit } = runtime;
+  const session = findSession(orbit, sessionId);
+  const pending = typeof session !== "string" && session.status === "pending";
+  if (!pending || orbit.session?.id !== sessionId) {
+    try {
+      await activateSession(orbit, sessionId);
+    } catch (error) {
+      if (toAuthError(error).code !== "session_pending") throw error;
+      return selectedSession(orbit, sessionId) ? "pending" : "superseded";
+    }
+    runtime.refresh();
   }
-  await activateSession(runtime.orbit, sessionId);
-  runtime.refresh();
-  if (redirectUrl) runtime.navigate(redirectUrl, { replace: true });
+  if (pending || (orbit.session?.id === sessionId && orbit.session.status === "pending")) {
+    return selectedSession(orbit, sessionId) ? "pending" : "superseded";
+  }
+  return "active";
 }
 
 export async function signOut(runtime: AuthRuntime, opts?: { sessionId?: string; redirectUrl?: string }): Promise<void> {
@@ -96,7 +111,9 @@ export async function refreshClient(orbit: OrbitInstance): Promise<void> {
 export async function reloadOrbit(orbit: OrbitInstance): Promise<void> {
   if (typeof orbit.load === "function") {
     try {
-      await orbit.load();
+      // `load()` answers from memory once it has run.
+      if (orbit.loaded) await refreshClient(orbit);
+      else await orbit.load();
     } catch {
       // State may already be current; callers re-read from the instance.
     }

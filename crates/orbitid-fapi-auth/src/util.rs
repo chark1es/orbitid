@@ -32,7 +32,7 @@ pub fn safe_origin(value: &str) -> Option<String> {
 fn home_url(state: &AppState) -> String {
     let settings = state.settings.get();
     if settings.application.home_url.is_empty() {
-        state.env.base_url.clone()
+        state.public_auth_base_url().to_owned()
     } else {
         settings.application.home_url.clone()
     }
@@ -75,6 +75,7 @@ pub fn validate_redirect_url(
         .allowed_origins
         .iter()
         .chain(app.allowed_redirect_origins.iter())
+        .chain(state.env.proxy_url.iter())
     {
         if let Some(origin) = safe_origin(origin) {
             allowed.push(origin);
@@ -289,42 +290,7 @@ impl Reply {
     }
 }
 
-/// The browser-binding cookie for an OAuth/SSO flow (`__orbit_oauth`).
-pub fn oauth_browser_cookie(state: &AppState, headers: &HeaderMap, nonce: &str) -> String {
-    use orbitid_core::http::cookies::{set_cookie, CookieOptions, SameSite};
-    let secure = state.env.base_url.starts_with("https://")
-        || orbitid_core::http::request_is_secure(
-            headers,
-            &state.env.base_url,
-            state.env.trust_proxy,
-        );
-    set_cookie(
-        orbitid_federation::BROWSER_COOKIE,
-        nonce,
-        &CookieOptions {
-            path: orbitid_federation::BROWSER_COOKIE_PATH.into(),
-            http_only: true,
-            secure,
-            same_site: if secure {
-                SameSite::None
-            } else {
-                SameSite::Lax
-            },
-            max_age: Some(orbitid_federation::BROWSER_COOKIE_TTL_SECONDS),
-            domain: None,
-        },
-    )
-}
-
-/// `deleteCookie(c, "__orbit_oauth", { path: "/v1" })`: the binding cookie is
-/// single-use, so a completed (or refused) callback removes it.
-pub fn clear_oauth_browser_cookie() -> String {
-    orbitid_core::http::cookies::clear_cookie(
-        orbitid_federation::BROWSER_COOKIE,
-        orbitid_federation::BROWSER_COOKIE_PATH,
-        false,
-    )
-}
+pub use orbitid_federation::{clear_oauth_browser_cookie, oauth_browser_cookie};
 
 /// Best-effort header string.
 pub fn header(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -342,6 +308,11 @@ pub fn client_ip(state: &AppState, headers: &HeaderMap) -> String {
 /// Rate-limit hit (`429` with `Retry-After` through `OrbitError`).
 pub async fn hit(state: &AppState, key: &str, max: i64, window_ms: i64) -> Result<()> {
     orbitid_core::http::rate_limit::hit(state, key, max, window_ms).await
+}
+
+/// An invitation Accept URL can itself contain an encoded destination.
+pub fn bounded_completion_redirect(value: Option<String>) -> Result<Option<String>> {
+    bounded(value, 8192, "action_complete_redirect_url")
 }
 
 /// Trims and bounds a request field the way the zod `shortText` schemas did.

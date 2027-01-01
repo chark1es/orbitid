@@ -1,6 +1,7 @@
 import type { SignInFactor as SignInFactorJSON, SignInJSON, SignInStatus } from "@orbitid/shared";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import type { FapiClient } from "../fapi";
+import { fitInvitationRedirect, MAX_REDIRECT_LENGTH, UNSAFE_CHARS } from "../util/url";
 import { fetchData } from "./base";
 import { Verification } from "./verification";
 import {
@@ -231,11 +232,13 @@ export class SignIn {
       identifier: params.identifier,
       strategy: params.strategy,
       password: params.password,
-      redirect_url: params.redirectUrl,
+      redirect_url: fitInvitationRedirect(params.redirectUrl, params.actionCompleteRedirectUrl, this.fapi),
       action_complete_redirect_url: params.actionCompleteRedirectUrl,
       ticket: params.ticket,
       transfer: params.transfer,
     });
+    // A new attempt without a prepared factor must not inherit an earlier provider redirect.
+    this.firstFactorVerification = null;
     this.update(json);
     this.track(json, params.strategy);
     return this;
@@ -254,7 +257,7 @@ export class SignIn {
       strategy: params.strategy,
       email_address_id: params.emailAddressId,
       phone_number_id: params.phoneNumberId,
-      redirect_url: params.redirectUrl,
+      redirect_url: params.strategy === "email_link" ? params.redirectUrl : fitInvitationRedirect(params.redirectUrl, undefined, this.fapi),
       action_complete_redirect_url: params.actionCompleteRedirectUrl,
     });
     this.update(json);
@@ -316,14 +319,39 @@ export class SignIn {
   async authenticateWithRedirect(params: AuthenticateWithRedirectParams): Promise<this> {
     // The provider navigates away before the attempt can complete; the return leg commits this.
     rememberSignInStrategy(params.strategy);
+    // The form can exceed create's 2048-character limit just by wrapping a valid invitation.
+    // Send the destination once and restore the full form URL at enterprise/start, which validates both origins.
+    const form = params.strategy === "enterprise_sso" && params.redirectUrl?.length > MAX_REDIRECT_LENGTH
+      ? new URL(params.redirectUrl) : null;
+    form?.searchParams.delete("redirect_url");
     await this.create({
       strategy: params.strategy,
       identifier: params.identifier ?? params.emailAddress ?? params.phoneNumber,
-      redirectUrl: params.redirectUrl,
+      redirectUrl: form && form.href.length <= MAX_REDIRECT_LENGTH ? form.href : params.redirectUrl,
       actionCompleteRedirectUrl: params.redirectUrlComplete,
     });
-    const target = this.firstFactorVerification?.externalVerificationRedirectUrl;
+    let target = this.firstFactorVerification?.externalVerificationRedirectUrl;
     if (!target) throw new Error("OrbitID did not return an external verification redirect URL");
+    if (params.strategy === "enterprise_sso") {
+      // Accept discovery from either configured base and start on the one that received the client cookie.
+      const path = "/v1/client/enterprise/start";
+      const start = new URL(this.fapi.buildUrl(path));
+      // Normalize only configured URLs. Parsing the returned path would erase dot segments.
+      const [returned] = target.split(/[?#]/, 1);
+      const matches = returned === start.href ||
+        (this.fapi.frontendApi && returned === new URL(this.fapi.frontendApi + path).href);
+      if (!matches || UNSAFE_CHARS.test(target)) {
+        throw new Error("OrbitID did not return an enterprise start URL");
+      }
+      start.search = new URL(target).search;
+      if (form) {
+        start.searchParams.set("redirect_url", params.redirectUrl);
+        if (params.redirectUrlComplete?.length > MAX_REDIRECT_LENGTH && !start.searchParams.has("action_complete_redirect_url")) {
+          start.searchParams.set("action_complete_redirect_url", new URL(params.redirectUrlComplete, form.origin).href);
+        }
+      }
+      target = start.href;
+    }
     this.fapi.redirectTo(target);
     return this;
   }

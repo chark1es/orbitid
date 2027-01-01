@@ -71,6 +71,7 @@ async fn advance_after_first_atomic(
     tx.commit().await?;
     apply_client_token(headers, state, cookies, result.client_token.clone());
     apply_trusted_device(
+        headers,
         state,
         cookies,
         &TrustedDeviceCookie {
@@ -254,6 +255,7 @@ pub async fn attempt(
         tx.commit().await?;
         apply_client_token(&headers, &state, &mut cookies, result.client_token.clone());
         apply_trusted_device(
+            &headers,
             &state,
             &mut cookies,
             &TrustedDeviceCookie {
@@ -427,6 +429,7 @@ pub async fn attempt(
     tx.commit().await?;
     apply_client_token(&headers, &state, &mut cookies, result.client_token.clone());
     apply_trusted_device(
+        &headers,
         &state,
         &mut cookies,
         &TrustedDeviceCookie {

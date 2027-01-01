@@ -113,7 +113,18 @@ async fn pending_sessions_may_only_enrol_a_factor() {
         .expect("uri")
         .starts_with("otpauth://"));
 
-    enable_totp(&user.client).await;
+    // The original waiting tab polls after the callback tab has shown the QR.
+    let repeated = user
+        .client
+        .post("/v1/client/me/totp", Some(json!({})), &[])
+        .await;
+    assert_status(&repeated, StatusCode::OK);
+    assert_eq!(repeated.value()["response"], totp.value()["response"]);
+    let first = totp.value()["response"]["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(enable_totp_code(&user.client, &first).await, StatusCode::OK);
     let status: String = sqlx::query_scalar("SELECT status FROM sessions WHERE id = $1")
         .bind(&user.auth.session.id)
         .fetch_one(&h.state().pool)

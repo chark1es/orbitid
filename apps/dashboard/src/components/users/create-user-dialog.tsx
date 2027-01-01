@@ -165,9 +165,11 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
             <div className="space-y-0.5">
               <Label htmlFor="create-require-reset">Require a new password at first sign-in</Label>
               <p id="create-require-reset-hint" className="text-xs text-muted-foreground">
-                {form.password
-                  ? "The password above is temporary. The user replaces it before their first session starts."
-                  : "Applies when you set a password above."}
+                {!form.password
+                  ? "Applies when you set a password above."
+                  : form.requirePasswordReset
+                    ? "The password above is temporary. The user replaces it at their first sign-in, unless they use enterprise SSO or passwords are turned off."
+                    : "The user keeps the password above."}
               </p>
             </div>
             <Switch

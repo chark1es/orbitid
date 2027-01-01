@@ -4,7 +4,7 @@ import { connectionsQuery } from "../../lib/page-queries";
 import { useState } from "react";
 import type { EnterpriseConnectionJSON } from "@orbitid/shared";
 import { toast } from "sonner";
-import { api, getApiUrl } from "../../lib/api";
+import { api, getApiUrl, getAuthBases } from "../../lib/api";
 import { unwrapList } from "../_config/data";
 import {
   errorMessage,
@@ -13,10 +13,10 @@ import {
   normalizeDomain,
   parseJsonRecord,
 } from "../_config/settings";
-import { type SsoForm, EMPTY_FORM, samlSpDetails } from "./model";
+import { type SsoForm, EMPTY_FORM } from "./model";
 
 export function useEnterpriseSso() {
-  const apiBase = getApiUrl();
+  const bases = getAuthBases();
   const query = useQuery(connectionsQuery);
   const connections = unwrapList<EnterpriseConnectionJSON>(query.data);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -163,10 +163,10 @@ export function useEnterpriseSso() {
     }
   };
 
-  const downloadMetadata = async (connection: EnterpriseConnectionJSON) => {
-    const { metadataUrl } = samlSpDetails(connection, apiBase);
+  const downloadMetadata = async (connection: EnterpriseConnectionJSON, metadataPath: string) => {
     try {
-      const response = await fetch(metadataUrl);
+      // Keep downloads on the dashboard origin even when the public SP is cross-origin.
+      const response = await fetch(getApiUrl() + metadataPath);
       if (!response.ok) throw new Error(`Metadata request failed (${response.status})`);
       const text = await response.text();
       const blob = new Blob([text], { type: "application/xml" });
@@ -200,7 +200,7 @@ export function useEnterpriseSso() {
     deleting,
     updatingAdvanced,
     secretForm,
-    apiBase,
+    bases,
     query,
     connections,
     openWizard,

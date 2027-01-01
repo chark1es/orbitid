@@ -1,4 +1,4 @@
-import { Separator } from "@orbitid/ui";
+import { Checkbox, Label, Separator } from "@orbitid/ui";
 import { useAuthRuntime } from "../../_shared/w6";
 import type { SignUpProps } from "../../_shared/types";
 import type { SignUpFlow } from "../flow";
@@ -28,7 +28,7 @@ export function Divider() {
   );
 }
 
-export function LegalConsent() {
+function LegalConsent() {
   const { t, environment } = useAuthRuntime();
   const terms = environment.app.termsUrl;
   const privacy = environment.app.privacyUrl;
@@ -58,5 +58,38 @@ export function LegalConsent() {
         t("signUp.start.legalConsentPlain")
       )}
     </span>
+  );
+}
+
+export function LegalConsentField({
+  value,
+  onChange,
+  error,
+}: {
+  value: boolean;
+  onChange: (value: boolean) => void;
+  error?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-start gap-2">
+        <Checkbox
+          id="legal-accepted"
+          checked={value}
+          onCheckedChange={(checked) => onChange(checked === true)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "legal-error" : undefined}
+          className="mt-0.5"
+        />
+        <Label htmlFor="legal-accepted" className="font-normal leading-snug">
+          <LegalConsent />
+        </Label>
+      </div>
+      {error ? (
+        <p id="legal-error" role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
   );
 }

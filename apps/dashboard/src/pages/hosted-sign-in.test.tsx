@@ -2,6 +2,7 @@ import { TestRouter } from "../test/router";
 import { useLocation } from "@tanstack/react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { setApiUrl } from "../lib/api";
 import { getRouter } from "../router";
 import { oauthReturnUrl } from "./_login/hosted-layout";
 
@@ -91,9 +92,28 @@ describe("hosted sign-in", () => {
 describe("oauthReturnUrl", () => {
   const origin = "https://orbit.example";
   it("comes back to an organization invitation link on this instance", () => {
+    setApiUrl(origin);
     const link = "https://orbit.example/v1/client/organization_invitations/accept?ticket=t";
     expect(oauthReturnUrl(link, origin)).toBe(link);
+    expect(oauthReturnUrl(link + "&signed_in=1", origin)).toBe(link + "&signed_in=1");
+    expect(oauthReturnUrl(link.replace("/v1/", "/__orbit/v1/"), origin)).toBeNull();
     expect(oauthReturnUrl(link.replace("orbit.example", "evil.example"), origin)).toBeNull();
+  });
+  it("accepts only the configured invitation path on the hosted origin", () => {
+    const hosted = "https://id.example.com";
+    const api = hosted + "/issuer";
+    setApiUrl(api);
+    const path = "/v1/client/organization_invitations/accept?ticket=t&signed_in=1";
+    expect(oauthReturnUrl(api + path, hosted)).toBe(api + path);
+    expect(oauthReturnUrl("/issuer" + path, hosted)).toBe(api + path);
+    expect(oauthReturnUrl("/other/../issuer" + path, hosted)).toBeNull();
+    expect(oauthReturnUrl("//id.example.com/issuer" + path, hosted)).toBeNull();
+    expect(oauthReturnUrl(hosted + path, hosted)).toBeNull();
+    expect(oauthReturnUrl(hosted + "/other" + path, hosted)).toBeNull();
+    expect(oauthReturnUrl(api + "/other/.." + path, hosted)).toBeNull();
+    expect(oauthReturnUrl(api + "/v1/client", hosted)).toBeNull();
+    expect(oauthReturnUrl("https://evil.example/issuer" + path, hosted)).toBeNull();
+    expect(oauthReturnUrl(api + path, "https://app.example.com")).toBeNull();
   });
   it("keeps authorize requests and the device page on this instance", () => {
     expect(oauthReturnUrl("https://orbit.example/oauth/authorize?x=1", origin)).toBe("https://orbit.example/oauth/authorize?x=1");

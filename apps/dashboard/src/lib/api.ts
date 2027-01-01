@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient, type UseQueryOptions } from "@ta
 declare global {
   interface Window {
     /** Injected by the OrbitID server into the dashboard it serves. */
-    __ORBITID__?: { apiUrl?: string; publishableKey?: string; database?: string };
+    __ORBITID__?: { apiUrl?: string; proxyUrl?: string; publishableKey?: string; database?: string };
   }
 }
 
@@ -30,6 +30,16 @@ export const getApiUrl = (): string => {
   if (typeof sessionStorage === "undefined") return DEFAULT_API_URL;
   return sessionStorage.getItem(API_URL_KEY) ?? DEFAULT_API_URL;
 };
+
+/** Provider registration endpoints, with the public application first. */
+export function getAuthBases() {
+  const canonical = getApiUrl().replace(/\/+$/, "");
+  const proxy = typeof window !== "undefined" && window.__ORBITID__?.proxyUrl?.replace(/\/+$/, "");
+  return proxy && proxy !== canonical
+    ? [{ url: proxy, label: "Proxied apps", hosted: false }, { url: canonical, label: "Dashboard and hosted forms", hosted: true }]
+    : [{ url: canonical, label: "", hosted: false }];
+}
+
 export const setApiUrl = (url: string | null) => {
   if (typeof sessionStorage === "undefined") return;
   const trimmed = url?.trim().replace(/\/+$/, "") ?? "";
@@ -46,6 +56,12 @@ export const isSameOrigin = (url: string = getApiUrl()): boolean => {
     return false;
   }
 };
+
+/** Hosted forms use the canonical mount. A separate Vite dev server proxies /v1 at its own origin. */
+export function accountApiUrl(): string {
+  const api = getApiUrl();
+  return isSameOrigin(api) ? api.replace(/\/+$/, "") : window.location.origin;
+}
 
 export class ApiError extends Error {
   constructor(

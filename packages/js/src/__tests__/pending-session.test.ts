@@ -3,7 +3,7 @@ import { OrbitID } from "../orbit";
 import { setClientUatCookie, setSessionCookie } from "../util/cookies";
 import { decodeJwtPayload } from "../util/jwt";
 import {
-  ApiMock, clearCookies, clientJSON, cookieValue, environmentJSON, fakeJwt, publishableKey, sessionJSON,
+  ApiMock, clearCookies, clientJSON, cookieValue, environmentJSON, fakeJwt, publishableKey, sessionJSON, signInJSON,
 } from "./helpers";
 
 /**
@@ -19,6 +19,9 @@ function pendingApi(overrides: { token?: () => { status?: number; body: unknown 
       return { body: { response: client, client } };
     }
     if (call.method === "GET" && call.path === "/v1/client/environment") return { body: { response: environmentJSON() } };
+    if (call.method === "POST" && call.path === "/v1/client/sessions/sess_pending/touch") {
+      return { body: { response: sessionJSON({ id: "sess_pending", status: "pending" }) } };
+    }
     if (call.method === "POST" && call.path === "/v1/client/sessions/sess_pending/tokens") {
       if (overrides.token) return overrides.token();
       minted = fakeJwt({ sid: "sess_pending", sts: "pending", nonce: Math.random() });
@@ -46,6 +49,162 @@ describe("pending-MFA sessions keep their auth cookies", () => {
     vi.useRealTimers();
     clearCookies();
     localStorage.clear();
+  });
+
+  it("awaits the active cookie on enrollment and ignores a late pending mint for the same session", async () => {
+    const session = sessionJSON({ status: "pending" });
+    const client = clientJSON({ sessions: [session], last_active_session_id: session.id });
+    const pending = fakeJwt({ sid: session.id, sts: "pending" });
+    const active = fakeJwt({ sid: session.id, sts: "active" });
+    let releasePending!: () => void;
+    let releaseActive!: () => void;
+    const late = new Promise<void>((resolve) => { releasePending = resolve; });
+    const mint = new Promise<void>((resolve) => { releaseActive = resolve; });
+    let requests = 0;
+    const api = new ApiMock(async ({ path }) => {
+      if (path === "/v1/client") return { body: { response: client, client } };
+      if (path.endsWith("/environment")) return { body: { response: environmentJSON() } };
+      if (path.endsWith("/touch")) return { body: { response: session, client } };
+      if (path.endsWith("/tokens")) {
+        const token = session.status === "pending" ? pending : active;
+        if (++requests === 2) await late;
+        if (token === active) await mint;
+        return { body: { jwt: token } };
+      }
+      return { status: 404, body: {} };
+    });
+    const orbit = new OrbitID(publishableKey, { fetch: api.fetch });
+    await orbit.load();
+    expect(cookieValue("__session")).toBe(pending);
+    const observed: (string | null)[] = [];
+    orbit.addListener(({ session }) => {
+      if (session?.status === "active") observed.push(cookieValue("__session"));
+    });
+    const oldMint = orbit.session!.getToken({ skipCache: true });
+    session.status = "active";
+    const synced = vi.fn();
+    const refresh = orbit.refreshClient().then(synced);
+    await vi.waitFor(() => expect(requests).toBe(3));
+    expect(synced).not.toHaveBeenCalled();
+    releaseActive();
+    await refresh;
+    expect(cookieValue("__session")).toBe(active);
+    expect(observed).toEqual([active]);
+    await orbit.setActive({ session: session.id });
+    await orbit.refreshClient();
+    releasePending();
+    await oldMint;
+    expect(await orbit.session!.getToken()).toBe(active);
+    expect(cookieValue("__session")).toBe(active);
+    expect(requests).toBe(3);
+    orbit.dispose();
+  });
+
+  it.each(["client", "timer", "timer after idle"])("defers activation after a 503 until the active cookie is installed (%s)", async (retry) => {
+    vi.useFakeTimers();
+    const session = sessionJSON({ status: "pending" });
+    const idle = retry === "timer after idle" ? 60_000 : 0;
+    let client = clientJSON({ sessions: idle ? [] : [session] });
+    const issued = { now: Date.now() + idle };
+    const pending = fakeJwt({ sid: session.id, sts: "pending" }, issued);
+    const active = fakeJwt({ sid: session.id, sts: "active" }, issued);
+    let attempts = 0;
+    const api = new ApiMock(({ path }) => {
+      if (path === "/v1/client") return { body: { response: client, client } };
+      if (path.endsWith("/environment")) return { body: { response: environmentJSON() } };
+      if (path.endsWith("/tokens")) {
+        if (session.status === "pending") return { body: { jwt: pending } };
+        if (++attempts === 1) return { status: 503, body: { errors: [{ code: "internal_server_error", message: "deploying" }] } };
+        return { body: { jwt: active } };
+      }
+      return { status: 404, body: {} };
+    });
+    const orbit = new OrbitID(publishableKey, { fetch: api.fetch });
+    try {
+      await orbit.load();
+      if (idle) {
+        expect(orbit.session).toBeNull();
+        await vi.advanceTimersByTimeAsync(idle);
+        client = clientJSON({ sessions: [session] });
+        await orbit.refreshClient();
+        expect(orbit.session?.status).toBe("pending");
+      }
+      expect(cookieValue("__session")).toBe(pending);
+      const observed: (string | null)[] = [];
+      orbit.addListener(({ session }) => {
+        if (session?.status === "active") observed.push(cookieValue("__session"));
+      });
+      session.status = "active";
+      await expect(orbit.refreshClient()).rejects.toMatchObject({ status: 503 });
+      expect(cookieValue("__session")).toBe(pending);
+      expect(observed).toEqual([]);
+
+      if (retry === "client") await orbit.refreshClient();
+      else await vi.advanceTimersByTimeAsync(51_000);
+      expect(attempts).toBe(2);
+      expect(cookieValue("__session")).toBe(active);
+      expect(observed).toEqual([active]);
+      await orbit.refreshClient();
+      expect(observed).toEqual([active, active]);
+    } finally {
+      orbit.dispose();
+    }
+  });
+
+  it("refreshes a 30-second token 20 seconds after explicit activation following signed-out idle", async () => {
+    vi.useFakeTimers();
+    const session = sessionJSON();
+    let client = clientJSON({ sign_in: signInJSON({ status: "needs_new_password" }) });
+    const api = new ApiMock(({ path }) => {
+      if (path === "/v1/client") return { body: { response: client, client } };
+      if (path.endsWith("/environment")) return { body: { response: environmentJSON() } };
+      if (path.endsWith("/reset_password")) {
+        client = clientJSON({ sessions: [session] });
+        return { body: { response: signInJSON({ status: "complete", created_session_id: session.id }), client } };
+      }
+      if (path.endsWith("/touch")) return { body: { response: session, client } };
+      if (path.endsWith("/tokens")) return { body: { jwt: fakeJwt({ sid: session.id }, { lifetimeSeconds: 30 }) } };
+      return { status: 404, body: {} };
+    });
+    const orbit = new OrbitID(publishableKey, { fetch: api.fetch });
+    try {
+      await orbit.load();
+      expect(orbit.session).toBeNull();
+      await vi.advanceTimersByTimeAsync(60_000);
+      const attempt = await orbit.signIn.resetPassword({ password: "N3w-Password!23" });
+      await orbit.setActive({ session: attempt.createdSessionId });
+      const requests = () => api.countCalls("POST", `/v1/client/sessions/${session.id}/tokens`);
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(requests()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(requests()).toBe(2);
+    } finally {
+      orbit.dispose();
+    }
+  });
+
+  it.each(["unchanged", "reacquired"])("respects stopTokenRefresh on client refresh (%s pending session)", async (state) => {
+    vi.useFakeTimers();
+    const { api } = pendingApi();
+    const orbit = new OrbitID(publishableKey, { fetch: api.fetch });
+    try {
+      await orbit.load();
+      const requests = () => api.countCalls("POST", "/v1/client/sessions/sess_pending/tokens");
+      const initial = requests();
+      orbit.stopTokenRefresh();
+      if (state === "reacquired") await orbit.setActive({ session: null });
+      await orbit.refreshClient();
+      expect(orbit.session?.status).toBe("pending");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(requests()).toBe(initial);
+
+      await orbit.setActive({ session: "sess_pending" });
+      const resumed = requests();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(requests()).toBe(resumed + 1);
+    } finally {
+      orbit.dispose();
+    }
   });
 
   it("keeps minting the pending token on the refresh schedule", async () => {

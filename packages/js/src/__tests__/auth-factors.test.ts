@@ -35,7 +35,12 @@ describe("trusted devices, email second factor and guest accounts", () => {
       }
       if (key === "POST /v1/client/sessions/sess_1/tokens") return { body: { jwt: fakeJwt() } };
       if (key === "POST /v1/client/sign_ins/sia_1/prepare_second_factor") {
-        return { body: { response: signInJSON({ status: "needs_second_factor" }) } };
+        return { body: { response: signInJSON({
+          status: "needs_second_factor",
+          second_factor_verification: {
+            status: "unverified", strategy: "email_code", email_address_id: "idn_e1", attempts: 0, expire_at: null,
+          },
+        }) } };
       }
       if (key === "POST /v1/client/sign_ins/sia_1/attempt_second_factor") {
         return {
@@ -95,7 +100,8 @@ describe("trusted devices, email second factor and guest accounts", () => {
   it("passes the email address id when preparing an email second factor", async () => {
     const { api, orbit } = setup();
     await orbit.load();
-    await orbit.signIn.prepareSecondFactor({ strategy: "email_code", emailAddressId: "idn_e1" });
+    const prepared = await orbit.signIn.prepareSecondFactor({ strategy: "email_code", emailAddressId: "idn_e1" });
+    expect(prepared.secondFactorVerification?.emailAddressId).toBe("idn_e1");
     expect(api.lastCall("POST", "/v1/client/sign_ins/sia_1/prepare_second_factor")?.body).toMatchObject({
       strategy: "email_code",
       email_address_id: "idn_e1",

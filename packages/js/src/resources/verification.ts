@@ -3,6 +3,8 @@ import type { VerificationJSON } from "@orbitid/shared";
 export class Verification {
   status: VerificationJSON["status"];
   strategy: string;
+  phoneNumberId?: string;
+  emailAddressId?: string;
   attempts: number | null;
   expireAt: number | null;
   externalVerificationRedirectUrl: string | null;
@@ -12,6 +14,8 @@ export class Verification {
   constructor(json: VerificationJSON) {
     this.status = json.status;
     this.strategy = json.strategy;
+    this.phoneNumberId = json.phone_number_id;
+    this.emailAddressId = json.email_address_id;
     this.attempts = json.attempts ?? null;
     this.expireAt = json.expire_at ?? null;
     this.externalVerificationRedirectUrl = json.external_verification_redirect_url ?? null;
