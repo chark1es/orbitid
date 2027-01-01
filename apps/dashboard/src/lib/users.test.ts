@@ -41,6 +41,15 @@ describe("buildCreateUserPayload", () => {
     expect(payload.skip_password_checks).toBe(true);
   });
 
+  it("asks for a password reset only when a password is set, and lets the operator opt out", () => {
+    const form = { ...emptyCreateUserForm(), email: "ada@example.com" };
+    expect(buildCreateUserPayload(form)).not.toHaveProperty("password_reset_required");
+    expect(buildCreateUserPayload({ ...form, password: "Temp0rary!" }).password_reset_required).toBe(true);
+    expect(buildCreateUserPayload({ ...form, password: "Temp0rary!", requirePasswordReset: false })).not.toHaveProperty(
+      "password_reset_required",
+    );
+  });
+
   it("rejects metadata that is valid JSON but not an object", () => {
     expect(() => buildCreateUserPayload({ ...emptyCreateUserForm(), publicMetadata: "[]" })).toThrow(
       "Public metadata: Expected a JSON object",

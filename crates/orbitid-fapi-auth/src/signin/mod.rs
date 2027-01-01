@@ -9,6 +9,7 @@ pub mod first_attempt;
 pub mod first_prepare;
 pub mod helpers;
 pub mod recovery;
+mod required_reset;
 pub mod reset;
 pub mod second_factor;
 pub mod second_factor_attempt;

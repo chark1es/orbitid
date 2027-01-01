@@ -285,7 +285,8 @@ pub async fn change_password(
     // password live, or the new one live while old sessions keep working.
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        "UPDATE users SET password_hash = $1, password_updated_at = $2, updated_at = $2 \
+        "UPDATE users SET password_hash = $1, password_updated_at = $2, \
+         password_reset_required = false, updated_at = $2 \
          WHERE id = $3",
     )
     .bind(&password_hash)
@@ -356,7 +357,8 @@ pub async fn remove_password(
     }
     orbitid_identity::users::reset_failed_attempts_on(&mut tx, &me.user.id).await?;
     sqlx::query(
-        "UPDATE users SET password_hash = NULL, password_updated_at = NULL, updated_at = $1 \
+        "UPDATE users SET password_hash = NULL, password_updated_at = NULL, \
+         password_reset_required = false, updated_at = $1 \
          WHERE id = $2",
     )
     .bind(now())

@@ -276,7 +276,7 @@ export default function Page() {
         <Field
           label="Sign-up mode"
           htmlFor="sign-up-mode"
-          description="Restricted mode requires an invitation. Waitlist collects addresses for approval."
+          description="Restricted mode requires an invitation, to the app or to an organization. Waitlist collects addresses for approval; the invited skip it."
           className="max-w-md"
         >
           <Select value={settings.signUp.mode} onValueChange={(mode) => editor.patch({ signUp: { mode } })}>

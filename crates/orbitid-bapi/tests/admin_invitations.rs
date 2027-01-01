@@ -66,6 +66,8 @@ async fn creates_an_invitation_with_a_ticket_url_and_notifies_the_invitee() {
     let url = invitation["url"].as_str().expect("url");
     assert!(url.contains("/sign-up?__orbit_ticket="), "{url}");
     assert!(!ticket_from_url(url).is_empty());
+    // The sign-up form fills in the invited address, the only one the ticket admits.
+    assert!(url.contains("&identifier=invitee%40example%2Ecom"), "{url}");
 
     let emails = capture.emails.lock().expect("capture");
     let mail = emails.last().expect("mail");

@@ -1,6 +1,6 @@
 # Signing key rotation and withdrawal
 
-Run database migrations 0025 and 0026 before serving the new release. Drain old replicas before the first
+The server applies migrations 0025 and 0026 itself when the new release starts. Drain old replicas before the first
 rotation. Old servers cannot interpret pending or withdrawn keys. Make an encrypted backup first. Verify
 that a nonempty signing key table has exactly one active signer and the original encryption key is available.
 An empty table bootstraps its first signer automatically.

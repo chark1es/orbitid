@@ -1,20 +1,23 @@
 //! Password reset completion. Ported from `modules/sign-in/first-factor.ts`
-//! (`reset_password`).
+//! (`reset_password`). A reset the operator required, rather than one the user
+//! recovered, is finished by [`crate::signin::required_reset`].
 
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::OrbitJson;
-use orbitid_core::models::SignInRow;
+use orbitid_core::models::{SignInRow, UserRow};
 use orbitid_core::state::AppState;
 use orbitid_identity::client_auth::client_azp;
 use orbitid_identity::enterprise_access::assert_additional_identifications_allowed;
 use orbitid_identity::grants::revoke_grants_for_user_on;
+use orbitid_identity::serializers::{serialize_user_on, UserSerializeOptions};
 use orbitid_identity::sessions::end_sessions_for_user_on;
 use orbitid_identity::trusted_devices::revoke_all_trusted_devices_on;
-use orbitid_identity::users::primary_email;
+use orbitid_identity::users::{primary_email, require_user_on};
 use orbitid_identity::verifications::get_verification_by_id;
 use orbitid_platform::mail::{send_email, EmailTemplate, SendEmailInput};
+use orbitid_platform::webhooks::emit_event_on;
 
 use crate::signin::complete::AfterFirstStatus;
 use crate::signin::core::{
@@ -25,6 +28,7 @@ use crate::signin::helpers::{
     after_first, load_sign_in, open_client, reload, respond_sign_in, user_for_row,
 };
 use crate::signin::recovery::recovery_factor_from_verification;
+use crate::signin::required_reset;
 use crate::signin::shared::ResetPasswordBody;
 use crate::state::FactorState;
 use crate::util::Reply;
@@ -41,13 +45,14 @@ pub async fn reset_password(
     let azp = client_azp(&headers);
     let row = load_sign_in(&state, &client.id, &id).await?;
     let mut current = as_sign_in_state(&row);
+    let required = current.required_reset == Some(true);
+    let recovered = current
+        .reset_password
+        .as_ref()
+        .is_some_and(|reset| reset.verified);
     if row.status != "needs_new_password"
         || row.abandon_at <= orbitid_core::http::now()
-        || !current
-            .reset_password
-            .as_ref()
-            .map(|reset| reset.verified)
-            .unwrap_or(false)
+        || !(required || recovered)
     {
         return Err(OrbitError::bad_request(
             error_codes::CLIENT_STATE_INVALID,
@@ -56,6 +61,28 @@ pub async fn reset_password(
     }
     let user = user_for_row(&state, &row).await?;
     assert_sign_in_allowed(&user)?;
+    let sign_out = sign_out.unwrap_or_else(|| {
+        state
+            .settings
+            .get()
+            .password
+            .sign_out_of_other_sessions_on_reset
+    });
+    if required {
+        assert_additional_identifications_allowed(&state, &user.id).await?;
+        required_reset::finish(
+            &state,
+            &headers,
+            &row,
+            &user,
+            &password,
+            sign_out,
+            &mut cookies,
+        )
+        .await?;
+        let fresh = reload(&state, &row.id).await?;
+        return respond_sign_in(&state, &client, azp.as_deref(), &fresh, cookies).await;
+    }
     let verification = match current
         .first
         .as_ref()
@@ -99,13 +126,6 @@ pub async fn reset_password(
     assert_additional_identifications_allowed(&state, &user.id).await?;
     orbitid_credentials::assert_password_valid(&state, &password).await?;
     let password_hash = orbitid_credentials::hash_password(&password).await?;
-    let sign_out = sign_out.unwrap_or_else(|| {
-        state
-            .settings
-            .get()
-            .password
-            .sign_out_of_other_sessions_on_reset
-    });
     let now = orbitid_core::http::now();
     // Claim the sign-in first, then burn the one-time verification, both in one
     // transaction. A duplicate request racing this one loses the version CAS and
@@ -153,27 +173,7 @@ pub async fn reset_password(
             "Password reset has not been verified",
         ));
     }
-    sqlx::query(
-        "UPDATE users SET password_hash = $1, password_updated_at = $2, failed_attempts = 0, \
-         locked = false, lockout_expires_at = NULL, updated_at = $2 WHERE id = $3",
-    )
-    .bind(&password_hash)
-    .bind(now)
-    .bind(&user.id)
-    .execute(&mut *tx)
-    .await?;
-    // Recovery is the step an attacker who stole a session is least able to
-    // survive: every other session, every OIDC grant (including device-flow
-    // grants with no browser session) and every trusted browser is revoked in
-    // the same transaction as the password. A failed revocation therefore rolls
-    // the password update, the claimed sign-in and the consumed code back
-    // together, instead of leaving the attacker's session alive after a
-    // successful reset.
-    if sign_out {
-        end_sessions_for_user_on(&mut tx, &state, &user.id, "revoked", None).await?;
-        revoke_grants_for_user_on(&mut tx, &user.id).await?;
-    }
-    revoke_all_trusted_devices_on(&mut tx, &user.id).await?;
+    store_new_password_on(&mut tx, &state, &user, &password_hash, sign_out).await?;
     // The post-reset attempt state commits with the password change. A crash
     // after this transaction can no longer leave the row in
     // `resetting_password` with the new password already stored.
@@ -235,8 +235,58 @@ pub async fn reset_password(
     respond_sign_in(&state, &client, azp.as_deref(), &fresh, cookies).await
 }
 
+/// Writes the new password on the caller's transaction, which holds the user lock.
+///
+/// A reset is the step an attacker who stole a session or a password is least
+/// able to survive: every other session, every OIDC grant (including device-flow
+/// grants with no browser session) and every trusted browser is revoked in the
+/// same transaction as the password. A failed revocation therefore rolls the
+/// password update and the claimed sign-in back together, instead of leaving the
+/// attacker's session alive after a successful reset.
+pub(super) async fn store_new_password_on(
+    conn: &mut sqlx::PgConnection,
+    state: &AppState,
+    user: &UserRow,
+    password_hash: &str,
+    sign_out: bool,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE users SET password_hash = $1, password_updated_at = $2, \
+         password_reset_required = false, failed_attempts = 0, locked = false, \
+         lockout_expires_at = NULL, updated_at = $2 WHERE id = $3",
+    )
+    .bind(password_hash)
+    .bind(orbitid_core::http::now())
+    .bind(&user.id)
+    .execute(&mut *conn)
+    .await?;
+    if user.password_reset_required {
+        // Subscribers saw the requirement in `user.created`; tell them it is met.
+        let updated = require_user_on(conn, &user.id).await?;
+        let json = serialize_user_on(
+            conn,
+            state,
+            &updated,
+            UserSerializeOptions { backend: true },
+        )
+        .await?;
+        emit_event_on(
+            conn,
+            "user.updated",
+            serde_json::to_value(json).unwrap_or_default(),
+        )
+        .await?;
+    }
+    if sign_out {
+        end_sessions_for_user_on(conn, state, &user.id, "revoked", None).await?;
+        revoke_grants_for_user_on(conn, &user.id).await?;
+    }
+    revoke_all_trusted_devices_on(conn, &user.id).await?;
+    Ok(())
+}
+
 /// Post-commit, best-effort password-change notification.
-async fn send_password_changed_email(state: &AppState, user: &orbitid_core::models::UserRow) {
+pub(super) async fn send_password_changed_email(state: &AppState, user: &UserRow) {
     if let Ok(Some(email)) = primary_email(state, user).await {
         let mut input = SendEmailInput::new(email.email, EmailTemplate::PasswordChanged);
         if let Some(name) = &user.first_name {

@@ -2,10 +2,11 @@ import { useEffect, type ReactNode } from "react";
 import { ThemeToggle } from "../../components/layout/theme-toggle";
 
 /** The pages the server sends to the hosted sign-in to be resumed afterwards. */
-const RETURN_PATHS = new Set(["/oauth/authorize", "/oauth/device"]);
+const RETURN_PATHS = new Set(["/oauth/authorize", "/oauth/device", "/v1/client/organization_invitations/accept"]);
 
 /**
- * `redirect_url` when it is an authorize request or the device page on this instance, else `null`. The server only
+ * `redirect_url` when it is an authorize request, the device page or an organization invitation link on this instance,
+ * else `null`. The server only
  * sends those here, so anything else is someone else's link and is not followed.
  */
 export function oauthReturnUrl(raw: string | null, origin: string = window.location.origin): string | null {

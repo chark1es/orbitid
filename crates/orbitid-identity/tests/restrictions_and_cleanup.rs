@@ -91,7 +91,7 @@ async fn public_mode_allows_every_identifier() {
         &IdentifiersToCheck {
             emails: vec!["anyone@example.com".into()],
             phones: vec!["+15551234567".into()],
-            invitation_ticket: None,
+            invited: false,
         },
         true,
     )
@@ -173,21 +173,9 @@ async fn restricted_mode_requires_allowlist_or_invitation() {
 
     let (invitation_id, ticket) =
         insert_invitation(state, "ticket@example.com", "pending", None).await;
-    let allowed = assert_identifiers_allowed(
-        state,
-        &IdentifiersToCheck {
-            emails: vec!["ticket@example.com".into()],
-            invitation_ticket: Some(ticket),
-            ..Default::default()
-        },
-        false,
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        allowed.invitation_id.as_deref(),
-        Some(invitation_id.as_str())
-    );
+    let grant = validate_ticket(state, &ticket).await.unwrap();
+    assert_eq!(grant.invitation_id, invitation_id);
+    assert_eq!(grant.email, "ticket@example.com");
     // Validating does not consume.
     let status: String = sqlx::query_scalar("SELECT status FROM invitations WHERE id = $1")
         .bind(&invitation_id)

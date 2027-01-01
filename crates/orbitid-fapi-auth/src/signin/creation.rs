@@ -262,7 +262,7 @@ pub async fn create(
             } else {
                 Vec::new()
             },
-            invitation_ticket: None,
+            invited: false,
         },
         true,
     )

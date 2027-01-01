@@ -277,6 +277,7 @@ through the Node SDK with the same method names and camelCase parameters. Recent
 
 | Call | HTTP route |
 |---|---|
+| `client.users.createUser({ password, passwordResetRequired })` | `POST /v1/users` (`password_reset_required`: the user replaces the password at the next sign-in) |
 | `client.users.createUser({ passwordDigest, passwordHasher })` | `POST /v1/users` (`password_hasher`: `bcrypt`, `argon2` or `scrypt`) |
 | `client.organizations.createOrganizationMembershipRequest({ organizationId, userId, status? })` | `POST /v1/organizations/:id/membership_requests` |
 | `client.organizations.acceptOrganizationMembershipRequest({ organizationId, requestId })` | `POST /v1/organizations/:id/membership_requests/:rid/accept` (returns the membership) |

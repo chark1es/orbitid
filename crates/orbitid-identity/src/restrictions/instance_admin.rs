@@ -58,7 +58,7 @@ pub async fn create_invitation_on(
     .bind(now_ms)
     .fetch_one(&mut *conn)
     .await?;
-    let url = invitation_ticket_url(state, &ticket);
+    let url = invitation_ticket_url(state, &email, &ticket);
     let mut payload = serde_json::to_value(serialize_invitation(&row)).unwrap_or_default();
     if let Some(object) = payload.as_object_mut() {
         object.insert("url".into(), serde_json::json!(url));
@@ -67,12 +67,18 @@ pub async fn create_invitation_on(
     Ok((row, ticket))
 }
 
-fn invitation_ticket_url(state: &AppState, ticket: &str) -> String {
+/// The sign-up link of an instance invitation. The address goes along so the
+/// form can fill it in: the sign-up is refused for any other one.
+pub fn invitation_ticket_url(state: &AppState, email: &str, ticket: &str) -> String {
     let settings = state.settings.get();
     let base = settings.application.home_url.trim_end_matches('/');
+    let encode = |value| {
+        percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
+    };
     format!(
-        "{base}/sign-up?__orbit_ticket={}",
-        percent_encoding::utf8_percent_encode(ticket, percent_encoding::NON_ALPHANUMERIC)
+        "{base}/sign-up?__orbit_ticket={}&identifier={}",
+        encode(ticket),
+        encode(email)
     )
 }
 

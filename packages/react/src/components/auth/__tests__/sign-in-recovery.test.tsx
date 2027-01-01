@@ -69,6 +69,44 @@ describe("SignIn recovery and social providers", () => {
     });
   });
 
+  it("asks for a new password after the second factor when the operator set a temporary one", async () => {
+    const harness = setupAuth({ signedIn: false });
+    const signIn = makeSignIn(harness.instance, {
+      create: {
+        status: "needs_first_factor",
+        identifier: "ada@example.com",
+        supported_first_factors: [{ strategy: "password" }],
+      },
+      attemptFirstFactor: {
+        status: "needs_second_factor",
+        supported_second_factors: [{ strategy: "totp" }],
+        first_factor_verification: { status: "verified", strategy: "password" },
+      },
+      attemptSecondFactor: { status: "needs_new_password" },
+      resetPassword: { status: "complete", createdSessionId: "sess_1" },
+    });
+    renderSignIn(harness);
+
+    fireEvent.change(await screen.findByLabelText(/Email address/), { target: { value: "ada@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.change(await screen.findByLabelText(/^Password/), { target: { value: "Temp0rary-pass!" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByText("Verify your identity");
+    act(() => enterOtp("123456"));
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    fireEvent.change(await screen.findByLabelText(/New password/), { target: { value: "N3w-Password!23" } });
+    // Nothing was forgotten here, so the copy explains why a new password is needed.
+    expect(screen.getAllByText(/temporary password/).length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText(/Confirm password/), { target: { value: "N3w-Password!23" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
+
+    await waitFor(() => expect(signIn.resetPassword).toHaveBeenCalledWith(
+      expect.objectContaining({ password: "N3w-Password!23" }),
+    ));
+    await waitFor(() => expect(harness.instance.setActiveCalls.length).toBe(1));
+  });
+
   it("marks the last-used provider in the icon-only variant", async () => {
     const environment = authEnvironment();
     environment.userSettings.social = {

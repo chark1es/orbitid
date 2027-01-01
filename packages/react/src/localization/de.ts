@@ -90,6 +90,7 @@ export const de: LocalizationResource = {
     form_code_incorrect: "Falscher Code. Bitte versuche es erneut.",
     form_identifier_exists: "Diese Kennung wird bereits verwendet.",
     form_password_pwned: "Dieses Passwort wurde in einem Datenleck gefunden.",
+    form_password_unchanged: "Wähle ein Passwort, das sich von deinem aktuellen unterscheidet.",
     rate_limit_exceeded: "Zu viele Anfragen. Bitte versuche es später erneut.",
     session_reverification_required: "Bitte bestätige deine Identität, um fortzufahren.",
     unknown_error: "Etwas ist schiefgelaufen. Bitte versuche es erneut.",

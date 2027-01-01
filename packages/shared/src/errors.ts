@@ -23,6 +23,7 @@ export const ErrorCodes = {
   form_password_pwned: "form_password_pwned",
   form_password_length_too_short: "form_password_length_too_short",
   form_password_not_strong_enough: "form_password_not_strong_enough",
+  form_password_unchanged: "form_password_unchanged",
   form_username_invalid_length: "form_username_invalid_length",
   form_username_invalid_character: "form_username_invalid_character",
   form_code_incorrect: "form_code_incorrect",

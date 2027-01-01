@@ -93,7 +93,7 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
         <DialogHeader>
           <DialogTitle>Create user</DialogTitle>
           <DialogDescription>
-            Creates a user through the Backend API. Passwords are checked against the instance policy unless skipped.
+            Adds an account directly, without an invitation. Share the password with the user yourself; no email is sent.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => { event.preventDefault(); void editor.submit(); }} className="space-y-5">
@@ -159,6 +159,24 @@ export function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpen
                 autoComplete="off"
               />
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 rounded-[4px] border border-border p-3">
+            <div className="space-y-0.5">
+              <Label htmlFor="create-require-reset">Require a new password at first sign-in</Label>
+              <p id="create-require-reset-hint" className="text-xs text-muted-foreground">
+                {form.password
+                  ? "The password above is temporary. The user replaces it before their first session starts."
+                  : "Applies when you set a password above."}
+              </p>
+            </div>
+            <Switch
+              id="create-require-reset"
+              aria-describedby="create-require-reset-hint"
+              checked={form.password !== "" && form.requirePasswordReset}
+              disabled={!form.password}
+              onCheckedChange={(value) => editor.setFieldValue("requirePasswordReset", value)}
+            />
           </div>
 
           <div className="flex items-center justify-between gap-3 rounded-[4px] border border-border p-3">

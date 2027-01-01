@@ -26,6 +26,7 @@ const CODE_TO_FIELD: Record<string, string> = {
   [ErrorCodes.form_password_pwned]: "password",
   [ErrorCodes.form_password_length_too_short]: "password",
   [ErrorCodes.form_password_not_strong_enough]: "password",
+  [ErrorCodes.form_password_unchanged]: "password",
   [ErrorCodes.form_username_invalid_length]: "username",
   [ErrorCodes.form_username_invalid_character]: "username",
   [ErrorCodes.form_code_incorrect]: "code",

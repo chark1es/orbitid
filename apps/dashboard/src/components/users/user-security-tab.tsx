@@ -37,6 +37,12 @@ export function UserSecurityTab({ user }: { user: UserJSON; onUpdated: () => voi
                 label={user.password_enabled ? "Password set" : "No password"}
               />
             </div>
+            {user.password_reset_required ? (
+              <div className="flex items-center justify-between gap-3 border-b border-border py-2">
+                <span className="text-sm">Next sign-in</span>
+                <StatusBadge status="needs_new_password" label="New password required" />
+              </div>
+            ) : null}
             <div className="flex items-center justify-between gap-3 border-b border-border py-2">
               <span className="text-sm">Last sign-in</span>
               <span className="font-data text-xs text-muted-foreground">

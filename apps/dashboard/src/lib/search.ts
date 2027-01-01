@@ -46,6 +46,7 @@ export function firstParam(value: string | string[] | undefined) {
 const param = z.union([z.string(), z.array(z.string())]).optional().catch(undefined);
 export const publicSearch = z.looseObject({
   transfer: param, identifier: param, redirect_url: param, login_hint: param, fresh: param,
+  __orbit_ticket: param,
 });
 export const detailSearch = z.object({ tab: param });
 export const tableSearch = z.object({ page: param, limit: param, query: param, order_by: param });

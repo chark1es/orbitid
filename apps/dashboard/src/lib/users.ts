@@ -13,6 +13,7 @@ export interface CreateUserForm {
   privateMetadata: string;
   unsafeMetadata: string;
   skipPasswordChecks: boolean;
+  requirePasswordReset: boolean;
 }
 
 export interface CreateUserPayload {
@@ -27,6 +28,7 @@ export interface CreateUserPayload {
   private_metadata?: Record<string, unknown>;
   unsafe_metadata?: Record<string, unknown>;
   skip_password_checks?: boolean;
+  password_reset_required?: boolean;
 }
 
 export const emptyCreateUserForm = (): CreateUserForm => ({
@@ -41,6 +43,8 @@ export const emptyCreateUserForm = (): CreateUserForm => ({
   privateMetadata: "",
   unsafeMetadata: "",
   skipPasswordChecks: false,
+  // Whoever fills in the form knows the password, so asking the user to replace it is the safe default.
+  requirePasswordReset: true,
 });
 
 function metadataField(text: string, label: string): Record<string, unknown> | undefined {
@@ -78,6 +82,7 @@ export function buildCreateUserPayload(form: CreateUserForm): CreateUserPayload 
   if (privateMetadata) payload.private_metadata = privateMetadata;
   if (unsafeMetadata) payload.unsafe_metadata = unsafeMetadata;
   if (form.skipPasswordChecks) payload.skip_password_checks = true;
+  if (form.password && form.requirePasswordReset) payload.password_reset_required = true;
 
   return payload;
 }

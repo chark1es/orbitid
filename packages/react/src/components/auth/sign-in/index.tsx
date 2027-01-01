@@ -4,10 +4,10 @@ import { AuthCard } from "../_shared/auth-card";
 import { useAuthRuntime } from "../_shared/w6";
 import type { TranslateFn } from "../_shared/w6";
 import { pickSignIn } from "../_shared/api";
-import type { SignInProps } from "../_shared/types";
+import type { SignInProps, SignInResource } from "../_shared/types";
 import { useStep } from "../_shared/use-step";
 import { AuthLoadingScreen } from "../_shared/loading";
-import { SIGN_IN_STEPS, signInSlug, signInStepFromStatus, useSignInFlow, type SignInStep } from "./flow";
+import { resetPasswordSubtitleKey, SIGN_IN_STEPS, signInSlug, signInStepFromStatus, useSignInFlow, type SignInStep } from "./flow";
 import { TwoFactorSetup } from "../setup-two-factor";
 import {
   ChooseStrategyStep,
@@ -26,6 +26,9 @@ import {
   TransferStep,
 } from "./steps";
 
+/** Where to go afterwards, for example back to the invitation being accepted. */
+const KEPT_PARAMS = ["redirect_url"];
+
 function SignInInner(props: SignInProps) {
   const runtime = useAuthRuntime();
   const { t, environment } = runtime;
@@ -36,6 +39,7 @@ function SignInInner(props: SignInProps) {
     steps: SIGN_IN_STEPS,
     initialStep,
     slugFor: signInSlug,
+    keepParams: KEPT_PARAMS,
   });
   const flow = useSignInFlow(props, step, setStep);
   const pendingSession = runtime.session?.status === "pending";
@@ -49,7 +53,7 @@ function SignInInner(props: SignInProps) {
 
   if (!runtime.loaded) return <AuthLoadingScreen />;
 
-  const copy = stepCopy(step, t, environment.app.name);
+  const copy = stepCopy(step, t, environment.app.name, flow.signIn);
 
   return (
     <div className="flex w-full items-center justify-center px-4 py-6">
@@ -83,6 +87,7 @@ function stepCopy(
   step: SignInStep,
   t: TranslateFn,
   applicationName: string,
+  signIn: SignInResource | null,
 ): { title: string; subtitle?: string } {
   switch (step) {
     case "start":
@@ -108,7 +113,7 @@ function stepCopy(
     case "reset-password":
       return {
         title: t("signIn.resetPassword.title"),
-        subtitle: t("signIn.resetPassword.subtitle"),
+        subtitle: t(resetPasswordSubtitleKey(signIn)),
       };
     case "choose-strategy":
       return {

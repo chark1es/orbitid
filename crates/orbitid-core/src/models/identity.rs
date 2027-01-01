@@ -42,6 +42,8 @@ pub struct UserRow {
     pub has_image: bool,
     pub password_hash: Option<String>,
     pub password_updated_at: Option<i64>,
+    /// The user must replace their password before a sign-in creates a session.
+    pub password_reset_required: bool,
     pub primary_email_address_id: Option<String>,
     pub primary_phone_number_id: Option<String>,
     pub public_metadata: JsonMetadata,

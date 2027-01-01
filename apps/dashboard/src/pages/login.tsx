@@ -15,13 +15,13 @@ import { AccountSlot, loadAccountSignIn } from "./_login/account-slot";
 
 type AccountForm = import("./_login/account-sign-in").AccountForm;
 
-export default function LoginPage() {
+export default function LoginPage({ initialForm = "sign-in" }: { initialForm?: AccountForm }) {
   const { authenticated, checking, status, statusError, refresh, openConsole } = useAuth();
   const navigate = useNavigate();
   const { location, isCurrent } = usePageLocation();
   const [retrying, setRetrying] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
-  const [form, setForm] = useState<AccountForm>("sign-in");
+  const [form, setForm] = useState<AccountForm>(initialForm);
   const { from } = location.state;
   const target = from && /^\/(?![\\/])/.test(from) ? from : "/";
   const entering = useRef(false);
@@ -50,9 +50,9 @@ export default function LoginPage() {
     setForm("sign-in");
     if (authenticated || !isCurrent()) return;
     const params = new URLSearchParams(location.searchStr);
-    if (!params.has("transfer") && !params.has("identifier")) return;
-    params.delete("transfer");
-    params.delete("identifier");
+    const handedOver = ["transfer", "identifier", "__orbit_ticket"].filter((name) => params.has(name));
+    if (handedOver.length === 0) return;
+    for (const name of handedOver) params.delete(name);
     void navigate({ to: "/login", search: parseSearch(params.toString()), hash: true, replace: true, state: true });
   }, [view, authenticated, location, isCurrent, navigate]);
 

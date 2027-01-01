@@ -617,3 +617,103 @@ async fn ambiguous_callback_does_not_consume_state() {
         .unwrap()
         .contains("__orbit_error_message=access_denied"));
 }
+
+/// Starts a provider sign-up with an organization invitation's ticket, sent to
+/// `invited`, and returns the callback's answer.
+async fn invited_oauth_sign_up(
+    provider: &Provider,
+    invited: &str,
+) -> orbitid_core::testing::TestResponse {
+    let h = &provider.harness;
+    let owner = seed_user(h, "owner@acme.test", "Sup3r-secret!").await;
+    let org = orbitid_identity::testing::create_test_organization(
+        h.state(),
+        "Acme",
+        Some("acme"),
+        &owner.user.id,
+    )
+    .await
+    .unwrap();
+    let (_, ticket) = orbitid_identity::orgs::create_organization_invitation(
+        h.state(),
+        &org,
+        &orbitid_identity::orgs::CreateInvitationInput {
+            email: invited.into(),
+            role_key: None,
+            inviter_user_id: Some(owner.user.id.clone()),
+            redirect_url: None,
+            public_metadata: None,
+            private_metadata: None,
+            expires_at: None,
+        },
+    )
+    .await
+    .unwrap();
+    h.state()
+        .settings
+        .update(serde_json::json!({
+            "signUp": { "mode": "restricted" },
+            "attributes": { "password": { "required": false } }
+        }))
+        .await
+        .unwrap();
+    let created = h
+        .client
+        .post(
+            "/v1/client/sign_ups",
+            Some(serde_json::json!({
+                "strategy": "oauth_custom_mock",
+                "redirect_url": "http://localhost:3000/after",
+                "ticket": ticket,
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.text());
+    let url = created.value()["response"]["verifications"]["external_account"]
+        ["external_verification_redirect_url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (code, state) = authorize(provider, &url).await;
+    h.client
+        .get(
+            &format!("/v1/oauth_callback/custom_mock?code={code}&state={state}"),
+            &[],
+        )
+        .await
+}
+
+async fn members(provider: &Provider) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM organization_memberships")
+        .fetch_one(&provider.harness.state().pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_invitation_admits_a_restricted_oauth_sign_up_with_its_address() {
+    let provider = provider(OidcUser::default()).await;
+    let callback = invited_oauth_sign_up(&provider, "ada@acme.test").await;
+    let location = callback.headers["location"].to_str().unwrap();
+    assert!(location.contains("__orbit_status=complete"), "{location}");
+    assert_eq!(members(&provider).await, 2);
+}
+
+#[tokio::test]
+async fn an_invitation_does_not_admit_a_provider_account_with_another_address() {
+    let provider = provider(OidcUser::default()).await;
+    let callback = invited_oauth_sign_up(&provider, "grace@acme.test").await;
+    let location = callback
+        .headers
+        .get("location")
+        .map(|value| value.to_str().unwrap().to_string())
+        .unwrap_or_default();
+    assert!(!location.contains("__orbit_status=complete"), "{location}");
+    assert_eq!(members(&provider).await, 1);
+    let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+        .fetch_one(&provider.harness.state().pool)
+        .await
+        .unwrap();
+    assert_eq!(users, 1);
+}

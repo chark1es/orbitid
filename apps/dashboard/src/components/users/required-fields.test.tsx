@@ -70,6 +70,28 @@ describe("create user dialog: required attributes", () => {
     });
   });
 
+  it("requires a new password at first sign-in by default once a password is typed", async () => {
+    const calls = mockApi({ instance: instanceBody() });
+    renderPage(<CreateUserDialog open onOpenChange={() => undefined} />);
+
+    await screen.findByText("(required)");
+    const reset = screen.getByRole("switch", { name: "Require a new password at first sign-in" });
+    expect(reset.hasAttribute("disabled")).toBe(true);
+    expect(reset.getAttribute("aria-checked")).toBe("false");
+    fireEvent.change(screen.getByLabelText(/Email address/), { target: { value: "ada@example.com" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "Temp0rary!" } });
+    expect(reset.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Create user" }));
+
+    await waitFor(() => {
+      expect(calls.find((call) => call.method === "POST" && call.url.endsWith("/v1/users"))?.body).toEqual({
+        email_address: ["ada@example.com"],
+        password: "Temp0rary!",
+        password_reset_required: true,
+      });
+    });
+  });
+
   it("cannot create a user while required settings are unknown", async () => {
     const calls = mockApi({ handle: (call) => (call.url.includes("/v1/instance") ? new Response("{}", { status: 500 }) : undefined) });
     renderPage(<CreateUserDialog open onOpenChange={() => undefined} />);

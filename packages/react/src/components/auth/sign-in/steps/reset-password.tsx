@@ -9,6 +9,7 @@ import { requiredText, useAuthForm } from "../../_shared/field";
 import { OtpField } from "../../_shared/otp-field";
 import { PasswordField, passwordMeetsPolicy } from "../../_shared/password-field";
 import { ResendButton } from "../../_shared/resend-button";
+import { resetPasswordSubtitleKey } from "../flow-steps";
 import { LinkButton, factorIdentifier, type StepProps } from "./shared";
 
 export function ForgotPasswordStep({ flow }: StepProps) {
@@ -126,7 +127,7 @@ export function ResetPasswordStep({ flow }: StepProps) {
   return (
     <div className="flex flex-col gap-4">
       <FormError message={flow.error} />
-      <p className="text-sm text-muted-foreground">{t("signIn.resetPassword.subtitle")}</p>
+      <p className="text-sm text-muted-foreground">{t(resetPasswordSubtitleKey(flow.signIn))}</p>
       <PasswordField
         label={t("common.newPassword")}
         value={password}

@@ -46,6 +46,17 @@ export function signInStepFromStatus(signIn: SignInResource | null): SignInStep 
   return "start";
 }
 
+/**
+ * Copy for the new-password step. Without a recovery behind it, the server is asking because an operator set the
+ * password, so say that instead of implying the user forgot theirs.
+ */
+export function resetPasswordSubtitleKey(signIn: SignInResource | null) {
+  const strategy = signIn?.first_factor_verification?.strategy;
+  return strategy && !strategy.startsWith("reset_password")
+    ? "signIn.resetPassword.requiredSubtitle"
+    : "signIn.resetPassword.subtitle";
+}
+
 export interface SignInFlow {
   signIn: SignInResource | null;
   identifier: string;

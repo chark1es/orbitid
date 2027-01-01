@@ -724,6 +724,86 @@ async fn accepts_invitations_from_the_users_endpoints_and_ticket_link() {
     assert_eq!(accepted.value()["response"]["role"], "org:member");
 }
 
+/// Follows an invitation link and returns where it leads.
+async fn follow_link(client: &orbitid_core::testing::TestClient, query: &str) -> url::Url {
+    let response = client
+        .request(
+            "GET",
+            &format!("/v1/client/organization_invitations/accept?{query}"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::FOUND, "{}", response.text());
+    let location = response.headers["location"].to_str().expect("location");
+    url::Url::parse(location).expect("absolute location")
+}
+
+fn query_param(url: &url::Url, name: &str) -> Option<String> {
+    url.query_pairs()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned())
+}
+
+#[tokio::test]
+async fn a_signed_out_invitee_is_led_to_the_form_that_accepts() {
+    let h = harness().await;
+    enable_organizations(&h).await;
+    let owner = h.signed_in("lead-owner@acme.test", "Sup3r-secret!").await;
+    let org = create_org(&owner.client, "Acme", None).await;
+    let org_id = org["id"].as_str().expect("id").to_string();
+
+    // No account yet: sign up, with the invited address filled in.
+    invite(&owner.client, &org_id, "lead-new@acme.test").await;
+    let ticket = ticket_from_email(&h, "lead-new@acme.test");
+    let url = follow_link(&h.client(), &format!("ticket={ticket}")).await;
+    assert_eq!(
+        url.as_str().split('?').next(),
+        Some("http://localhost:3000/sign-up")
+    );
+    assert_eq!(
+        query_param(&url, "identifier").as_deref(),
+        Some("lead-new@acme.test")
+    );
+    assert_eq!(query_param(&url, "__orbit_ticket").as_ref(), Some(&ticket));
+    assert_eq!(query_param(&url, "redirect_url"), None);
+    let wanted = "http://localhost:3000/welcome";
+    let url = follow_link(
+        &h.client(),
+        &format!("ticket={ticket}&redirect_url={wanted}"),
+    )
+    .await;
+    assert_eq!(url.path(), "/sign-up");
+    assert_eq!(query_param(&url, "redirect_url").as_deref(), Some(wanted));
+
+    // An account on another origin than this server: sign in, then on to the app.
+    let invitee = h.signed_in("lead-known@acme.test", "Sup3r-secret!").await;
+    invite(&owner.client, &org_id, "lead-known@acme.test").await;
+    let ticket = ticket_from_email(&h, "lead-known@acme.test");
+    let query = format!("ticket={ticket}&redirect_url={wanted}");
+    let url = follow_link(&h.client(), &query).await;
+    assert_eq!(url.path(), "/sign-in");
+    assert_eq!(query_param(&url, "identifier"), None);
+    assert_eq!(query_param(&url, "__orbit_ticket"), None);
+    assert_eq!(query_param(&url, "redirect_url").as_deref(), Some(wanted));
+
+    // On this server's own origin, signing in comes back to the link, which then accepts.
+    let home = h.state().env.base_url.clone();
+    h.state()
+        .settings
+        .update(json!({ "application": { "homeUrl": home } }))
+        .await
+        .expect("settings");
+    let url = follow_link(&h.client(), &format!("ticket={ticket}")).await;
+    assert_eq!(url.path(), "/sign-in");
+    let back = url::Url::parse(&query_param(&url, "redirect_url").expect("back")).expect("url");
+    assert_eq!(back.path(), "/v1/client/organization_invitations/accept");
+    let landed = follow_link(&invitee.client, back.query().expect("query")).await;
+    assert_eq!(landed.path(), "/");
+    let mine = get_json(&invitee.client, "/v1/client/me/organization_invitations").await;
+    assert_eq!(mine.value()["response"], json!([]));
+}
+
 #[tokio::test]
 async fn supports_bulk_invitations_and_reports_pending_invitations() {
     let h = harness().await;
