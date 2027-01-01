@@ -40,9 +40,10 @@ pub use config::{
 };
 pub use error::{callback_error, callback_invalid, provider_not_enabled, verification_failed};
 pub use oauth::{
-    bind_browser, browser_matches, browser_mismatch_message, create_oauth_authorization,
-    get_oauth_adapter, take_oauth_state, AuthorizationInput, CreatedAuthorization, ExchangeInput,
-    OAuthAdapter, OAuthFlow, OAuthTokenSet, StoredOAuthFlow, BROWSER_COOKIE, BROWSER_COOKIE_PATH,
-    BROWSER_COOKIE_TTL_SECONDS, OAUTH_STATE_TTL_MS,
+    bind_browser, browser_cookie_path, browser_matches, browser_mismatch_message,
+    clear_oauth_browser_cookie, create_oauth_authorization, get_oauth_adapter,
+    get_oauth_adapter_for_base, oauth_browser_cookie, take_oauth_state, AuthorizationInput,
+    CreatedAuthorization, ExchangeInput, OAuthAdapter, OAuthFlow, OAuthTokenSet, StoredOAuthFlow,
+    BROWSER_COOKIE, BROWSER_COOKIE_PATH, BROWSER_COOKIE_TTL_SECONDS, OAUTH_STATE_TTL_MS,
 };
 pub use profile::ExternalProfile;

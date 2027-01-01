@@ -4,7 +4,7 @@ import type { InstanceSettings, SocialProviderConfig } from "@orbitid/shared";
 import { Button, Input, Switch } from "@orbitid/ui";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
-import { api, getApiUrl } from "../lib/api";
+import { api, getAuthBases } from "../lib/api";
 import { ConfirmDialog } from "../components/shared/confirm-dialog";
 import {
   isCustomProviderKey,
@@ -40,7 +40,7 @@ function ProviderLine({ label, initial }: { label: string; initial: string }) {
 
 function ProviderRow({
   view,
-  callbackUrl,
+  callbacks,
   onToggle,
   onConfigure,
 }: {
@@ -50,7 +50,7 @@ function ProviderRow({
     configured: boolean;
     label: string;
   };
-  callbackUrl: string;
+  callbacks: { url: string; label: string }[];
   onToggle: (enabled: boolean) => void;
   onConfigure: () => void;
 }) {
@@ -63,9 +63,13 @@ function ProviderRow({
         ) : null}
         {view.configured ? <MetaChip>Configured</MetaChip> : null}
       </div>
-      <span className="hidden max-w-[32ch] truncate font-data text-xs text-muted-foreground 2xl:block" title={callbackUrl}>
-        {callbackUrl}
-      </span>
+      <div className="hidden max-w-[44ch] text-xs text-muted-foreground 2xl:block">
+        {callbacks.map(({ url, label }) => (
+          <div className="truncate" key={url} title={url}>
+            {label && <span className="mr-2">{label}</span>}<code className="font-data">{url}</code>
+          </div>
+        ))}
+      </div>
       <span className="w-7 text-right text-xs text-muted-foreground">{view.config.enabled ? "On" : "Off"}</span>
       <Switch
         checked={view.config.enabled}
@@ -102,7 +106,7 @@ export default function Page() {
   const [deletePending, setDeletePending] = useState(false);
   const [providerQuery, setProviderQuery] = useState("");
   const [showMoreProviders, setShowMoreProviders] = useState(false);
-  const apiUrl = getApiUrl();
+  const bases = getAuthBases();
 
   if (editor.isLoading) return <LoadingPage rows={3} />;
   if (!settings) {
@@ -174,7 +178,7 @@ export default function Page() {
     }
   };
 
-  const callbackFor = (key: string) => oauthCallbackUrl(apiUrl, key);
+  const callbackFor = (key: string) => bases.map(({ url, label }) => ({ url: oauthCallbackUrl(url, key), label }));
   const deletingLabel = deletingKey ? providerLabel(deletingKey, socialProviderConfig(settings, deletingKey)) : "";
 
   return (
@@ -192,7 +196,7 @@ export default function Page() {
 
       {editor.error ? <ErrorAlert error={editor.error} onRetry={editor.refetch} /> : null}
 
-      <SettingsSection title="Providers" description="Turn a provider on, then add its client credentials. The callback URL must be registered with the provider.">
+      <SettingsSection title="Providers" description="Turn a provider on, then add its client credentials. Register each listed callback URL with the provider.">
         <div className="flex flex-wrap items-center gap-2 pb-2">
           <Input
             value={providerQuery}
@@ -210,7 +214,7 @@ export default function Page() {
             <ProviderRow
               key={view.key}
               view={view}
-              callbackUrl={callbackFor(view.key)}
+              callbacks={callbackFor(view.key)}
               onToggle={(enabled) => updateProvider(view.key, { enabled })}
               onConfigure={() => setSelectedKey(view.key)}
             />
@@ -227,7 +231,7 @@ export default function Page() {
                 <ProviderRow
                   key={view.key}
                   view={view}
-                  callbackUrl={callbackFor(view.key)}
+                  callbacks={callbackFor(view.key)}
                   onToggle={(enabled) => updateProvider(view.key, { enabled })}
                   onConfigure={() => setSelectedKey(view.key)}
                 />
@@ -257,16 +261,14 @@ export default function Page() {
           key={selectedKey}
           providerKey={selectedKey}
           config={selectedConfig}
-          apiUrl={apiUrl}
           open
           onOpenChange={(open) => !open && setSelectedKey(null)}
-          callbackUrl={callbackFor(selectedKey)}
           onChange={(patch) => updateProvider(selectedKey, patch)}
           onDelete={() => setDeletingKey(selectedKey)}
         />
       ) : null}
 
-      <AddProviderSheet open={addOpen} onOpenChange={setAddOpen} apiUrl={apiUrl} existingKeys={providers} onAdd={addProvider} />
+      <AddProviderSheet open={addOpen} onOpenChange={setAddOpen} existingKeys={providers} onAdd={addProvider} />
 
       <ConfirmDialog
         open={Boolean(deletingKey)}

@@ -12,9 +12,7 @@ use orbitid_core::state::AppState;
 use orbitid_identity::enterprise_access::sync_enterprise_user_attributes;
 use orbitid_identity::external_identity::{link_external_account_on, ExternalProfile};
 
-use crate::external::{
-    sign_in_strategy_for, status_url, ExternalIdentityFlow, ExternalIdentityResult,
-};
+use crate::external::{sign_in_strategy_for, ExternalIdentityFlow, ExternalIdentityResult};
 use crate::signin::complete::{AfterFirstStatus, CompleteOptions};
 use crate::signin::core::{
     after_first_factor_on, as_sign_in_state, assert_sign_in_allowed, transition_sign_in_on,
@@ -176,13 +174,19 @@ pub(crate) async fn link_and_sign_in_on(
     )
     .await?;
     abandon_other_attempts_on(conn, &flow.client_id, "sign_in", &updated.id).await?;
-    let status = match result.status {
-        Some(AfterFirstStatus::Complete) => "complete",
-        Some(AfterFirstStatus::NeedsNewPassword) => "needs_new_password",
-        _ => "needs_second_factor",
+    let redirect_to = match result.status {
+        Some(AfterFirstStatus::Complete) => {
+            flow.finished_url(&mut *conn, result.session_id.as_deref())
+                .await?
+        }
+        Some(AfterFirstStatus::NeedsNewPassword) => {
+            flow.attempt_url("needs_new_password", &updated.id)
+        }
+        Some(AfterFirstStatus::NeedsSignIn) => flow.attempt_url("needs_first_factor", &updated.id),
+        _ => flow.attempt_url("needs_second_factor", &updated.id),
     };
     Ok(ExternalIdentityResult {
-        redirect_to: status_url(&flow.target(), status),
+        redirect_to,
         trusted_device_token: result.trusted_device_token,
         trusted_device_expires_at: result.trusted_device_expires_at,
         clear_trusted_device: result.clear_trusted_device,

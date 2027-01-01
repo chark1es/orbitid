@@ -395,6 +395,7 @@ async fn dashboard_serves_index_with_nonce_and_assets() {
     std::fs::write(dir.join("assets/app-abc123.js"), "console.log('dashboard')").unwrap();
     let ctx = test_state_with(EnvOverrides {
         dashboard_dir: Some(dir.clone()),
+        proxy_url: Some("https://app.example.com/__orbit".into()),
         ..Default::default()
     })
     .await;
@@ -430,6 +431,8 @@ async fn dashboard_serves_index_with_nonce_and_assets() {
     let html = response.text();
     assert!(html.contains(&format!("<script nonce=\"{nonce}\">window.__theme")));
     assert!(html.contains("window.__ORBITID__="));
+    assert!(html.contains(r#""apiUrl":"http://localhost:4000""#));
+    assert!(html.contains(r#""proxyUrl":"https://app.example.com/__orbit""#));
     assert!(html.contains("\"publishableKey\""));
     assert!(!html.contains("nonce=") || !html.contains("src=\"/x\""));
 

@@ -139,6 +139,10 @@ fn origin_of(value: &str) -> Option<String> {
     Some(url.origin().ascii_serialization())
 }
 
+fn proxy_origin(state: &AppState) -> Option<String> {
+    state.env.proxy_url.as_deref().and_then(origin_of)
+}
+
 fn is_local_origin(origin: &str) -> bool {
     let Ok(url) = url::Url::parse(origin) else {
         return false;
@@ -171,6 +175,9 @@ pub fn request_origin_allowed(state: &AppState, origin: &str) -> bool {
     if let Some(base) = origin_of(&state.env.base_url) {
         allowed.insert(base);
     }
+    if let Some(proxy) = proxy_origin(state) {
+        allowed.insert(proxy);
+    }
     if app.development_mode && is_local_origin(origin) {
         return true;
     }
@@ -201,6 +208,7 @@ pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -
         let settings = state.settings.get();
         let app = &settings.application;
         app.allowed_origins.iter().any(|value| value == origin)
+            || proxy_origin(&state).as_deref() == Some(origin)
             || (app.development_mode && is_local_origin(origin))
     });
 
@@ -218,7 +226,7 @@ pub async fn cors(State(state): State<AppState>, request: Request, next: Next) -
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
             HeaderValue::from_static(
-                "Content-Type, Authorization, X-OrbitID-Client, X-Requested-With",
+                "Content-Type, Authorization, X-OrbitID-Client, X-OrbitID-Proxy, X-OrbitID-Pending-Session, X-Requested-With",
             ),
         );
         headers.insert(

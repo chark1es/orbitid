@@ -9,7 +9,6 @@ import { requiredText, useAuthForm } from "../../_shared/field";
 import { OtpField } from "../../_shared/otp-field";
 import { PasswordField, passwordMeetsPolicy } from "../../_shared/password-field";
 import { ResendButton } from "../../_shared/resend-button";
-import { resetPasswordSubtitleKey } from "../flow-steps";
 import { LinkButton, factorIdentifier, type StepProps } from "./shared";
 
 export function ForgotPasswordStep({ flow }: StepProps) {
@@ -70,7 +69,7 @@ export function ForgotPasswordStep({ flow }: StepProps) {
 }
 
 export function ResetPasswordCodeStep({ flow }: StepProps) {
-  const { t } = useAuthRuntime();
+  const { t, environment } = useAuthRuntime();
   const { ep } = useComponentElements();
   const [code, setCode] = useState("");
   const identifier = factorIdentifier(flow.signIn) || flow.identifier;
@@ -82,6 +81,7 @@ export function ResetPasswordCodeStep({ flow }: StepProps) {
         {t("signIn.emailCode.subtitle", { identifier })}
       </p>
       <OtpField
+        length={environment.verificationCodeLength}
         value={code}
         onChange={setCode}
         onComplete={(value) =>
@@ -93,7 +93,7 @@ export function ResetPasswordCodeStep({ flow }: StepProps) {
       />
       <Button
         type="button"
-        disabled={flow.busy || code.length < 6}
+        disabled={flow.busy || code.length !== environment.verificationCodeLength}
         {...ep("formButtonPrimary", "w-full")}
         onClick={() => void flow.attemptFirstFactor({ strategy: "reset_password_email_code", code })}
       >
@@ -121,13 +121,12 @@ export function ResetPasswordStep({ flow }: StepProps) {
 
   const submit = async () => {
     if (mismatch || !policyMet) return;
-    await flow.resetPassword({ password, signOutOtherSessions: signOutOthers });
+    await flow.resetPassword({ password, signOutOfOtherSessions: signOutOthers });
   };
 
   return (
     <div className="flex flex-col gap-4">
       <FormError message={flow.error} />
-      <p className="text-sm text-muted-foreground">{t(resetPasswordSubtitleKey(flow.signIn))}</p>
       <PasswordField
         label={t("common.newPassword")}
         value={password}
@@ -163,6 +162,9 @@ export function ResetPasswordStep({ flow }: StepProps) {
         {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
         {t("signIn.resetPassword.action")}
       </Button>
+      <div className="flex justify-center">
+        <LinkButton label={t("signIn.forgotPassword.back")} onClick={() => flow.go("start")} />
+      </div>
     </div>
   );
 }

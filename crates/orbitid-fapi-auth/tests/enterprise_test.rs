@@ -145,6 +145,78 @@ async fn sign_in_routes_an_enterprise_domain_to_its_connection() {
 }
 
 #[tokio::test]
+async fn enterprise_sign_in_normalizes_a_long_relative_completion_before_start() {
+    let h = harness().await;
+    let key = make_key_pair("acme-idp").unwrap();
+    insert_saml(&h, "ent_saml", &key, true).await;
+    let relative = format!("{:x<2105}", "/welcome");
+    let response = h
+        .client
+        .post(
+            "/v1/client/sign_ins",
+            Some(serde_json::json!({
+                "identifier": "ada@acme.test",
+                "strategy": "enterprise_sso",
+                "redirect_url": AFTER,
+                "action_complete_redirect_url": relative,
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+    let sign_in = &response.value()["response"];
+    let start = sign_in["first_factor_verification"]["external_verification_redirect_url"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        query_param(start, "action_complete_redirect_url"),
+        Some(format!("http://localhost:3000{relative}"))
+    );
+    let response = h.client.get(start, &[]).await;
+    assert_eq!(response.status, StatusCode::FOUND, "{}", response.text());
+    assert!(location(&response.headers).starts_with("https://idp.example/sso?"));
+}
+
+#[tokio::test]
+async fn enterprise_start_may_come_back_to_an_invitation_link() {
+    let h = harness().await;
+    h.state()
+        .settings
+        .update(serde_json::json!({ "application": { "developmentMode": false } }))
+        .await
+        .unwrap();
+    let key = make_key_pair("acme-idp").unwrap();
+    insert_saml(&h, "ent_saml", &key, true).await;
+    h.client.get("/v1/client", &[]).await;
+    // An invitee signs in on the app's origin and continues on this server's.
+    for (complete, status) in [
+        (
+            format!(
+                "{}/v1/client/organization_invitations/accept?ticket=t",
+                h.state().env.base_url
+            ),
+            StatusCode::FOUND,
+        ),
+        (format!("{AFTER:x<8193}"), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            "https://evil.example/".to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("identifier", "ada@acme.test")
+            .append_pair("redirect_url", AFTER)
+            .append_pair("action_complete_redirect_url", &complete)
+            .finish();
+        let response = h
+            .client
+            .get(&format!("/v1/client/enterprise/start?{query}"), &[])
+            .await;
+        assert_eq!(response.status, status, "{}", response.text());
+    }
+}
+
+#[tokio::test]
 async fn enterprise_start_uses_the_browser_client_and_routes_domains() {
     let h = harness().await;
     let key = make_key_pair("acme-idp").unwrap();
@@ -627,7 +699,12 @@ async fn enterprise_oidc_login_completes_a_session() {
             &[],
         )
         .await;
-    assert!(location(&response.headers).contains("__orbit_status=transferable"));
+    let current = h.client.get("/v1/client", &[]).await.value();
+    let id = current["response"]["sign_in"]["id"].as_str().unwrap();
+    assert_eq!(
+        location(&response.headers),
+        format!("{AFTER}?__orbit_status=transferable&__orbit_attempt={id}")
+    );
     server.set_next_claims(None);
 
     let start = h
@@ -675,4 +752,145 @@ async fn enterprise_oidc_login_completes_a_session() {
         .await;
     assert_eq!(replay.status, StatusCode::BAD_REQUEST);
     assert_eq!(replay.error_codes(), vec!["verification_failed"]);
+}
+
+#[tokio::test]
+async fn hosted_and_proxied_enterprise_oidc_uses_the_same_browser_from_discovery_through_exchange()
+{
+    use orbitid_federation::test_support::start_oidc_server;
+    let server = start_oidc_server(Default::default()).await.unwrap();
+    for proxy in [common::PROXY, common::SAME_ORIGIN_PROXY] {
+        let env = orbitid_core::config::EnvOverrides {
+            proxy_url: Some(proxy.into()),
+            ..common::proxied()
+        };
+        let h = common::harness_with(orbitid_core::config::EnvOverrides {
+            allow_private_networks: Some(true),
+            ..env
+        })
+        .await;
+        oidc_connection(
+            &h,
+            "ent_oidc",
+            &format!("{}/.well-known/openid-configuration", server.issuer),
+            "test-client",
+            "test-secret",
+        )
+        .await;
+        let user = seed_user(&h, "ada@acme.test", "Sup3r-secret!").await;
+        for base in [common::CANONICAL, proxy] {
+            let browser = h.other_browser();
+            let created = browser
+                .post(
+                    "/v1/client/sign_ins",
+                    Some(serde_json::json!({
+                        "identifier": "ada@acme.test",
+                    })),
+                    &common::browser_headers(base),
+                )
+                .await;
+            assert_eq!(created.status, StatusCode::OK, "{}", created.text());
+            let sign_in = &created.value()["response"];
+            let start_url = sign_in["first_factor_verification"]
+                ["external_verification_redirect_url"]
+                .as_str()
+                .unwrap();
+            let start_path = start_url.strip_prefix(base).unwrap();
+            assert!(start_path.starts_with("/v1/client/enterprise/start?"));
+            let start = browser.get(start_path, &[]).await;
+            assert_eq!(start.status, StatusCode::FOUND, "{}", start.text());
+            common::assert_binding_cookie(&start.headers, base, false);
+            let authorize_url = location(&start.headers);
+            let redirect = query_param(&authorize_url, "redirect_uri").unwrap();
+            assert_eq!(
+                redirect,
+                format!("{}/v1/client/enterprise/oidc_callback/ent_oidc", base)
+            );
+            let (code, state) = run_authorize(&authorize_url).await;
+            let path = redirect.strip_prefix(base).unwrap();
+            let callback = browser
+                .get(&format!("{path}?code={code}&state={state}"), &[])
+                .await;
+            assert_eq!(callback.status, StatusCode::FOUND, "{}", callback.text());
+            common::assert_binding_cookie(&callback.headers, base, true);
+            assert!(location(&callback.headers).contains("__orbit_status=complete"));
+            assert_eq!(
+                server.token_requests().last().unwrap().form["redirect_uri"],
+                redirect
+            );
+            let client = browser.get("/v1/client", &[]).await.value();
+            let session = &client["response"]["sessions"][0];
+            assert_eq!(session["user"]["id"], user.user.id);
+            let token = session["last_active_token"]["jwt"].as_str().unwrap();
+            let claims = orbitid_credentials::jwt::decode_jwt_payload(token).unwrap();
+            assert_eq!(claims["iss"], "https://auth.example.com");
+        }
+    }
+}
+
+#[tokio::test]
+async fn prefixed_canonical_url_scopes_the_cookie_and_saml_metadata_without_a_proxy_override() {
+    let h = common::harness_with(orbitid_core::config::EnvOverrides {
+        base_url: Some(common::PROXY.into()),
+        ..Default::default()
+    })
+    .await;
+    insert_saml(&h, "ent_saml", &make_key_pair("acme-idp").unwrap(), true).await;
+    let metadata = h.client.get("/v1/saml/ent_saml/metadata", &[]).await;
+    let acs = format!("{}/v1/saml/ent_saml/acs", common::PROXY);
+    assert!(metadata.text().contains(&acs));
+    h.client.get("/v1/client", &[]).await;
+    let start = h
+        .client
+        .get("/v1/client/enterprise/start?connection_id=ent_saml", &[])
+        .await;
+    common::assert_binding_cookie(&start.headers, common::PROXY, false);
+    let request = query_param(&location(&start.headers), "SAMLRequest").unwrap();
+    assert_eq!(parse_authn_request(&request).unwrap().acs_url, acs);
+}
+
+#[tokio::test]
+async fn hosted_and_proxied_saml_responses_use_the_original_acs_and_cookie_path() {
+    let h = common::harness_with(common::proxied()).await;
+    let key = make_key_pair("acme-idp").unwrap();
+    insert_saml(&h, "ent_saml", &key, true).await;
+    seed_user(&h, "ada@acme.test", "Sup3r-secret!").await;
+    for (base, query) in [
+        (common::CANONICAL, "?auth_base=canonical"),
+        (common::PROXY, ""),
+    ] {
+        let browser = h.other_browser();
+        let entity = format!("{base}/v1/saml/ent_saml");
+        let acs = format!("{entity}/acs");
+        let metadata = browser
+            .get(&format!("/v1/saml/ent_saml/metadata{query}"), &[])
+            .await;
+        assert!(metadata.text().contains(&acs));
+        browser.get("/v1/client", &[]).await;
+        let start = browser
+            .get(
+                "/v1/saml/ent_saml/sso",
+                &[("referer", &format!("{base}/sign-in"))],
+            )
+            .await;
+        common::assert_binding_cookie(&start.headers, base, false);
+        let sso = location(&start.headers);
+        let request = parse_authn_request(&query_param(&sso, "SAMLRequest").unwrap()).unwrap();
+        assert_eq!(request.acs_url, acs);
+        let mut options = AssertionOptions::new(&entity, &acs);
+        options.in_response_to = Some(request.id);
+        options.name_id = Some("ada@acme.test".into());
+        let response = response_base64("https://idp.example/metadata", &key, &options).unwrap();
+        let relay = query_param(&sso, "RelayState").unwrap();
+        let (status, headers, body) = post_form(
+            &h,
+            "/v1/saml/ent_saml/acs",
+            browser.cookie_header().as_deref(),
+            &[("SAMLResponse", &response), ("RelayState", &relay)],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FOUND, "{body}");
+        common::assert_binding_cookie(&headers, base, true);
+        assert!(location(&headers).contains("__orbit_status=complete"));
+    }
 }

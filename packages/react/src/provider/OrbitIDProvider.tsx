@@ -127,7 +127,8 @@ export function OrbitIDProvider(props: OrbitIDProviderProps) {
     };
   }, [instance, attempt]);
 
-  const snapshot = useMemo(() => buildSnapshot(instance, initialState), [instance, initialState, version]);
+  // A preloading instance can finish between render and subscription, before the store sees its first event.
+  const snapshot = useMemo(() => buildSnapshot(instance, initialState), [instance, instance.loaded, initialState, version]);
 
   const claims = useSessionClaims({
     instance,

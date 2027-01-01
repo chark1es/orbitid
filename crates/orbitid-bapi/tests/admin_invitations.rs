@@ -67,7 +67,7 @@ async fn creates_an_invitation_with_a_ticket_url_and_notifies_the_invitee() {
     assert!(url.contains("/sign-up?__orbit_ticket="), "{url}");
     assert!(!ticket_from_url(url).is_empty());
     // The sign-up form fills in the invited address, the only one the ticket admits.
-    assert!(url.contains("&identifier=invitee%40example%2Ecom"), "{url}");
+    assert!(url.contains("&identifier=invitee%40example.com"), "{url}");
 
     let emails = capture.emails.lock().expect("capture");
     let mail = emails.last().expect("mail");
@@ -79,6 +79,53 @@ async fn creates_an_invitation_with_a_ticket_url_and_notifies_the_invitee() {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .contains("__orbit_ticket="));
+}
+
+#[tokio::test]
+async fn invitation_forms_replace_only_the_home_urls_auth_parameters() {
+    let harness = setup().await;
+    let home = concat!(
+        "https://app.example/?redirect_url=%2Fhome&locale=fr",
+        "&__orbit_ticket=old&identifier=old&transfer=1&__orbit_status=complete",
+        "&__orbit_attempt=old&__orbit_session=old&__orbit_error=old&__orbit_error_message=old#top"
+    );
+    harness
+        .state()
+        .settings
+        .update(json!({ "application": { "homeUrl": home } }))
+        .await
+        .unwrap();
+    let wanted = "https://app.example/welcome?from=invite#intro";
+    for (email, redirect) in [
+        ("new@example.com", Some(wanted)),
+        ("other@example.com", None),
+    ] {
+        let response = harness
+            .post(
+                "/v1/invitations",
+                json!({
+                    "email_address": email, "redirect_url": redirect, "notify": false,
+                }),
+            )
+            .await;
+        assert_eq!(response.status, StatusCode::OK, "{}", response.text());
+        let invitation = response.value();
+        let url = url::Url::parse(invitation["url"].as_str().unwrap()).unwrap();
+        let values = |name: &str| {
+            url.query_pairs()
+                .filter(|(k, _)| k == name)
+                .map(|(_, v)| v.into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(values("redirect_url"), [redirect.unwrap_or("/home")]);
+        assert_eq!(values("locale"), ["fr"]);
+        assert_eq!(values("identifier"), [email]);
+        let tickets = values("__orbit_ticket");
+        assert_eq!(tickets.len(), 1);
+        assert_ne!(tickets[0], "old");
+        assert_eq!(url.query_pairs().count(), 4);
+        assert_eq!(url.fragment(), Some("top"));
+    }
 }
 
 #[tokio::test]

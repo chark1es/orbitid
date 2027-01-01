@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { accountApiUrl } from "../../lib/api";
 import { parseSearch } from "../../lib/search";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { OrbitID } from "@orbitid/js";
@@ -7,7 +8,9 @@ import {
   OrbitIDProvider,
   SignIn,
   SignUp,
+  getRedirectUrlFromLocation,
   light,
+  resolveRedirectUrl,
   useAuth as useAccountAuth,
   type Appearance,
   type BaseTheme,
@@ -46,9 +49,18 @@ export type AccountForm = "sign-in" | "sign-up";
 /** Where the SDK points its links between the forms. Never routes of their own: following one swaps the form. */
 const FORM_LINKS: Record<string, AccountForm> = { "/sign-in": "sign-in", "/login": "sign-in", "/sign-up": "sign-up" };
 /** What a link to the sign-up form may carry over: the identifier typed so far, and an external account to adopt. */
-const CARRIED_PARAMS = ["transfer", "identifier"];
+const CARRIED_PARAMS = ["transfer", "identifier", "__orbit_attempt"];
+/** What the sign-up form hands over when a provider's answer left a sign-in to finish: the step, and where to go then. */
+const HANDED_OVER_PARAMS = ["redirect_url", "__orbit_status"];
+/** What an invitation's sign-up link holds. */
+const INVITATION_PARAMS = ["__orbit_ticket", "identifier", "redirect_url"];
 
-/** The form a same-origin link points at, with the query the sign-up form should see, or null for any other URL. */
+/** Read the same destination as both SDK forms, including after a virtual step rewrites the URL. */
+function formDestination() {
+  return resolveRedirectUrl({ redirectUrl: getRedirectUrlFromLocation() });
+}
+
+/** The form a same-origin link points at, with the query that form should see, or null for any other URL. */
 export function formLink(to: string): { form: AccountForm; search: string } | null {
   let url: URL;
   try {
@@ -59,14 +71,35 @@ export function formLink(to: string): { form: AccountForm; search: string } | nu
   const form = url.origin === window.location.origin ? FORM_LINKS[url.pathname] : undefined;
   if (!form) return null;
   const carried = new URLSearchParams();
-  if (form === "sign-up") {
-    for (const name of CARRIED_PARAMS) {
-      const value = url.searchParams.get(name);
-      if (value) carried.set(name, value);
-    }
+  const status = url.searchParams.get("__orbit_status");
+  const names = status
+    ? [...HANDED_OVER_PARAMS, status === "complete" ? "__orbit_session" : "__orbit_attempt", ...(form === "sign-up" ? ["__orbit_ticket"] : [])]
+    : form === "sign-up" ? CARRIED_PARAMS : [];
+  for (const name of names) {
+    const value = url.searchParams.get(name);
+    if (value) carried.set(name, value);
   }
   const search = carried.toString();
   return { form, search: search ? `?${search}` : "" };
+}
+
+/** The invitation in this page's query, as its sign-up link had it, or null without one. */
+function invitationIn(search: string): URLSearchParams | null {
+  const page = new URLSearchParams(search);
+  const params = new URLSearchParams(page.get("invitation") ?? search);
+  if (!params.get("__orbit_ticket")) return null;
+  return new URLSearchParams(INVITATION_PARAMS.flatMap((name) => (params.get(name) ? [[name, params.get(name)!]] : [])));
+}
+
+/**
+ * The query of the sign-in form on the `/sign-up` page. It says which form to show, and keeps the invitation under a name
+ * the sign-in form does not act on, for when a provider returns here or the visitor goes back.
+ */
+function signInOnSignUpPage(invitation: URLSearchParams | null, handedOver: string): string {
+  const params = new URLSearchParams(handedOver);
+  params.set("form", "sign-in");
+  if (invitation) params.set("invitation", invitation.toString());
+  return `?${params}`;
 }
 
 type Navigate = (to: string, options?: { replace?: boolean }) => void;
@@ -83,7 +116,7 @@ let prepared: Prepared | null = null;
 function createInstance(publishableKey: string): Prepared {
   const navigate: Prepared["navigate"] = { current: null };
   const orbit = new OrbitID(publishableKey, {
-    frontendApi: window.location.origin,
+    frontendApi: accountApiUrl(),
     signInUrl: "/sign-in",
     signUpUrl: "/sign-up",
     routerPush: (to: string) => (navigate.current ? navigate.current(to) : window.location.assign(to)),
@@ -129,7 +162,7 @@ export default function AccountSignIn({
   onFormChange,
   redirectUrl,
   identifier,
-  fresh = false,
+  fresh: asksForFresh = false,
 }: {
   publishableKey: string;
   /** Called once the account has an active session. */
@@ -145,6 +178,8 @@ export default function AccountSignIn({
   /** The server asked for a new sign-in (`fresh=1`): existing sessions must end first, see {@link FreshSession}. */
   fresh?: boolean;
 }) {
+  // Decided when the page opens: `FreshSession` takes the request out of the URL once it is met.
+  const [fresh] = useState(asksForFresh);
   const navigate = useNavigate();
   const location = useLocation();
   const { resolvedTheme } = useTheme();
@@ -152,12 +187,31 @@ export default function AccountSignIn({
   latest.current = { location, onFormChange };
   const consoleNavigate = useCallback<Navigate>(
     (to, options) => {
+      // A post-auth destination can belong to the application or the API behind this same origin.
+      if (options?.replace && to === formDestination()) {
+        void navigate({ href: to, ...options, reloadDocument: true });
+        return;
+      }
       const link = formLink(to);
       if (!link) {
         void navigate({ href: to, ...options });
         return;
       }
       const { location: here, onFormChange: report } = latest.current;
+      const invited = invitationIn(here.searchStr);
+      if (link.form === "sign-in" && here.pathname === "/sign-up") {
+        link.search = signInOnSignUpPage(invited, link.search);
+      } else if (link.form === "sign-up" && invited) {
+        const merged = new URLSearchParams(invited);
+        new URLSearchParams(link.search).forEach((value, name) => merged.set(name, value));
+        link.search = `?${merged}`;
+      }
+      // Virtual steps return to this same URL after email verification or a provider redirect.
+      if (link.form === "sign-up" && here.pathname === "/login") {
+        const params = new URLSearchParams(link.search);
+        params.set("form", "sign-up");
+        link.search = `?${params}`;
+      }
       // The sign-up form reads what it carries over from the address bar when it mounts, so set that first. Same
       // page, same history entry, and the state that says where to go after signing in is kept.
       if (here.searchStr !== link.search) {
@@ -185,7 +239,6 @@ export default function AccountSignIn({
     );
     return (
       <OrbitIDProvider publishableKey={publishableKey} orbit={orbit}>
-        {onSignedIn ? <SignedInWatcher onSignedIn={onSignedIn} /> : null}
         {fresh ? <FreshSession>{form}</FreshSession> : <AfterLoad>{form}</AfterLoad>}
       </OrbitIDProvider>
     );
@@ -197,7 +250,15 @@ export default function AccountSignIn({
       {shown === "sign-up" ? (
         <SignUp routing="virtual" signInUrl="/sign-in" appearance={appearance} />
       ) : (
-        <SignIn routing="virtual" signUpUrl="/sign-up" appearance={appearance} />
+        <>
+          <SignIn routing="virtual" signUpUrl="/sign-up" appearance={appearance} />
+          {/* The form itself offers no sign-up while sign-ups are restricted, but an invitation admits anyway. */}
+          {invitationIn(location.searchStr) ? (
+            <Button variant="link" className="mx-auto flex" onClick={() => consoleNavigate("/sign-up")}>
+              Back to your invitation
+            </Button>
+          ) : null}
+        </>
       )}
     </OrbitIDProvider>
   );
@@ -279,6 +340,15 @@ export function FreshSession({ children }: { children: ReactNode }) {
     );
   }, [phase, settled, isLoaded, isSignedIn, sessionId, signOut]);
 
+  // Met: a provider login that starts here returns to this URL with the session it created, which is the fresh one.
+  useLayoutEffect(() => {
+    if (phase !== "ready") return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("fresh")) return;
+    url.searchParams.delete("fresh");
+    window.history.replaceState(window.history.state, "", url);
+  }, [phase]);
+
   if (phase === "ready") return <>{children}</>;
   if (phase === "failed") {
     return (
@@ -311,7 +381,8 @@ function SignedInWatcher({ onSignedIn }: { onSignedIn: () => void }) {
   const { isLoaded, isSignedIn } = useAccountAuth();
   const reported = useRef(false);
   useEffect(() => {
-    if (isLoaded && isSignedIn && !reported.current) {
+    // The SDK can report activation before the form finishes /touch and follows its redirect.
+    if (isLoaded && isSignedIn && !reported.current && !formDestination()) {
       reported.current = true;
       onSignedIn();
     }

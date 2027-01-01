@@ -18,6 +18,10 @@ use super::common::*;
 use super::flow::*;
 use super::saml::to_identity_profile;
 
+fn callback_url(base: &str, id: &str) -> String {
+    format!("{base}/v1/client/enterprise/oidc_callback/{id}")
+}
+
 /// `GET /v1/client/enterprise/start`.
 pub async fn start(
     State(state): State<AppState>,
@@ -54,12 +58,13 @@ pub async fn start(
         }
     };
     let (mut flow, nonce) = flow_from_query(&state, &headers, &query, &connection).await?;
-    let cookie = oauth_browser_cookie(&state, &headers, &nonce);
+    let base = flow.auth_base.url(&state);
+    let cookie = oauth_browser_cookie(&state, &headers, &nonce, flow.auth_base);
     let provider = provider_for(&connection.protocol, &connection.id);
     if connection.protocol == "saml" {
         let value = create_enterprise_state(&state, &provider, &flow, None, None).await?;
         let cache = SamlCache::new(state.pool.clone());
-        let request = saml_authorize_url(&cache, &state.env.base_url, &connection, &value).await?;
+        let request = saml_authorize_url(&cache, base, &connection, &value).await?;
         return Ok(Reply::redirect(request.url).cookie(Some(cookie)));
     }
     let discovery = get_oidc_discovery(&state, &connection).await?;
@@ -74,11 +79,7 @@ pub async fn start(
         &connection,
         &discovery,
         &EnterpriseAuthorizeParams {
-            redirect_uri: format!(
-                "{}/v1/client/enterprise/oidc_callback/{}",
-                state.env.base_url.trim_end_matches('/'),
-                connection.id
-            ),
+            redirect_uri: callback_url(base, &connection.id),
             state: value,
             nonce,
             code_challenge: pkce_challenge(&code_verifier),
@@ -128,6 +129,7 @@ pub async fn oidc_callback(
             "Enterprise SSO state is invalid or expired",
         ));
     };
+    let base = taken.flow.auth_base.url(&state);
     let presented =
         orbitid_core::http::cookies::get_cookie(&headers, orbitid_federation::BROWSER_COOKIE);
     if !orbitid_federation::browser_matches(
@@ -136,7 +138,7 @@ pub async fn oidc_callback(
     ) {
         return Err(OrbitError::bad_request(
             error_codes::VERIFICATION_FAILED,
-            orbitid_federation::browser_mismatch_message(&state.env.base_url, "GET"),
+            orbitid_federation::browser_mismatch_message(base, "GET"),
         ));
     }
     if !orbitid_federation::oidc::valid_response_issuer(
@@ -175,11 +177,7 @@ pub async fn oidc_callback(
             "Invalid OIDC transaction",
         ));
     }
-    let redirect_uri = format!(
-        "{}/v1/client/enterprise/oidc_callback/{}",
-        state.env.base_url.trim_end_matches('/'),
-        connection.id
-    );
+    let redirect_uri = callback_url(base, &connection.id);
     let tokens = exchange_enterprise_oidc_code(
         &state,
         &connection,
@@ -215,11 +213,13 @@ pub async fn oidc_callback(
             profile.email_verified = Some(false);
         }
     }
-    let (_, cookie) = regenerate_client_token(&state, &headers, &taken.flow.client_id).await?;
+    let base = taken.flow.auth_base;
+    let (_, cookie) =
+        regenerate_client_token(&state, &headers, &taken.flow.client_id, base).await?;
     // The binding cookie is single-use.
-    let mut cookies = vec![cookie, clear_oauth_browser_cookie()];
+    let mut cookies = vec![cookie, clear_oauth_browser_cookie(&state, &headers, base)];
     let flow = identity_flow(&taken.flow, &headers);
     let result = handle_external_identity(&state, &flow, &profile).await?;
-    apply_trusted(&state, &mut cookies, &result);
+    cookies.extend(result.trusted_cookie(base.is_secure(&state, &headers)));
     Ok(Reply::redirect(result.redirect_to).cookies(cookies))
 }

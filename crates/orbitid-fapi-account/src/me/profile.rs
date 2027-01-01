@@ -5,9 +5,9 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::{now, OrbitJson};
-use orbitid_core::keys::cookies::CLIENT;
 use orbitid_core::models::UserRow;
 use orbitid_core::state::AppState;
+use orbitid_identity::client_auth::clear_client_cookie;
 use orbitid_identity::enterprise_access::assert_additional_identifications_allowed;
 use orbitid_identity::serializers::{serialize_user, UserSerializeOptions};
 use orbitid_identity::users::{
@@ -225,10 +225,8 @@ pub async fn delete_account(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    let secure =
-        orbitid_core::http::request_is_secure(&headers, &state.env.base_url, state.env.trust_proxy);
     let mut cookies = cookies;
-    cookies.push(orbitid_core::http::clear_cookie(CLIENT, "/", secure));
+    cookies.push(clear_client_cookie(&headers, &state));
     let delete_event = json!({ "object": "user", "id": user_id, "deleted": true });
     Ok(json_reply(json!({ "response": delete_event }), cookies))
 }
@@ -272,6 +270,14 @@ pub async fn change_password(
         .with_meta(json!({ "param_name": "new_password" })));
     }
     orbitid_credentials::passwords::assert_password_valid(&state, &body.new_password).await?;
+    if me.user.password_reset_required {
+        orbitid_credentials::assert_not_current_password(
+            me.user.password_hash.as_deref(),
+            &body.new_password,
+        )
+        .await
+        .map_err(|error| error.with_meta(json!({ "param_name": "new_password" })))?;
+    }
     let password_hash = orbitid_credentials::passwords::hash_password(&body.new_password).await?;
     let sign_out = body.sign_out_of_other_sessions.unwrap_or(
         state

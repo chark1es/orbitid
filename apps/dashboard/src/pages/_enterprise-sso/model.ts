@@ -46,10 +46,15 @@ export const EMPTY_FORM: SsoForm = {
   disableAdditionalIdentifications: false,
 };
 
-export function samlSpDetails(connection: EnterpriseConnectionJSON, apiUrl: string) {
+export function samlSpDetails(connection: Pick<EnterpriseConnectionJSON, "id" | "saml">, apiUrl: string, hosted: boolean) {
+  // The API advertises the public SP. Ask explicitly for the hosted SP when a proxy is configured.
+  const saml = hosted ? undefined : connection.saml;
+  const path = `/v1/saml/${connection.id}`;
+  const metadataPath = `${path}/metadata${hosted ? "?auth_base=canonical" : ""}`;
   return {
-    acsUrl: connection.saml?.acs_url || `${apiUrl}/v1/saml/${connection.id}/acs`,
-    entityId: connection.saml?.sp_entity_id || `${apiUrl}/v1/saml/${connection.id}`,
-    metadataUrl: connection.saml?.sp_metadata_url || `${apiUrl}/v1/saml/${connection.id}/metadata`,
+    acsUrl: saml?.acs_url || `${apiUrl}${path}/acs`,
+    entityId: saml?.sp_entity_id || apiUrl + path,
+    metadataUrl: saml?.sp_metadata_url || apiUrl + metadataPath,
+    metadataPath,
   };
 }

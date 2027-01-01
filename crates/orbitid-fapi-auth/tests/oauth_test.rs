@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{harness_with, seed_user};
+use common::{harness_with, invite, seed_user};
 use orbitid_core::config::EnvOverrides;
 use orbitid_federation::test_support::oidc::OidcUser;
 use orbitid_federation::test_support::{start_oidc_server, OidcServerOptions};
@@ -15,6 +15,10 @@ struct Provider {
 }
 
 async fn provider(user: OidcUser) -> Provider {
+    provider_with(user, EnvOverrides::default()).await
+}
+
+async fn provider_with(user: OidcUser, overrides: EnvOverrides) -> Provider {
     let server = start_oidc_server(OidcServerOptions {
         client_id: "test-client".into(),
         client_secret: "test-secret".into(),
@@ -25,7 +29,7 @@ async fn provider(user: OidcUser) -> Provider {
     .expect("oidc server");
     let harness = harness_with(EnvOverrides {
         allow_private_networks: Some(true),
-        ..Default::default()
+        ..overrides
     })
     .await;
     harness
@@ -213,20 +217,39 @@ async fn an_unverified_provider_email_never_links_to_an_existing_account() {
 }
 
 async fn start_custom_flow(h: &common::Harness) -> (String, String) {
+    start_custom_flow_with_redirects(h, false, "http://localhost:3000/after", None).await
+}
+
+async fn start_custom_flow_with_redirects(
+    h: &common::Harness,
+    sign_up: bool,
+    form: &str,
+    complete: Option<&str>,
+) -> (String, String) {
     let created = h
         .client
         .post(
-            "/v1/client/sign_ins",
+            if sign_up {
+                "/v1/client/sign_ups"
+            } else {
+                "/v1/client/sign_ins"
+            },
             Some(serde_json::json!({
                 "strategy": "oauth_custom_mock",
-                "redirect_url": "http://localhost:3000/after",
+                "redirect_url": form,
+                "action_complete_redirect_url": complete,
             })),
             &[],
         )
         .await;
     assert_eq!(created.status, StatusCode::OK, "{}", created.text());
-    let authorization_url = created.value()["response"]["first_factor_verification"]
-        ["external_verification_redirect_url"]
+    let value = created.value();
+    let verification = if sign_up {
+        &value["response"]["verifications"]["external_account"]
+    } else {
+        &value["response"]["first_factor_verification"]
+    };
+    let authorization_url = verification["external_verification_redirect_url"]
         .as_str()
         .unwrap()
         .to_string();
@@ -339,6 +362,74 @@ async fn callback_reports_provider_errors_and_missing_codes() {
 }
 
 #[tokio::test]
+async fn cancelled_oauth_restores_only_eligible_missing_destinations() {
+    let provider = provider(OidcUser::default()).await;
+    let h = &provider.harness;
+    let link = orbitid_identity::org_shared::invitation_url(h.state(), "inv");
+    let accept = format!("{link}&signed_in=1&redirect_url=http%3A%2F%2Flocalhost%3A3000%2F");
+    let accept = format!("{accept:x<2018}");
+    let proxy = explicit_accept(h, "inv").replace("/v1/client/", "/__orbit/v1/client/");
+    assert!(proxy.len() > 2048);
+    let direct = long_destination();
+    let other = direct.replace("localhost:3000", "localhost:3001");
+    for (path, query, complete, expected) in [
+        ("/sign-in", "", &accept, Some(accept.as_str())),
+        ("/sign-in", "", &proxy, Some(proxy.as_str())),
+        ("/sign-up", "", &proxy, None),
+        (
+            "/sign-up",
+            "?__orbit_ticket=inv",
+            &proxy,
+            Some(proxy.as_str()),
+        ),
+        ("/sign-in", "", &other, Some(other.as_str())),
+        ("/sign-in", "?redirect_url=%2Fkeep", &accept, Some("/keep")),
+        ("/sign-up", "", &direct, None),
+        ("/sign-up", "?__orbit_ticket=inv", &other, None),
+        (
+            "/sign-up",
+            "?__orbit_ticket=inv&redirect_url=%2Fkeep",
+            &direct,
+            Some("/keep"),
+        ),
+        (
+            "/sign-up",
+            "?__orbit_ticket=inv",
+            &direct,
+            Some(direct.as_str()),
+        ),
+    ] {
+        let form = format!("http://localhost:3000{path}{query}");
+        let (_, state) =
+            start_custom_flow_with_redirects(h, path == "/sign-up", &form, Some(complete)).await;
+        let denied = h
+            .client
+            .get(
+                &format!("/v1/oauth_callback/custom_mock?error=access_denied&state={state}"),
+                &[],
+            )
+            .await;
+        assert_eq!(denied.status, StatusCode::FOUND);
+        let url = url::Url::parse(denied.headers["location"].to_str().unwrap()).unwrap();
+        assert_eq!(url.path(), path);
+        assert_eq!(
+            url.query_pairs()
+                .any(|(k, v)| k == "__orbit_ticket" && v == "inv"),
+            query.contains("__orbit_ticket")
+        );
+        assert!(url
+            .query_pairs()
+            .any(|(k, v)| k == "__orbit_error_message" && v == "access_denied"));
+        let destinations: Vec<_> = url
+            .query_pairs()
+            .filter(|(k, _)| k == "redirect_url")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(destinations, expected.as_slice());
+    }
+}
+
+#[tokio::test]
 async fn form_post_callbacks_accept_a_json_body() {
     let provider = provider(OidcUser::default()).await;
     let h = &provider.harness;
@@ -359,10 +450,17 @@ async fn form_post_callbacks_accept_a_json_body() {
     assert!(location.contains("__orbit_status=complete"), "{location}");
 }
 
+// Too long to nest in the form URL, even as a relative path.
+fn long_destination() -> String {
+    format!("{:x<2048}", "http://localhost:3000/welcome?next=/")
+}
+
 #[tokio::test]
 async fn oauth_sign_up_completes_from_the_callback() {
     let provider = provider(OidcUser::default()).await;
     let h = &provider.harness;
+    let ticket = invite(h, "ada@acme.test").await;
+    let accept = explicit_accept(h, &ticket);
     let created = h
         .client
         .post(
@@ -370,6 +468,7 @@ async fn oauth_sign_up_completes_from_the_callback() {
             Some(serde_json::json!({
                 "strategy": "oauth_custom_mock",
                 "redirect_url": "http://localhost:3000/after",
+                "action_complete_redirect_url": accept,
             })),
             &[],
         )
@@ -397,14 +496,18 @@ async fn oauth_sign_up_completes_from_the_callback() {
     assert_eq!(callback.status, StatusCode::FOUND, "{}", callback.text());
     let location = callback.headers.get("location").unwrap().to_str().unwrap();
     // The verified provider address satisfies the email requirement; the
-    // instance still requires a password, so the sign-up stays open.
-    assert!(
-        location.contains("__orbit_status=missing_requirements"),
-        "{location}"
-    );
-
+    // instance still requires a password, so the sign-up stays open, on the
+    // page that can ask for it.
     let state = h.client.get("/v1/client", &[]).await.value();
     let sign_up = &state["response"]["sign_up"];
+    let id = sign_up["id"].as_str().unwrap();
+    let mut expected = url::Url::parse("http://localhost:3000/after").unwrap();
+    expected
+        .query_pairs_mut()
+        .append_pair("__orbit_status", "missing_requirements")
+        .append_pair("__orbit_attempt", id)
+        .append_pair("redirect_url", &accept);
+    assert_eq!(location, expected.as_str());
     assert_eq!(sign_up["status"], "missing_requirements");
     assert_eq!(sign_up["email_address"], "ada@acme.test");
     assert_eq!(
@@ -438,6 +541,7 @@ async fn oauth_sign_up_completes_from_the_callback() {
     let user = &sessions[0]["user"];
     assert_eq!(user["email_addresses"][0]["email_address"], "ada@acme.test");
     assert_eq!(user["external_accounts"][0]["provider"], "custom_mock");
+    assert_explicit_destination(&provider, &accept).await;
 }
 
 #[tokio::test]
@@ -469,23 +573,32 @@ async fn a_transferable_oauth_sign_in_feeds_the_transfer_sign_up() {
         )
         .await;
     let location = callback.headers.get("location").unwrap().to_str().unwrap();
-    assert!(
-        location.contains("__orbit_status=transferable"),
-        "{location}"
-    );
-
     let state = h.client.get("/v1/client", &[]).await.value();
+    let id = state["response"]["sign_in"]["id"].as_str().unwrap();
+    assert_eq!(
+        location,
+        format!("http://localhost:3000/after?__orbit_status=transferable&__orbit_attempt={id}")
+    );
     assert_eq!(state["response"]["sign_in"]["status"], "needs_first_factor");
     assert_eq!(
         state["response"]["sign_in"]["first_factor_verification"]["status"],
         "transferable"
     );
 
+    let stale = h
+        .client
+        .post(
+            "/v1/client/sign_ups",
+            Some(serde_json::json!({ "transfer": true, "transfer_sign_in_id": "sia_old" })),
+            &[],
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::BAD_REQUEST);
     let transferred = h
         .client
         .post(
             "/v1/client/sign_ups",
-            Some(serde_json::json!({ "transfer": true })),
+            Some(serde_json::json!({ "transfer": true, "transfer_sign_in_id": id })),
             &[],
         )
         .await;
@@ -618,6 +731,87 @@ async fn ambiguous_callback_does_not_consume_state() {
         .contains("__orbit_error_message=access_denied"));
 }
 
+fn explicit_accept(h: &common::Harness, ticket: &str) -> String {
+    let mut link = url::Url::parse(&orbitid_identity::org_shared::invitation_url(
+        h.state(),
+        ticket,
+    ))
+    .unwrap();
+    link.query_pairs_mut()
+        .append_pair("signed_in", "1")
+        .append_pair(
+            "redirect_url",
+            &format!("{:x<1990}", "http://localhost:3000/explicit/"),
+        );
+    link.into()
+}
+
+#[tokio::test]
+async fn oauth_sign_in_keeps_the_explicit_invitation_override_after_cancellation() {
+    let provider = provider(OidcUser::default()).await;
+    let h = &provider.harness;
+    seed_user(h, "ada@acme.test", "Sup3r-secret!").await;
+    let ticket = invite(h, "ada@acme.test").await;
+    let accept = explicit_accept(h, &ticket);
+    assert!(accept.len() > 2048);
+    let location = cancel_and_retry_sign_in(&provider, &accept).await;
+    assert_explicit_destination(&provider, &location).await;
+}
+
+#[tokio::test]
+async fn oauth_sign_in_restores_a_long_authorization_url_after_cancellation() {
+    let provider = provider(OidcUser::default()).await;
+    seed_user(&provider.harness, "ada@acme.test", "Sup3r-secret!").await;
+    let destination = format!("{:x<2105}", "http://localhost:3000/oauth/authorize?state=");
+    let location = cancel_and_retry_sign_in(&provider, &destination).await;
+    assert_eq!(location, format!("{destination}&__orbit_status=complete"));
+}
+
+async fn cancel_and_retry_sign_in(provider: &Provider, destination: &str) -> String {
+    let h = &provider.harness;
+    let form = "http://localhost:3000/sign-in";
+    let (_, state) = start_custom_flow_with_redirects(h, false, form, Some(destination)).await;
+    let denied = h
+        .client
+        .get(
+            &format!("/v1/oauth_callback/custom_mock?error=access_denied&state={state}"),
+            &[],
+        )
+        .await;
+    let retry = url::Url::parse(denied.headers["location"].to_str().unwrap()).unwrap();
+    let (_, restored) = retry
+        .query_pairs()
+        .find(|(key, _)| key == "redirect_url")
+        .unwrap();
+    assert_eq!(restored, destination);
+    let (url, _) = start_custom_flow_with_redirects(h, false, form, Some(&restored)).await;
+    let (code, state) = authorize(provider, &url).await;
+    let callback = h
+        .client
+        .get(
+            &format!("/v1/oauth_callback/custom_mock?code={code}&state={state}"),
+            &[],
+        )
+        .await;
+    let location = callback.headers["location"].to_str().unwrap();
+    assert!(location.contains("__orbit_status=complete"), "{location}");
+    location.to_owned()
+}
+
+async fn assert_explicit_destination(provider: &Provider, location: &str) {
+    let h = &provider.harness;
+    let account = orbitid_core::testing::TestClient::with_cookie(
+        orbitid_fapi_account::router().with_state(h.state().clone()),
+        &h.client.cookie_header().unwrap(),
+    );
+    let accepted = account.get(location, &[]).await;
+    assert_eq!(
+        accepted.headers["location"],
+        format!("{:x<1990}", "http://localhost:3000/explicit/")
+    );
+    assert_eq!(members(provider).await, 2);
+}
+
 /// Starts a provider sign-up with an organization invitation's ticket, sent to
 /// `invited`, and returns the callback's answer.
 async fn invited_oauth_sign_up(
@@ -625,30 +819,7 @@ async fn invited_oauth_sign_up(
     invited: &str,
 ) -> orbitid_core::testing::TestResponse {
     let h = &provider.harness;
-    let owner = seed_user(h, "owner@acme.test", "Sup3r-secret!").await;
-    let org = orbitid_identity::testing::create_test_organization(
-        h.state(),
-        "Acme",
-        Some("acme"),
-        &owner.user.id,
-    )
-    .await
-    .unwrap();
-    let (_, ticket) = orbitid_identity::orgs::create_organization_invitation(
-        h.state(),
-        &org,
-        &orbitid_identity::orgs::CreateInvitationInput {
-            email: invited.into(),
-            role_key: None,
-            inviter_user_id: Some(owner.user.id.clone()),
-            redirect_url: None,
-            public_metadata: None,
-            private_metadata: None,
-            expires_at: None,
-        },
-    )
-    .await
-    .unwrap();
+    let ticket = invite(h, invited).await;
     h.state()
         .settings
         .update(serde_json::json!({
@@ -664,6 +835,7 @@ async fn invited_oauth_sign_up(
             Some(serde_json::json!({
                 "strategy": "oauth_custom_mock",
                 "redirect_url": "http://localhost:3000/after",
+                "action_complete_redirect_url": long_destination(),
                 "ticket": ticket,
             })),
             &[],
@@ -701,6 +873,33 @@ async fn an_invitation_admits_a_restricted_oauth_sign_up_with_its_address() {
 }
 
 #[tokio::test]
+async fn pending_mfa_keeps_the_full_invitation_destination_on_the_form() {
+    let provider = provider(OidcUser::default()).await;
+    let h = &provider.harness;
+    h.state()
+        .settings
+        .update(serde_json::json!({
+            "attributes": { "authenticatorApp": { "enabled": true } },
+            "mfa": { "required": true },
+        }))
+        .await
+        .unwrap();
+    let callback = invited_oauth_sign_up(&provider, "ada@acme.test").await;
+    assert_eq!(callback.status, StatusCode::FOUND);
+    let client = h.client.get("/v1/client", &[]).await.value();
+    let id = client["response"]["last_active_session_id"]
+        .as_str()
+        .unwrap();
+    let mut expected = url::Url::parse("http://localhost:3000/after").unwrap();
+    expected
+        .query_pairs_mut()
+        .append_pair("__orbit_status", "complete")
+        .append_pair("__orbit_session", id)
+        .append_pair("redirect_url", &long_destination());
+    assert_eq!(callback.headers["location"], expected.as_str());
+}
+
+#[tokio::test]
 async fn an_invitation_does_not_admit_a_provider_account_with_another_address() {
     let provider = provider(OidcUser::default()).await;
     let callback = invited_oauth_sign_up(&provider, "grace@acme.test").await;
@@ -710,10 +909,119 @@ async fn an_invitation_does_not_admit_a_provider_account_with_another_address() 
         .map(|value| value.to_str().unwrap().to_string())
         .unwrap_or_default();
     assert!(!location.contains("__orbit_status=complete"), "{location}");
+    assert!(!location.contains("redirect_url="), "{location}");
     assert_eq!(members(&provider).await, 1);
     let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
         .fetch_one(&provider.harness.state().pool)
         .await
         .unwrap();
     assert_eq!(users, 1);
+}
+
+#[tokio::test]
+async fn hosted_and_proxied_social_oauth_binds_and_clears_the_cookie_on_the_callback_path() {
+    for (canonical, proxy) in [
+        (common::HTTP_CANONICAL, common::HTTPS_PROXY),
+        (common::CANONICAL, common::PROXY),
+        (common::CANONICAL, common::SAME_ORIGIN_PROXY),
+    ] {
+        let env = orbitid_core::config::EnvOverrides {
+            base_url: Some(canonical.into()),
+            proxy_url: Some(proxy.into()),
+            ..Default::default()
+        };
+        let provider = provider_with(OidcUser::default(), env).await;
+        let h = &provider.harness;
+        seed_user(h, "ada@acme.test", "Sup3r-secret!").await;
+        for base in [canonical, proxy] {
+            let headers = common::browser_headers(base);
+            let browser = h.other_browser();
+            let created = browser
+                .post(
+                    "/v1/client/sign_ins",
+                    Some(serde_json::json!({
+                        "strategy": "oauth_custom_mock",
+                        "redirect_url": format!("{base}/after"),
+                    })),
+                    &headers,
+                )
+                .await;
+            assert_eq!(created.status, StatusCode::OK, "{}", created.text());
+            common::assert_auth_cookie(&created.headers, "__client", base, false);
+            common::assert_binding_cookie(&created.headers, base, false);
+            let value = created.value();
+            let url = value["response"]["first_factor_verification"]
+                ["external_verification_redirect_url"]
+                .as_str()
+                .unwrap();
+            let redirect = url::Url::parse(url)
+                .unwrap()
+                .query_pairs()
+                .find(|(key, _)| key == "redirect_uri")
+                .unwrap()
+                .1
+                .into_owned();
+            assert_eq!(redirect, format!("{}/v1/oauth_callback/custom_mock", base));
+            let (code, state) = authorize(&provider, url).await;
+            let path = redirect.strip_prefix(base).unwrap();
+            let callback = browser
+                .get(&format!("{path}?code={code}&state={state}"), &[])
+                .await;
+            assert_eq!(callback.status, StatusCode::FOUND, "{}", callback.text());
+            common::assert_auth_cookie(&callback.headers, "__client", base, false);
+            common::assert_binding_cookie(&callback.headers, base, true);
+            assert!(callback.headers["location"]
+                .to_str()
+                .unwrap()
+                .contains("__orbit_status=complete"));
+            assert_eq!(
+                provider.server.token_requests().last().unwrap().form["redirect_uri"],
+                redirect
+            );
+            let client = browser.get("/v1/client", &[]).await.value();
+            assert_eq!(client["response"]["sessions"].as_array().unwrap().len(), 1);
+            let deleted = browser.delete("/v1/client", None, &headers).await;
+            common::assert_auth_cookie(&deleted.headers, "__client", base, true);
+        }
+    }
+}
+
+#[tokio::test]
+async fn https_proxy_enables_secure_auth_cookies_and_allows_only_its_configured_origin() {
+    use axum::{http::HeaderMap, middleware};
+    let h = harness_with(EnvOverrides {
+        base_url: Some("http://localhost:4000".into()),
+        ..common::proxied()
+    })
+    .await;
+    let state = h.state();
+    let client = orbitid_core::testing::TestClient::new(common::build(state.clone()).layer(
+        middleware::from_fn_with_state(state.clone(), orbitid_core::http::cors),
+    ));
+    let origin = "https://app.example.com";
+    let response = client.get("/v1/client", &[("origin", origin)]).await;
+    assert_eq!(response.headers["access-control-allow-origin"], origin);
+    assert!(response.headers["set-cookie"]
+        .to_str()
+        .unwrap()
+        .contains("; Secure"));
+    let other = client
+        .get("/v1/client", &[("origin", "https://other.example.com")])
+        .await;
+    assert!(!other.headers.contains_key("access-control-allow-origin"));
+    let mut headers = HeaderMap::new();
+    let binding = orbitid_federation::oauth_browser_cookie(
+        state,
+        &headers,
+        "nonce",
+        orbitid_core::http::AuthBase::Public,
+    );
+    assert!(binding.contains("; Secure; SameSite=None"));
+    orbitid_identity::trusted_devices::set_trusted_device_cookie(
+        &mut headers,
+        state,
+        "device",
+        orbitid_core::http::now() + 60_000,
+    );
+    assert!(headers["set-cookie"].to_str().unwrap().contains("; Secure"));
 }

@@ -1,5 +1,6 @@
 import type { Metadata, SignUpJSON, SignUpStatus } from "@orbitid/shared";
 import type { FapiClient } from "../fapi";
+import { fitInvitationRedirect } from "../util/url";
 import { fetchData } from "./base";
 import { Verification } from "./verification";
 
@@ -20,6 +21,8 @@ export interface SignUpCreateParams {
   legalAccepted?: boolean;
   /** Adopt a transferable sign-in (OAuth completed, but the account needs more fields). */
   transfer?: boolean;
+  /** The provider callback's sign-in, so another tab cannot replace the transfer. */
+  transferSignInId?: string;
 }
 
 export interface SignUpVerificationParams {
@@ -39,6 +42,8 @@ export interface AuthenticateWithRedirectParams {
   redirectUrlComplete: string;
   /** An invitation's ticket: admits the invited address when sign-up is restricted. */
   ticket?: string;
+  /** Consent to the terms, where the instance requires it. */
+  legalAccepted?: boolean;
   emailAddress?: string;
   firstName?: string;
   lastName?: string;
@@ -178,13 +183,14 @@ export class SignUp {
         first_name: params.firstName,
         last_name: params.lastName,
         strategy: params.strategy,
-        redirect_url: params.redirectUrl,
+        redirect_url: fitInvitationRedirect(params.redirectUrl, params.actionCompleteRedirectUrl, this.fapi),
         action_complete_redirect_url: params.actionCompleteRedirectUrl,
         ticket: params.ticket,
         unsafe_metadata: params.unsafeMetadata,
         public_metadata: params.publicMetadata,
         legal_accepted: params.legalAccepted,
         transfer: params.transfer,
+        transfer_sign_in_id: params.transferSignInId,
       },
     });
     return this.applyJSON(json);
@@ -266,6 +272,7 @@ export class SignUp {
     await this.create({
       strategy: params.strategy,
       ticket: params.ticket,
+      legalAccepted: params.legalAccepted,
       emailAddress: params.emailAddress,
       firstName: params.firstName,
       lastName: params.lastName,

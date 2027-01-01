@@ -21,7 +21,7 @@ use crate::state::{
 };
 
 use super::attempts::{is_terminal_sign_up_status, save_sign_up, stale_sign_up_on, SignUpPatch};
-use super::identifiers::invitation_admits;
+use super::identifiers::{assert_may_sign_up_on, invitation_admits, invited_email};
 use super::serialize::{
     as_sign_up_fields, as_sign_up_verifications, compute_requirements, email_is_verified,
     metadata_object, phone_is_verified, verification_strategy_for,
@@ -130,6 +130,13 @@ pub async fn complete_sign_up_on(
     }
     let fields = as_sign_up_fields(&current);
     let verifications = as_sign_up_verifications(&current);
+    let email = fields.email_address.as_deref();
+    let admitted = invitation_admits(&mut *conn, &current, email).await?;
+    // Guests have their own switch, and are checked when they add an identifier.
+    if fields.anonymous != Some(true) {
+        let phone = fields.phone_number.as_deref();
+        assert_may_sign_up_on(conn, state, email, phone, admitted).await?;
+    }
     let email_verified = email_is_verified(&fields, &verifications);
     let phone_verified = phone_is_verified(&fields, &verifications);
     let email_strategy = verifications
@@ -202,7 +209,6 @@ pub async fn complete_sign_up_on(
     emit_user_created_on(&mut *conn, state, &user, &user_input).await?;
     // Only with the invited address; under another one the invitation stays
     // open. An organization invitation is accepted by enrolment, after commit.
-    let admitted = invitation_admits(&mut *conn, &current, fields.email_address.as_deref()).await?;
     if let Some(invitation_id) = current.invitation_id.as_ref().filter(|_| admitted) {
         if let Some(invitation) = mark_invitation_accepted_on(&mut *conn, invitation_id).await? {
             emit_invitation_accepted_on(&mut *conn, &invitation, &user.id).await?;
@@ -352,7 +358,12 @@ pub async fn apply_external_profile(
     };
     let mut next_fields = fields.clone();
     if next_fields.email_address.is_none() {
-        next_fields.email_address = email.clone();
+        next_fields.email_address = match &email {
+            Some(email) => Some(email.clone()),
+            // The provider shares none. An invitee has one all the same, still
+            // to be verified like any address that is typed in.
+            None => invited_email(state, row).await?,
+        };
     }
     if next_fields.first_name.is_none() {
         next_fields.first_name = profile.first_name.clone();

@@ -6,5 +6,11 @@ import LoginPage from "../pages/login";
 export const Route = createFileRoute("/sign-up")({
   ssr: false,
   validateSearch: publicSearch,
-  component: () => <LoginPage initialForm="sign-up" />,
+  component: SignUpPage,
 });
+
+function SignUpPage() {
+  // A provider login that started on this page's sign-in form returns to that form.
+  const { form } = Route.useSearch();
+  return <LoginPage initialForm={form === "sign-in" ? "sign-in" : "sign-up"} />;
+}

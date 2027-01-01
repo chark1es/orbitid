@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FapiClient } from "../fapi";
 import { OrbitID } from "../orbit";
 import { clientJSON, clearCookies, cookieValue, environmentJSON, fakeJwt, publishableKey, sessionJSON, userJSON, ApiMock, API_URL } from "./helpers";
 
@@ -18,6 +19,21 @@ describe("OrbitID.load", () => {
     const orbit = new OrbitID(publishableKey, { fetch: api.fetch });
     return { orbit, api, token, client };
   }
+
+  it.each([
+    { proxyUrl: undefined, mount: "0" },
+    { proxyUrl: "https://app.dev.test/__orbit", mount: "1" },
+  ])("identifies mount $mount on bootstrap and writes", async ({ proxyUrl, mount }) => {
+    const api = new ApiMock(() => ({ status: 204, body: null }));
+    const frontendApi = "http://auth.dev.test:4000";
+    const fapi = new FapiClient({ publishableKey, frontendApi, proxyUrl, fetch: api.fetch });
+    for (const method of ["GET", "POST", "PATCH", "PUT", "DELETE"] as const) {
+      await fapi.request(method, "/v1/client");
+      expect(api.calls.at(-1)).toMatchObject({
+        method, url: (proxyUrl ?? frontendApi) + "/v1/client", headers: { "X-OrbitID-Proxy": mount },
+      });
+    }
+  });
 
   it("loads client + environment, exposes resources and writes cookies", async () => {
     const { orbit, api, token } = setup();

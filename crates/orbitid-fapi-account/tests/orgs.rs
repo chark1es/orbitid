@@ -493,6 +493,44 @@ async fn lists_memberships_with_the_active_organization_first_and_paginates() {
 }
 
 #[tokio::test]
+async fn inviting_new_users_requires_email_addresses() {
+    let h = harness().await;
+    enable_organizations(&h).await;
+    let owner = h.signed_in("owner@acme.test", "Sup3r-secret!").await;
+    let existing = h.signed_in("known@acme.test", "Sup3r-secret!").await;
+    let org = create_org(&owner.client, "Acme", None).await;
+    let id = org["id"].as_str().expect("id");
+    h.state()
+        .settings
+        .update(json!({ "attributes": {
+            "username": { "enabled": true, "required": true },
+            "emailAddress": { "enabled": false, "required": false }
+        } }))
+        .await
+        .expect("username-only settings");
+
+    let rejected = owner
+        .client
+        .request(
+            "POST",
+            &format!("/v1/client/organizations/{id}/invitations"),
+            Some(json!({ "email_address": "new@acme.test" })),
+            &[],
+        )
+        .await;
+    assert_status(&rejected, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error_codes(&rejected), vec!["form_param_value_invalid"]);
+    invite(&owner.client, id, &existing.email).await;
+
+    h.state()
+        .settings
+        .update(json!({ "attributes": { "emailAddress": { "enabled": true } } }))
+        .await
+        .expect("enable email addresses");
+    invite(&owner.client, id, "new@acme.test").await;
+}
+
+#[tokio::test]
 async fn invites_lists_revokes_and_accepts_invitations() {
     let h = harness().await;
     enable_organizations(&h).await;
@@ -776,32 +814,129 @@ async fn a_signed_out_invitee_is_led_to_the_form_that_accepts() {
     assert_eq!(url.path(), "/sign-up");
     assert_eq!(query_param(&url, "redirect_url").as_deref(), Some(wanted));
 
-    // An account on another origin than this server: sign in, then on to the app.
+    // A page on another origin is reached through the link, which the form follows.
+    let elsewhere = "http://localhost:5173/welcome";
+    let url = follow_link(
+        &h.client(),
+        &format!("ticket={ticket}&redirect_url={elsewhere}"),
+    )
+    .await;
+    assert_eq!(url.path(), "/sign-up");
+    assert_eq!(query_param(&url, "__orbit_ticket").as_ref(), Some(&ticket));
+    let back = url::Url::parse(&query_param(&url, "redirect_url").expect("back")).expect("url");
+    assert_eq!(back.path(), "/v1/client/organization_invitations/accept");
+    let landed = follow_link(&h.client(), back.query().expect("query")).await;
+    assert_eq!(landed.as_str(), elsewhere);
+
+    // An account, here with the app on another origin than this server: signing
+    // in comes back to the link, which accepts and goes on to the app.
     let invitee = h.signed_in("lead-known@acme.test", "Sup3r-secret!").await;
     invite(&owner.client, &org_id, "lead-known@acme.test").await;
     let ticket = ticket_from_email(&h, "lead-known@acme.test");
     let query = format!("ticket={ticket}&redirect_url={wanted}");
     let url = follow_link(&h.client(), &query).await;
-    assert_eq!(url.path(), "/sign-in");
+    assert_eq!(
+        url.as_str().split('?').next(),
+        Some("http://localhost:3000/sign-in")
+    );
     assert_eq!(query_param(&url, "identifier"), None);
     assert_eq!(query_param(&url, "__orbit_ticket"), None);
-    assert_eq!(query_param(&url, "redirect_url").as_deref(), Some(wanted));
+    let back = url::Url::parse(&query_param(&url, "redirect_url").expect("back")).expect("url");
+    let server = url::Url::parse(&h.state().env.base_url).expect("base url");
+    assert_eq!(back.origin(), server.origin());
+    assert_eq!(back.path(), "/v1/client/organization_invitations/accept");
+    let back = back.query().expect("query");
+    // A browser that does not send the new session here is not sent in circles.
+    let landed = follow_link(&h.client(), back).await;
+    assert_eq!(landed.as_str(), wanted);
+    let landed = follow_link(&invitee.client, back).await;
+    assert_eq!(landed.as_str(), wanted);
+    let mine = get_json(&invitee.client, "/v1/client/me/organization_invitations").await;
+    assert_eq!(mine.value()["response"], json!([]));
+}
 
-    // On this server's own origin, signing in comes back to the link, which then accepts.
-    let home = h.state().env.base_url.clone();
+#[tokio::test]
+async fn a_long_stored_destination_stays_out_of_the_invitation_return_link() {
+    let h = harness().await;
+    enable_organizations(&h).await;
+    let owner = h.signed_in("owner@acme.test", "Sup3r-secret!").await;
+    let invitee = h.signed_in("member@acme.test", "Sup3r-secret!").await;
+    let org = create_org(&owner.client, "Acme", None).await;
+    let org_id = org["id"].as_str().unwrap();
+    let destination = format!("http://localhost:3000/{}", "x".repeat(2000));
+    for (email, page) in [
+        (invitee.email.as_str(), "/sign-in"),
+        ("new@acme.test", "/sign-up"),
+    ] {
+        let invitation = owner
+            .client
+            .request(
+                "POST",
+                &format!("/v1/client/organizations/{org_id}/invitations"),
+                Some(json!({ "email_address": email, "redirect_url": destination })),
+                &[],
+            )
+            .await;
+        assert_status(&invitation, StatusCode::OK);
+        let ticket = ticket_from_email(&h, email);
+        let form = follow_link(&h.client(), &format!("ticket={ticket}")).await;
+        assert_eq!(form.path(), page);
+        assert!(form.as_str().len() <= 2048);
+        let back = url::Url::parse(&query_param(&form, "redirect_url").unwrap()).unwrap();
+        assert_eq!(query_param(&back, "redirect_url"), None);
+        assert_eq!(query_param(&back, "ticket").as_ref(), Some(&ticket));
+        let member = if page == "/sign-up" {
+            assert_eq!(query_param(&form, "__orbit_ticket"), Some(ticket));
+            &h.signed_in(email, "Sup3r-secret!").await
+        } else {
+            &invitee
+        };
+        let landed = follow_link(&member.client, back.query().unwrap()).await;
+        assert_eq!(landed.as_str(), destination);
+        let mine = get_json(&member.client, "/v1/client/me/organization_invitations").await;
+        assert_eq!(mine.value()["response"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn invitation_forms_replace_only_the_home_urls_auth_parameters() {
+    let h = harness().await;
+    enable_organizations(&h).await;
+    let owner = h.signed_in("owner@acme.test", "Sup3r-secret!").await;
+    let org = create_org(&owner.client, "Acme", None).await;
+    let org_id = org["id"].as_str().unwrap();
+    let home = "https://app.example/?redirect_url=%2Fhome&locale=fr";
     h.state()
         .settings
         .update(json!({ "application": { "homeUrl": home } }))
         .await
-        .expect("settings");
-    let url = follow_link(&h.client(), &format!("ticket={ticket}")).await;
-    assert_eq!(url.path(), "/sign-in");
-    let back = url::Url::parse(&query_param(&url, "redirect_url").expect("back")).expect("url");
+        .unwrap();
+    let destination = |url: &url::Url| {
+        assert_eq!(query_param(url, "locale").as_deref(), Some("fr"));
+        let mut redirects = url.query_pairs().filter(|(key, _)| key == "redirect_url");
+        let (_, target) = redirects.next().expect("destination");
+        assert!(redirects.next().is_none(), "duplicate destination on {url}");
+        target.into_owned()
+    };
+
+    // Existing accounts must return through Accept even when Home sets a default.
+    let invitee = h.signed_in("known@acme.test", "Sup3r-secret!").await;
+    invite(&owner.client, org_id, &invitee.email).await;
+    let ticket = ticket_from_email(&h, &invitee.email);
+    let signin = follow_link(&h.client(), &format!("ticket={ticket}")).await;
+    assert_eq!(signin.path(), "/sign-in");
+    let back = url::Url::parse(&destination(&signin)).unwrap();
     assert_eq!(back.path(), "/v1/client/organization_invitations/accept");
-    let landed = follow_link(&invitee.client, back.query().expect("query")).await;
-    assert_eq!(landed.path(), "/");
-    let mine = get_json(&invitee.client, "/v1/client/me/organization_invitations").await;
-    assert_eq!(mine.value()["response"], json!([]));
+    let landed = follow_link(&invitee.client, back.query().unwrap()).await;
+    assert_eq!(landed.as_str(), home);
+
+    invite(&owner.client, org_id, "new@acme.test").await;
+    let ticket = ticket_from_email(&h, "new@acme.test");
+    let query = format!("ticket={ticket}");
+    let signup = follow_link(&h.client(), &query).await;
+    assert_eq!(destination(&signup), "/home");
+    let signup = follow_link(&h.client(), &format!("{query}&redirect_url=/welcome")).await;
+    assert_eq!(destination(&signup), "https://app.example/welcome");
 }
 
 #[tokio::test]
@@ -1775,4 +1910,107 @@ async fn member_role_menu_and_assignments_are_scoped_to_the_requested_organizati
         )
         .await;
     assert_eq!(error_codes(&invite), vec!["org_role_not_found"]);
+}
+
+#[tokio::test]
+async fn invitation_returns_to_the_api_used_by_the_form() {
+    let canonical = "https://auth.example.com";
+    for proxy in [
+        "https://auth.example.com/__orbit",
+        "https://app.example.com/__orbit",
+    ] {
+        let h = harness_with(orbitid_core::config::EnvOverrides {
+            base_url: Some(canonical.into()),
+            proxy_url: Some(proxy.into()),
+            ..Default::default()
+        })
+        .await;
+        enable_organizations(&h).await;
+        let owner = h.signed_in("owner@acme.test", "Sup3r-secret!").await;
+        let org = create_org(&owner.client, "Acme", None).await;
+        let known = h.signed_in("known@acme.test", "Sup3r-secret!").await;
+        for (email, page) in [
+            (known.email.as_str(), "/sign-in"),
+            ("new@acme.test", "/sign-up"),
+        ] {
+            invite(&owner.client, org["id"].as_str().unwrap(), email).await;
+            let ticket = ticket_from_email(&h, email);
+            for (home, base) in [
+                (canonical, canonical),
+                ("https://external.example.com", proxy),
+            ] {
+                h.state()
+                    .settings
+                    .update(json!({ "application": { "homeUrl": home } }))
+                    .await
+                    .unwrap();
+                let form = follow_link(
+                    &h.client(),
+                    &format!("ticket={ticket}&redirect_url=http://localhost:3000/after"),
+                )
+                .await;
+                assert_eq!(form.path(), page);
+                let accept = query_param(&form, "redirect_url").unwrap();
+                assert!(
+                    accept.starts_with(&format!(
+                        "{base}/v1/client/organization_invitations/accept?ticket="
+                    )),
+                    "{accept}"
+                );
+                let accept = url::Url::parse(&accept).unwrap();
+                assert_eq!(query_param(&accept, "ticket").as_ref(), Some(&ticket));
+                assert_eq!(query_param(&accept, "signed_in").as_deref(), Some("1"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn hosted_invitation_forms_are_at_the_root_even_with_an_issuer_path() {
+    let canonical = "https://auth.example.com/issuer";
+    let h = harness_with(orbitid_core::config::EnvOverrides {
+        base_url: Some(canonical.into()),
+        ..Default::default()
+    })
+    .await;
+    enable_organizations(&h).await;
+    let owner = h.signed_in("owner@acme.test", "Sup3r-secret!").await;
+    let org = create_org(&owner.client, "Acme", None).await;
+    let known = h.signed_in("known@acme.test", "Sup3r-secret!").await;
+    // The dashboard router tests consume these exact Location headers.
+    let forms: Value = serde_json::from_str(include_str!(
+        "../../../apps/dashboard/src/test/hosted-invitations.json"
+    ))
+    .unwrap();
+    for (email, ticket, page) in [
+        (known.email.as_str(), "known", "sign-in"),
+        ("new@acme.test", "new", "sign-up"),
+    ] {
+        let invitation = invite(&owner.client, org["id"].as_str().unwrap(), email).await;
+        sqlx::query("UPDATE organization_invitations SET token_hash = $1 WHERE id = $2")
+            .bind(orbitid_core::crypto::sha256(ticket))
+            .bind(invitation["id"].as_str().unwrap())
+            .execute(&h.state().pool)
+            .await
+            .unwrap();
+        for home in [
+            "",
+            canonical,
+            "https://auth.example.com:443/issuer/",
+            "https://AUTH.example.com/issuer",
+            "https://app.example.com/portal",
+        ] {
+            h.state()
+                .settings
+                .update(json!({ "application": { "homeUrl": home } }))
+                .await
+                .unwrap();
+            let form = follow_link(&h.client(), &format!("ticket={ticket}")).await;
+            if home.ends_with("/portal") {
+                assert_eq!(form.path(), format!("/portal/{page}"));
+            } else {
+                assert_eq!(form.as_str(), forms[page].as_str().unwrap());
+            }
+        }
+    }
 }

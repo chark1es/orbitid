@@ -9,7 +9,7 @@ use axum::Router;
 use orbitid_core::http::{csrf_protection, security_headers, upload_size_limit};
 use orbitid_core::testing::{TestClient, TestResponse};
 use orbitid_core::AppState;
-use orbitid_identity::testing::{sign_up_user, test_app_state, TestApp, TestSession};
+use orbitid_identity::testing::{sign_up_user, test_app_state_with, TestApp, TestSession};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -58,7 +58,11 @@ pub struct SignedIn {
 }
 
 pub async fn harness() -> Harness {
-    let test = test_app_state().await;
+    harness_with(Default::default()).await
+}
+
+pub async fn harness_with(overrides: orbitid_core::config::EnvOverrides) -> Harness {
+    let test = test_app_state_with(overrides).await;
     let app = build_app(test.state().clone());
     Harness { test, app }
 }

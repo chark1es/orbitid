@@ -156,6 +156,8 @@ export interface SignInFactorView {
 export interface VerificationLike {
   status: "unverified" | "verified" | "transferable" | "failed" | "expired";
   strategy: string;
+  phone_number_id?: string;
+  email_address_id?: string;
   attempts?: number | null;
   expire_at?: number | null;
   external_verification_redirect_url?: string | null;

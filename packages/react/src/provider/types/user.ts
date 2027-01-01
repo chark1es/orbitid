@@ -15,6 +15,8 @@ import type { SignInResource, SignUpResource } from "./auth-flow";
 export interface VerificationResource {
   status: "unverified" | "verified" | "transferable" | "failed" | "expired" | string;
   strategy: string;
+  phoneNumberId?: string;
+  emailAddressId?: string;
   attempts?: number | null;
   expireAt?: number | null;
   externalVerificationRedirectUrl?: string | null;

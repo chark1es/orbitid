@@ -3,7 +3,7 @@ use super::validation::*;
 use crate::error::OrbitError;
 #[cfg(test)]
 use crate::settings::types::EmailProvider;
-use crate::settings::types::InstanceSettings;
+use crate::settings::types::{normalize_verification_code_length, InstanceSettings};
 
 fn assert_attributes_usable(settings: &mut InstanceSettings) -> Result<(), OrbitError> {
     let email = &settings.attributes.email_address;
@@ -162,8 +162,9 @@ fn assert_instance_role_settings(settings: &InstanceSettings) -> Result<(), Orbi
     Ok(())
 }
 
-/// Disabled features are locked: their sub-switches are forced off.
+/// Apply safe defaults for legacy settings and force disabled features' sub-switches off.
 pub fn normalize_settings(settings: &mut InstanceSettings) {
+    settings.email.code_length = normalize_verification_code_length(settings.email.code_length);
     if !settings.organizations.enabled {
         settings.organizations.creation_enabled = false;
         settings.organizations.domains_enabled = false;

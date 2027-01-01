@@ -75,9 +75,9 @@ pub(super) fn serialize_connection(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
-            acs_url: acs_url_for(&state.env.base_url, &row.id),
-            sp_entity_id: sp_entity_id_for(&state.env.base_url, &row.id),
-            sp_metadata_url: metadata_url_for(&state.env.base_url, &row.id),
+            acs_url: acs_url_for(state.public_auth_base_url(), &row.id),
+            sp_entity_id: sp_entity_id_for(state.public_auth_base_url(), &row.id),
+            sp_metadata_url: metadata_url_for(state.public_auth_base_url(), &row.id),
             attribute_mapping: attribute_mapping(&config),
         });
     } else {

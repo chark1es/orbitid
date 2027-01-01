@@ -1,45 +1,63 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@orbitid/ui";
 import { AuthAppearanceScope } from "../_shared/appearance";
+import { ActivationRetry } from "../_shared/use-activation";
 import { AuthCard } from "../_shared/auth-card";
 import { useAuthRuntime, type TranslateFn } from "../_shared/w6";
 import { pickSignUp } from "../_shared/api";
 import type { SignUpProps } from "../_shared/types";
-import { useStep } from "../_shared/use-step";
+import { clearEnrollment, useEnrollmentStep, useStep } from "../_shared/use-step";
 import { SignUpStartStep, VerifyCodeStep, VerifyEmailLinkStep, ContinueStep, SignUpSuccessStep } from "./steps";
 import { SIGN_UP_STEPS, signUpSlug, useSignUpFlow, type SignUpStep } from "./flow";
 import { Waitlist } from "../waitlist";
 import { TwoFactorSetup } from "../setup-two-factor";
-import { AuthLoadingScreen } from "../_shared/loading";
+import { callbackStatus, handoffUrl, isTransfer, param } from "../_shared/callback";
+import { AfterLoad, AuthLoadingScreen } from "../_shared/loading";
 
-/** The invitation that admits this sign-up, and where to go afterwards. */
-const KEPT_PARAMS = ["__orbit_ticket", "redirect_url"];
+/** The invitation that admits this sign-up, the address it is for, and where to go afterwards. */
+const KEPT_PARAMS = ["__orbit_ticket", "identifier", "redirect_url", "__orbit_attempt"];
 
-function SignUpInner(props: SignUpProps) {
+function SignUpInner({ resume, finished, ...props }: SignUpProps & { resume: boolean; finished: boolean }) {
   const runtime = useAuthRuntime();
   const { t, environment, navigate } = runtime;
-  const { step, setStep } = useStep<SignUpStep>({
+  const [owed] = useState(() => {
+    const status = callbackStatus();
+    return status?.startsWith("needs_") ? { status, id: param("__orbit_attempt") } : null;
+  });
+  const initialStep = finished ? "success" : resume ? initialSignUpStep(pickSignUp(runtime.orbit, null)) : "start";
+  const route = useStep<SignUpStep>({
     routing: props.routing ?? "path",
     path: props.path ?? "/sign-up",
     steps: SIGN_UP_STEPS,
-    initialStep: initialSignUpStep(pickSignUp(runtime.orbit, null)),
+    initialStep,
+    callbackStep: owed || isTransfer() || (callbackStatus() && initialStep !== "start") ? initialStep : null,
     slugFor: signUpSlug,
     keepParams: KEPT_PARAMS,
   });
-  const flow = useSignUpFlow(props, step, setStep);
-  const pendingSession = runtime.session?.status === "pending";
+  const flow = useSignUpFlow(props, route, resume || (route.step !== "start" && route.step !== "success"));
+  const { step, sessionId } = useEnrollmentStep(route, flow.pendingSessionId);
 
-  // Required MFA leaves the new session pending; it may only enrol a factor until then.
+  // The router can change the URL (and hence redirectTarget) before unmounting the form.
+  const { redirectTarget } = flow;
+  const navigated = useRef(false);
   useEffect(() => {
-    if (runtime.loaded && pendingSession && !flow.setupCompleted && step !== "setup-mfa") {
-      setStep("setup-mfa");
+    if (navigated.current) return;
+    let target = finished ? redirectTarget : undefined;
+    if (owed) {
+      const { orbit } = runtime;
+      const signIn = props.signInUrl ?? orbit.buildSignInUrl?.({ redirectUrl: redirectTarget }) ?? "/sign-in";
+      target = handoffUrl(signIn, { redirect_url: redirectTarget, __orbit_status: owed.status, __orbit_attempt: owed.id });
     }
-  }, [runtime.loaded, pendingSession, flow.setupCompleted, step, setStep]);
+    if (!target) return;
+    navigated.current = true;
+    navigate(target, { replace: true });
+  }, [finished, owed, redirectTarget, props.signInUrl, runtime, navigate]);
+  if (owed) return <AuthLoadingScreen />;
 
-  if (!runtime.loaded) return <AuthLoadingScreen />;
-
-  // An invitation admits its holder whatever the mode; the server checks the ticket.
-  const invited = flow.ticket !== null;
+  // An invitation admits its holder whatever the mode; the server checks the ticket. A sign-up already under way was
+  // let in by one, even if the page it returned through did not keep the ticket, and so was an account it has created.
+  const underWay = step !== "start" && (flow.signUp !== null || Boolean(runtime.session));
+  const invited = flow.ticket !== null || flow.pendingSessionId || step === "setup-mfa" || flow.setupCompleted || underWay;
 
   if (environment.signUp.mode === "waitlist" && !invited) {
     return <Waitlist afterJoinWaitlistUrl={props.fallbackRedirectUrl} signInUrl={props.signInUrl} />;
@@ -60,6 +78,10 @@ function SignUpInner(props: SignUpProps) {
     );
   }
 
+  if (flow.retryActivation) {
+    return <ActivationRetry error={flow.error} busy={flow.busy} retry={flow.retryActivation} />;
+  }
+  if (step === "setup-mfa" && flow.setupCompleted) return null;
   const copy = signUpCopy(step, t, environment.app.name);
 
   return (
@@ -72,8 +94,12 @@ function SignUpInner(props: SignUpProps) {
         {step === "continue" ? <ContinueStep flow={flow} props={props} /> : null}
         {step === "setup-mfa" ? (
           <TwoFactorSetup
-            sessionId={flow.pendingSessionId ?? runtime.session?.id ?? null}
-            onComplete={flow.completeSetup}
+            key={sessionId}
+            sessionId={sessionId ?? null}
+            onComplete={() => {
+              clearEnrollment(sessionId);
+              flow.completeSetup();
+            }}
           />
         ) : null}
         {step === "success" ? <SignUpSuccessStep /> : null}
@@ -123,7 +149,9 @@ function signUpCopy(
 export function SignUp(props: SignUpProps) {
   return (
     <AuthAppearanceScope appearance={props.appearance}>
-      <SignUpInner {...props} />
+      <AfterLoad form="sign_up" routing={props.routing} path={props.path ?? "/sign-up"} keepParams={KEPT_PARAMS}>
+        {(resume, finished) => <SignUpInner {...props} resume={resume} finished={finished} />}
+      </AfterLoad>
     </AuthAppearanceScope>
   );
 }

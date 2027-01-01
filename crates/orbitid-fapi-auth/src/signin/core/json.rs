@@ -3,7 +3,9 @@
 use orbitid_core::error::{error_codes, OrbitError, Result};
 use orbitid_core::http::now;
 use orbitid_core::models::{SignInRow, UserRow};
-use orbitid_core::resources::{SignInJson, SignInStatus, SignInUserData};
+use orbitid_core::resources::{
+    SecondFactorVerificationJson, SignInJson, SignInStatus, SignInUserData,
+};
 use orbitid_core::state::AppState;
 use orbitid_credentials::{supported_second_factors, SecondFactorOptions};
 use orbitid_identity::serializers::{serialize_user, UserSerializeOptions};
@@ -88,6 +90,16 @@ pub async fn build_sign_in_json(state: &AppState, row: &SignInRow) -> Result<Sig
             image_url: json.image_url.clone(),
             has_image: json.has_image,
         });
+    let second = sign_in_state.second.as_ref();
+    let second_factor_verification =
+        factor_json(state, second)
+            .await?
+            .zip(second)
+            .map(|(verification, factor)| SecondFactorVerificationJson {
+                verification,
+                email_address_id: factor.email_id.clone(),
+                phone_number_id: factor.phone_id.clone(),
+            });
     Ok(SignInJson {
         object: "sign_in".into(),
         id: row.id.clone(),
@@ -96,7 +108,7 @@ pub async fn build_sign_in_json(state: &AppState, row: &SignInRow) -> Result<Sig
         supported_first_factors,
         supported_second_factors: supported_second_factors_json,
         first_factor_verification: factor_json(state, sign_in_state.first.as_ref()).await?,
-        second_factor_verification: factor_json(state, sign_in_state.second.as_ref()).await?,
+        second_factor_verification,
         identifier: row.identifier.clone(),
         user_data,
         created_session_id: row.created_session_id.clone(),

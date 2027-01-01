@@ -69,7 +69,10 @@ pub async fn reset_password(
             .sign_out_of_other_sessions_on_reset
     });
     if required {
-        assert_additional_identifications_allowed(&state, &user.id).await?;
+        // Replacing an operator-set password does not add an identification.
+        if user.password_hash.is_none() {
+            assert_additional_identifications_allowed(&state, &user.id).await?;
+        }
         required_reset::finish(
             &state,
             &headers,
@@ -125,6 +128,10 @@ pub async fn reset_password(
     }
     assert_additional_identifications_allowed(&state, &user.id).await?;
     orbitid_credentials::assert_password_valid(&state, &password).await?;
+    if user.password_reset_required {
+        orbitid_credentials::assert_not_current_password(user.password_hash.as_deref(), &password)
+            .await?;
+    }
     let password_hash = orbitid_credentials::hash_password(&password).await?;
     let now = orbitid_core::http::now();
     // Claim the sign-in first, then burn the one-time verification, both in one

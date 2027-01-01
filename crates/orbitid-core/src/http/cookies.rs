@@ -82,12 +82,10 @@ pub fn set_cookie(name: &str, value: &str, options: &CookieOptions) -> String {
     out
 }
 
-/// A `Set-Cookie` that removes the cookie, matching Hono's
-/// `deleteCookie(c, name, { path })`: empty value, `Max-Age=0`, then `Path`,
-/// and no other attributes. `_secure` is accepted so existing callers keep the
-/// request-security decision in one place.
-pub fn clear_cookie(name: &str, path: &str, _secure: bool) -> String {
-    format!("{name}=; Max-Age=0; Path={path}")
+/// Expire a cookie on the same path and with the same transport requirement as issuance.
+pub fn clear_cookie(name: &str, path: &str, secure: bool) -> String {
+    let suffix = if secure { "; Secure" } else { "" };
+    format!("{name}=; Max-Age=0; Path={path}{suffix}")
 }
 
 pub fn append_cookie(headers: &mut HeaderMap, value: String) {

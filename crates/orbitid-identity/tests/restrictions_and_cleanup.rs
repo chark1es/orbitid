@@ -374,12 +374,12 @@ async fn waitlist_mode_and_invitation_tickets() {
     assert_eq!(error.code, error_codes::TICKET_INVALID);
 
     // Pending invitation lookup ignores expired rows.
-    assert!(pending_invitation_for(state, "expired@example.com")
+    assert!(pending_invitation_for(&state.pool, "expired@example.com")
         .await
         .unwrap()
         .is_none());
     assert_eq!(
-        pending_invitation_for(state, "ticket2@example.com")
+        pending_invitation_for(&state.pool, "ticket2@example.com")
             .await
             .unwrap()
             .unwrap()
@@ -607,7 +607,7 @@ async fn links_are_single_use_and_magic_link_url_is_absolute() {
     let again = consume_link(state, &found).await.unwrap();
     assert_eq!(again.id, issued.row.id);
     let url = magic_link_url(
-        state,
+        state.base_url(),
         &token,
         &[("redirect_url", Some("http://localhost:3000/"))],
     );

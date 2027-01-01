@@ -286,6 +286,37 @@ async fn changes_the_password_and_signs_out_other_sessions() {
 }
 
 #[tokio::test]
+async fn a_temporary_password_cannot_be_changed_to_itself() {
+    let h = harness().await;
+    let user = h.signed_in("temporary@example.com", "Sup3r-secret!").await;
+    sqlx::query("UPDATE users SET password_reset_required = true WHERE id = $1")
+        .bind(&user.user_id)
+        .execute(&h.state().pool)
+        .await
+        .expect("flag");
+    let change = |new_password: &'static str| {
+        user.client.request(
+            "POST",
+            "/v1/client/me/change_password",
+            Some(json!({ "current_password": "Sup3r-secret!", "new_password": new_password })),
+            &[],
+        )
+    };
+    assert_eq!(
+        error_codes(&change("Sup3r-secret!").await),
+        ["form_password_unchanged"]
+    );
+    assert_status(&change("N3wPassword!").await, StatusCode::OK);
+    let required: bool =
+        sqlx::query_scalar("SELECT password_reset_required FROM users WHERE id = $1")
+            .bind(&user.user_id)
+            .fetch_one(&h.state().pool)
+            .await
+            .expect("user");
+    assert!(!required);
+}
+
+#[tokio::test]
 async fn uploads_and_serves_a_profile_image() {
     let h = harness().await;
     let user = h.signed_in("avatar@example.com", "Sup3r-secret!").await;

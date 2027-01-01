@@ -63,17 +63,10 @@ pub async fn delete(State(state): State<AppState>, headers: HeaderMap) -> Result
                 OrbitError::not_found(error_codes::RESOURCE_NOT_FOUND, "Client not found")
             })?;
     let json = serialize_client_full(&state, &fresh, client_azp(&headers).as_deref()).await?;
-    let mut headers_out = HeaderMap::new();
-    clear_client_cookie(&mut headers_out, &state);
-    let clear = headers_out
-        .get_all(axum::http::header::SET_COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok().map(str::to_string))
-        .collect::<Vec<_>>();
     Ok(
         Reply::json(serde_json::json!({ "response": json, "client": json }))
             .cookie(cookie)
-            .cookies(clear),
+            .cookie(Some(clear_client_cookie(&headers, &state))),
     )
 }
 
@@ -194,7 +187,7 @@ pub async fn touch(
             .with_meta(serde_json::json!({ "param_name": "active_organization_id" })))
         }
     };
-    // Only the session row is written in this transaction. The throttled
+    // The client and selected session change together. The throttled
     // user-activity write runs after the commit as a single autocommit
     // statement (below), so a token refresh never serializes every browser of
     // the same user and cannot deadlock against a ban.

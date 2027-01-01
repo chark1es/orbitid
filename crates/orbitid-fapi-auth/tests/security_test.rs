@@ -81,14 +81,76 @@ async fn expired_magic_links_do_not_verify() {
 }
 
 #[tokio::test]
+async fn superseded_email_links_expire_without_consuming_the_verification() {
+    let h = harness().await;
+    for sign_up in [true, false] {
+        let (path, prepare, params) = if sign_up {
+            (
+                "/v1/client/sign_ups",
+                "prepare_verification",
+                serde_json::json!({ "email_address": "old@example.com" }),
+            )
+        } else {
+            seed_user(&h, "old@example.com", "Sup3r-secret!").await;
+            (
+                "/v1/client/sign_ins",
+                "prepare_first_factor",
+                serde_json::json!({ "identifier": "old@example.com" }),
+            )
+        };
+        let first = h.client.post(path, Some(params), &[]).await;
+        let id = first.value()["response"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let target = "http://localhost:4000/form?__orbit_ticket=old&redirect_url=%2Fold";
+        let body = serde_json::json!({
+            "strategy": "email_link",
+            "redirect_url": format!("{target}&__orbit_attempt=wrong"),
+        });
+        let prepared = h
+            .client
+            .post(&format!("{path}/{id}/{prepare}"), Some(body), &[])
+            .await;
+        assert_eq!(prepared.status, StatusCode::OK, "{}", prepared.text());
+        let link = latest_link_for(h.state(), "old@example.com").unwrap();
+        let token = link_token(&link);
+        let second = h.client.post(path, Some(serde_json::json!({})), &[]).await;
+        assert_eq!(second.status, StatusCode::OK, "{}", second.text());
+
+        let click = h
+            .client
+            .get(&format!("/v1/verify?token={token}"), &[])
+            .await;
+        let location = click.headers.get("location").unwrap().to_str().unwrap();
+        assert_eq!(
+            location,
+            format!("{target}&__orbit_attempt={id}&__orbit_status=expired")
+        );
+        let unused: bool = sqlx::query_scalar(
+            "SELECT verified_at IS NULL AND consumed_at IS NULL FROM verifications WHERE owner_id = $1",
+        )
+        .bind(&id)
+        .fetch_one(&h.state().pool)
+        .await
+        .unwrap();
+        assert!(unused);
+    }
+}
+
+#[tokio::test]
 async fn a_clicked_magic_link_is_single_use_and_reports_verified() {
     let h = harness().await;
     seed_user(&h, "once@example.com", "Sup3r-secret!").await;
-    let (_, token) = prepare_link(&h, "once@example.com").await;
+    let (id, token) = prepare_link(&h, "once@example.com").await;
     let first = h
         .client
         .get(&format!("/v1/verify?token={token}"), &[])
         .await;
+    assert!(first.headers["location"]
+        .to_str()
+        .unwrap()
+        .contains(&format!("__orbit_attempt={id}")));
     assert!(first
         .headers
         .get("location")

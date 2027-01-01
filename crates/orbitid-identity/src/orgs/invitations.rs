@@ -226,6 +226,21 @@ pub async fn create_organization_invitation_on(
             format!("{email} has already been invited to this organization"),
         ));
     }
+    // Newcomers must sign up with the invited address. An existing account can sign in instead.
+    if !state.settings.get().attributes.email_address.enabled
+        && !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM email_addresses WHERE email = $1 AND user_id IS NOT NULL)",
+        )
+        .bind(&email)
+        .fetch_one(&mut *conn)
+        .await?
+    {
+        return Err(OrbitError::unprocessable(
+            error_codes::FORM_PARAM_VALUE_INVALID,
+            "Email addresses must be enabled to invite new users",
+        )
+        .with_meta(serde_json::json!({ "param_name": "email_address" })));
+    }
     super::assert_organization_capacity_on(conn, &org, true, &lock).await?;
 
     let now_ms = now();

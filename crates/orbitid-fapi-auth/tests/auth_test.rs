@@ -9,6 +9,11 @@ use common::{harness, password_sign_in, seed_user};
 #[tokio::test]
 async fn environment_is_public_and_secret_free() {
     let h = harness().await;
+    h.state()
+        .settings
+        .update(serde_json::json!({ "email": { "codeLength": 8 } }))
+        .await
+        .unwrap();
     let response = h.client.get("/v1/client/environment", &[]).await;
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(
@@ -17,6 +22,7 @@ async fn environment_is_public_and_secret_free() {
     );
     let value = response.value();
     assert_eq!(value["object"], "environment");
+    assert_eq!(value["auth_config"]["verification_code_length"], 8);
     assert_eq!(value["auth_config"]["first_factors"][0], "email_code");
     assert!(
         value["user_settings"]["attributes"]["email_address"]["enabled"]
@@ -24,6 +30,39 @@ async fn environment_is_public_and_secret_free() {
             .unwrap()
     );
     assert!(value.get("display_config").is_some());
+}
+
+#[tokio::test]
+async fn legacy_verification_code_length_defaults_to_six_for_environment_and_delivery() {
+    let h = harness().await;
+    sqlx::query(
+        "UPDATE instance SET settings = jsonb_set(settings, '{email,codeLength}', '11'), \
+         revision = revision + 1 WHERE id = 'default'",
+    )
+    .execute(&h.state().pool)
+    .await
+    .unwrap();
+    h.state().settings.refresh_for_tests().await;
+
+    let env = h.client.get("/v1/client/environment", &[]).await.value();
+    let email = "legacy@example.com";
+    seed_user(&h, email, "Sup3r-secret!").await;
+    let attempt = start_sign_in(&h, email).await;
+    let id = attempt["id"].as_str().unwrap();
+    let prepared = h
+        .client
+        .post(
+            &format!("/v1/client/sign_ins/{id}/prepare_first_factor"),
+            Some(serde_json::json!({ "strategy": "email_code" })),
+            &[],
+        )
+        .await;
+    assert_eq!(prepared.status, StatusCode::OK, "{}", prepared.text());
+    let code = orbitid_platform::mail::latest_code_for(h.state(), email, None).unwrap();
+    let advertised = env["auth_config"]["verification_code_length"]
+        .as_u64()
+        .unwrap();
+    assert_eq!((advertised, code.len()), (6, 6));
 }
 
 #[tokio::test]
@@ -40,6 +79,43 @@ async fn client_bootstrap_creates_a_cookie_and_hides_finished_attempts() {
     let first_id = value["response"]["id"].as_str().unwrap().to_string();
     let again = h.client.get("/v1/client", &[]).await;
     assert_eq!(again.value()["response"]["id"], first_id);
+}
+
+#[tokio::test]
+async fn client_bootstrap_uses_the_sdk_mount_without_origin_or_referer() {
+    let h = common::harness_with(orbitid_core::config::EnvOverrides {
+        base_url: Some("http://auth.dev.test:4000".into()),
+        proxy_url: Some("https://app.dev.test/__orbit".into()),
+        ..Default::default()
+    })
+    .await;
+    for (mount, secure) in [("0", false), ("1", true)] {
+        for obsolete in [true, false] {
+            let browser = h.other_browser();
+            let mut headers = vec![("x-orbitid-proxy", mount)];
+            if obsolete {
+                headers.push(("cookie", "__client=obsolete"));
+            }
+            let response = browser.get("/v1/client", &headers).await;
+            assert_eq!(response.status, StatusCode::OK);
+            let cookie = response.headers["set-cookie"].to_str().unwrap();
+            assert!(cookie.starts_with("__client="));
+            assert!(!cookie.starts_with("__client=obsolete;"));
+            assert_eq!(cookie.contains("; Secure"), secure);
+
+            let cleared = browser
+                .request("DELETE", "/v1/client", None, &[("x-orbitid-proxy", mount)])
+                .await;
+            assert_eq!(cleared.status, StatusCode::OK);
+            assert_eq!(
+                cleared.value()["client"]["id"],
+                response.value()["client"]["id"]
+            );
+            let cookie = cleared.headers["set-cookie"].to_str().unwrap();
+            assert!(cookie.starts_with("__client=; Max-Age=0"));
+            assert_eq!(cookie.contains("; Secure"), secure);
+        }
+    }
 }
 
 #[tokio::test]

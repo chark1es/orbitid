@@ -376,3 +376,84 @@ async fn oauth_authorization_code_pkce_walk() {
         .await;
     assert_eq!(after.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn touching_a_pending_session_selects_only_its_user_for_enrollment() {
+    let e2e = E2e::new().await;
+    e2e.state()
+        .settings
+        .update(json!({
+            "session": { "multiSession": true },
+            "mfa": { "required": true },
+            "attributes": { "authenticatorApp": { "enabled": true } },
+        }))
+        .await
+        .expect("settings");
+    let browser = e2e.browser();
+    let a = sign_up(&e2e, &browser, "a@example.com", "Sup3r-secret!").await;
+    let b = sign_up(&e2e, &browser, "b@example.com", "Sup3r-secret!").await;
+    let first = a["response"]["created_session_id"].as_str().expect("A");
+    let second = b["response"]["created_session_id"].as_str().expect("B");
+    assert_eq!(b["client"]["last_active_session_id"], second);
+
+    let touch = browser
+        .post(
+            &format!("/v1/client/sessions/{first}/touch"),
+            Some(json!({})),
+            &[],
+        )
+        .await;
+    assert_eq!(touch.status, StatusCode::OK, "{}", touch.text());
+    assert_eq!(touch.value()["client"]["last_active_session_id"], first);
+    assert_eq!(touch.value()["response"]["status"], "pending");
+    let blocked = browser
+        .patch("/v1/client/me", Some(json!({ "first_name": "Ada" })), &[])
+        .await;
+    assert_eq!(blocked.status, StatusCode::FORBIDDEN);
+    assert_eq!(blocked.value()["errors"][0]["code"], "session_pending");
+
+    let stale = browser
+        .post(
+            "/v1/client/me/totp",
+            None,
+            &[("x-orbitid-pending-session", second)],
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::FORBIDDEN);
+    assert_eq!(stale.value()["errors"][0]["code"], "client_state_invalid");
+    let setup = browser.post("/v1/client/me/totp", None, &[]).await;
+    assert_eq!(setup.status, StatusCode::OK, "{}", setup.text());
+    assert_eq!(
+        setup.value()["response"]["id"],
+        a["response"]["created_user_id"]
+    );
+    let code = orbitid_credentials::mfa::totp_code_at(
+        setup.value()["response"]["secret"]
+            .as_str()
+            .expect("secret"),
+        orbitid_core::http::now() / 1000,
+    )
+    .expect("code");
+    let verified = browser
+        .post(
+            "/v1/client/me/totp/attempt_verification",
+            Some(json!({ "code": code })),
+            &[("x-orbitid-pending-session", first)],
+        )
+        .await;
+    assert_eq!(verified.status, StatusCode::OK, "{}", verified.text());
+    let client = browser.get("/v1/client", &[]).await.value();
+    let sessions = client["response"]["sessions"].as_array().expect("sessions");
+    assert!(sessions
+        .iter()
+        .any(|s| s["id"] == first && s["status"] == "active"));
+    assert!(sessions
+        .iter()
+        .any(|s| s["id"] == second && s["status"] == "pending"));
+    let enrolled: Vec<String> =
+        sqlx::query_scalar("SELECT id FROM users WHERE totp_secret_enc IS NOT NULL")
+            .fetch_all(&e2e.state().pool)
+            .await
+            .expect("TOTP owners");
+    assert_eq!(json!(enrolled), json!([a["response"]["created_user_id"]]));
+}

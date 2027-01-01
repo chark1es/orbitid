@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { PK } from "../../../__tests__/helpers";
 import { OrbitIDProvider } from "../../../provider/OrbitIDProvider";
 import { SignIn, SignUp, Waitlist } from "../index";
-import { authEnvironment, makeSignIn, makeSignUp, renderAuth, setupAuth } from "./fake-auth";
+import { authEnvironment, makeSignIn, makeSignUp, renderAuth, setupAuth, transferableSignIn } from "./fake-auth";
 
 it("validates only on submit and clears just the edited field until the next submit", async () => {
   const environment = authEnvironment();
@@ -59,7 +59,8 @@ it("prefills transfer details and keeps mounted defaults and edits when initialV
     </OrbitIDProvider>
   );
   const original = window.location.href;
-  window.history.pushState({}, "", "/sign-up?transfer=1&identifier=ada%40example.org");
+  harness.instance.client!.signIn = transferableSignIn(harness.instance);
+  window.history.pushState({}, "", "/sign-up?transfer=1&identifier=ada%40example.org&__orbit_attempt=sia_1");
   try {
     const { rerender } = render(view("Ada"));
     const email = screen.getByLabelText<HTMLInputElement>("Email address");

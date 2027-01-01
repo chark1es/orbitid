@@ -1,20 +1,20 @@
 use axum::http::HeaderMap;
 use orbitid_core::error::{error_codes, OrbitError, Result};
+use orbitid_core::http::AuthBase;
 use orbitid_core::keys::cookies::CLIENT;
 use orbitid_core::models::EnterpriseConnectionRow;
 use orbitid_core::state::AppState;
-use orbitid_identity::trusted_devices::{
-    apply_trusted_device_cookie, read_trusted_device_token, TrustedDeviceCookie,
-};
+use orbitid_identity::trusted_devices::read_trusted_device_token;
 
 use crate::external::ExternalIdentityFlow;
-use crate::util::safe_origin;
+use crate::util::{bounded_completion_redirect, safe_origin};
 
 const ENTERPRISE_STATE_TTL_MS: i64 = 10 * 60 * 1000;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub(super) struct EnterpriseFlow {
+    pub(super) auth_base: AuthBase,
     pub(super) kind: String,
     pub(super) client_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -86,23 +86,25 @@ pub(super) async fn take_enterprise_state(
     }))
 }
 
-pub(super) async fn peek_enterprise_state(
+pub(super) async fn enterprise_state_base(
     state: &AppState,
     value: &str,
     provider: &str,
-) -> Result<bool> {
-    if value.is_empty() {
-        return Ok(false);
-    }
-    let row = sqlx::query_as::<_, orbitid_core::models::OauthStateRow>(
-        "SELECT state, provider, code_verifier, nonce, flow, expires_at FROM oauth_states WHERE state = $1",
+) -> Result<AuthBase> {
+    let flow = sqlx::query_scalar::<_, sqlx::types::Json<EnterpriseFlow>>(
+        "SELECT flow FROM oauth_states WHERE state = $1 AND provider = $2 AND expires_at > $3",
     )
     .bind(value)
+    .bind(provider)
+    .bind(orbitid_core::http::now())
     .fetch_optional(&state.pool)
     .await?;
-    Ok(row
-        .map(|row| row.provider == provider && row.expires_at > orbitid_core::http::now())
-        .unwrap_or(false))
+    flow.map(|flow| flow.auth_base).ok_or_else(|| {
+        enterprise_error(
+            error_codes::VERIFICATION_FAILED,
+            "Enterprise SSO state is invalid or expired",
+        )
+    })
 }
 
 pub(super) fn assert_allowed_redirect_url(
@@ -120,7 +122,11 @@ pub(super) fn assert_allowed_redirect_url(
     let settings = state.settings.get();
     let app = &settings.application;
     let origin = parsed.origin().ascii_serialization();
-    let allowed = std::iter::once(&app.home_url)
+    // The server's own origin too, as `validate_redirect_url` has it: an invitee
+    // comes back to the invitation link on it.
+    let allowed = [&app.home_url, &state.env.base_url]
+        .into_iter()
+        .chain(state.env.proxy_url.iter())
         .chain(app.allowed_origins.iter())
         .chain(app.allowed_redirect_origins.iter())
         .filter_map(|value| safe_origin(value))
@@ -176,7 +182,9 @@ pub(super) async fn flow_from_query(
     let home = state.settings.get().application.home_url.clone();
     let redirect = query.get("redirect_url").cloned().unwrap_or(home);
     let redirect = assert_allowed_redirect_url(state, &redirect, "redirect_url")?;
-    let action_complete = match query.get("action_complete_redirect_url") {
+    let action_complete =
+        bounded_completion_redirect(query.get("action_complete_redirect_url").cloned())?;
+    let action_complete = match action_complete.as_deref() {
         Some(value) => Some(assert_allowed_redirect_url(
             state,
             value,
@@ -187,6 +195,15 @@ pub(super) async fn flow_from_query(
     let (nonce, browser_hash) = orbitid_federation::bind_browser();
     Ok((
         EnterpriseFlow {
+            auth_base: match query.get("auth_base").map(String::as_str) {
+                Some("canonical") => AuthBase::Canonical,
+                Some("public") => AuthBase::Public,
+                _ => AuthBase::for_request(
+                    state,
+                    headers,
+                    query.get("redirect_url").map(String::as_str),
+                ),
+            },
             kind: if query.get("action").map(String::as_str) == Some("sign_up") {
                 "sign_up".into()
             } else {
@@ -220,26 +237,4 @@ pub(super) fn identity_flow(flow: &EnterpriseFlow, headers: &HeaderMap) -> Exter
 
 pub(super) fn enterprise_error(code: &str, message: &str) -> OrbitError {
     OrbitError::bad_request(code, message)
-}
-
-pub(super) fn apply_trusted(
-    state: &AppState,
-    headers_out: &mut Vec<String>,
-    result: &crate::external::ExternalIdentityResult,
-) {
-    let mut trusted = HeaderMap::new();
-    apply_trusted_device_cookie(
-        &mut trusted,
-        state,
-        &TrustedDeviceCookie {
-            token: result.trusted_device_token.clone(),
-            expires_at: result.trusted_device_expires_at,
-            clear: result.clear_trusted_device,
-        },
-    );
-    for value in trusted.get_all(axum::http::header::SET_COOKIE) {
-        if let Ok(value) = value.to_str() {
-            headers_out.push(value.to_string());
-        }
-    }
 }

@@ -1,9 +1,10 @@
+import { CallbackUrls } from "./callback-urls";
 import { useEffect } from "react";
 import { useForm, useSelector } from "@tanstack/react-form";
 import type { SocialProviderConfig } from "@orbitid/shared";
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@orbitid/ui";
 import { textToList } from "../_config/settings";
-import { CheckboxRow, CopyButton, DetailSheet, Field, ValidationSummary } from "../_config/ui";
+import { CheckboxRow, DetailSheet, Field, ValidationSummary } from "../_config/ui";
 import { customKeyErrors, customKeyValue, type ProviderProtocol } from "./model";
 
 const EMPTY = {
@@ -88,13 +89,11 @@ function providerConfig(form: ProviderDraft): SocialProviderConfig {
 export function AddProviderSheet({
   open,
   onOpenChange,
-  apiUrl,
   existingKeys,
   onAdd,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  apiUrl: string;
   existingKeys: string[];
   onAdd: (key: string, config: SocialProviderConfig) => void;
 }) {
@@ -233,13 +232,7 @@ export function AddProviderSheet({
           </form.Field>
         </div>
         {key ? (
-          <div className="flex items-center justify-between gap-4 border-y border-border py-2">
-            <div className="min-w-0">
-              <p className="text-[0.8125rem] font-medium">Callback URL</p>
-              <code className="block truncate font-data text-xs text-muted-foreground">{`${apiUrl.replace(/\/+$/, "")}/v1/oauth_callback/custom_${key}`}</code>
-            </div>
-            <CopyButton value={`${apiUrl.replace(/\/+$/, "")}/v1/oauth_callback/custom_${key}`} size="sm" variant="outline" label="Copy" />
-          </div>
+          <CallbackUrls provider={`custom_${key}`} />
         ) : null}
         <p className="text-xs leading-relaxed text-muted-foreground">
           After adding, open the provider to test the endpoints, map claims and edit the scopes.

@@ -116,11 +116,12 @@ async fn email_code_as_a_second_factor() {
     let sign_in = password_sign_in(&h, "second@example.com", "Sup3r-secret!").await;
     assert_eq!(sign_in["status"], "needs_second_factor");
     let sign_in_id = sign_in["id"].as_str().unwrap().to_string();
-    assert!(sign_in["supported_second_factors"]
+    let email = sign_in["supported_second_factors"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|factor| factor["strategy"] == "email_code"));
+        .find(|factor| factor["strategy"] == "email_code")
+        .unwrap();
 
     let prepared = h
         .client
@@ -134,6 +135,10 @@ async fn email_code_as_a_second_factor() {
     assert_eq!(
         prepared.value()["response"]["second_factor_verification"]["strategy"],
         "email_code"
+    );
+    assert_eq!(
+        prepared.value()["response"]["second_factor_verification"]["email_address_id"],
+        email["email_address_id"].as_str().unwrap()
     );
     let code = code_for(&h, "second@example.com");
     let attempted = h
@@ -166,7 +171,8 @@ async fn phone_code_as_a_second_factor() {
     sqlx::query(
         "INSERT INTO phone_numbers (id, user_id, phone, verified, verified_at, reserved_for_second_factor, \
          default_second_factor, created_at, updated_at) \
-         VALUES ('idn_p_test', $1, '+15555550100', true, $2, true, true, $2, $2)",
+         VALUES ('idn_p_test', $1, '+15555550100', true, $2, true, false, $2, $2), \
+                ('idn_default', $1, '+15555550101', true, $2, true, true, $2, $2)",
     )
     .bind(&user.user.id)
     .bind(orbitid_core::http::now())
@@ -181,11 +187,15 @@ async fn phone_code_as_a_second_factor() {
         .client
         .post(
             &format!("/v1/client/sign_ins/{sign_in_id}/prepare_second_factor"),
-            Some(serde_json::json!({ "strategy": "phone_code" })),
+            Some(serde_json::json!({ "strategy": "phone_code", "phone_number_id": "idn_p_test" })),
             &[],
         )
         .await;
     assert_eq!(prepared.status, StatusCode::OK, "{}", prepared.text());
+    let client = h.client.get("/v1/client", &[]).await;
+    let verification = &client.value()["response"]["sign_in"]["second_factor_verification"];
+    assert_eq!(verification["phone_number_id"], "idn_p_test");
+    assert!(verification.get("email_address_id").is_none());
     let sms = get_sms_outbox(&h.app.app_state());
     let body = sms.last().expect("sms").body.clone();
     let code = body

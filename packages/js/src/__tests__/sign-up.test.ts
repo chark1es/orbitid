@@ -1,10 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OrbitID } from "../orbit";
-import { ApiMock, clearCookies, clientJSON, cookieValue, environmentJSON, fakeJwt, publishableKey, sessionJSON, signUpJSON } from "./helpers";
+import { API_URL, ApiMock, clearCookies, clientJSON, cookieValue, environmentJSON, fakeJwt, publishableKey, sessionJSON, signInJSON, signUpJSON } from "./helpers";
 
 describe("SignUp", () => {
   beforeEach(() => clearCookies());
   afterEach(() => clearCookies());
+
+  it("keeps the configured sign-up destination when a callback supplies no replacement", async ({ onTestFinished }) => {
+    const replace = vi.fn();
+    const orbit = new OrbitID(publishableKey, {
+      fetch: async () => Response.json({ response: clientJSON() }),
+      routerReplace: replace,
+      signUpUrl: "/sign-up?redirect_url=%2Fonboard&locale=fr&__orbit_ticket=old&__orbit_session=old&transfer=1#top",
+    });
+    onTestFinished(() => {
+      orbit.dispose();
+      window.history.replaceState(null, "", "/");
+    });
+    const answer = "__orbit_status=missing_requirements&__orbit_attempt=sua_1";
+    window.history.replaceState(null, "", `/sso-callback?${answer}`);
+    await orbit.handleRedirectCallback();
+    expect(replace).toHaveBeenCalledExactlyOnceWith(`/sign-up?redirect_url=%2Fonboard&locale=fr&${answer}#top`);
+  });
 
   it("creates a sign-up, verifies the email, then activates the session", async () => {
     let signUp = signUpJSON();
@@ -112,6 +129,93 @@ describe("SignUp", () => {
     expect(navigate).toHaveBeenCalledWith(redirect);
     expect(api.lastCall("POST", "/v1/client/sign_ups")?.body?.ticket).toBe("invitation-ticket");
     orbit.dispose();
+  });
+
+  it.for([2018, 2048, 2105, 8192])("sends a %i-character invitation override once for OAuth and in full for email", async (length, { onTestFinished }) => {
+    const api = new ApiMock(() => ({ body: { response: signUpJSON() } }));
+    const orbit = new OrbitID(publishableKey, { fetch: api.fetch });
+    onTestFinished(() => orbit.dispose());
+    const accept = `${API_URL}/v1/client/organization_invitations/accept?ticket=inv&signed_in=1`;
+    const target = `${accept}&redirect_url=https%3A%2F%2Fapp.example.com%2F`.padEnd(length, "x");
+    const form = "https://app.example.com/sign-up?__orbit_ticket=inv";
+    const redirectUrl = `${form}&redirect_url=${encodeURIComponent(target)}`;
+    expect(redirectUrl.length).toBeGreaterThan(2048);
+    const signUp = orbit.signUp;
+    await signUp.create({ strategy: "oauth_google", ticket: "inv", redirectUrl, actionCompleteRedirectUrl: target });
+    await signUp.prepareEmailAddressVerification({ strategy: "email_link", redirectUrl });
+    expect(api.calls[0].body).toMatchObject({ ticket: "inv", action_complete_redirect_url: target });
+    expect(api.calls[0].body?.redirect_url).toBe(form);
+    expect(api.calls[1].body?.redirect_url).toBe(redirectUrl);
+  });
+
+  describe.each(["signUp", "signIn"] as const)("%s.authenticateWithRedirect", (resource) => {
+    const origin = "https://app.example.com";
+    const form = origin + (resource === "signUp" ? "/sign-up?__orbit_ticket=inv" : "/sign-in");
+    const routedForm = `${form}${form.includes("?") ? "&" : "?"}locale=fr&form=sign-up#/sso-callback`;
+    const callback = (target: string, base = form) => {
+      const url = new URL(base);
+      url.searchParams.set("redirect_url", target);
+      return url.href;
+    };
+
+    it.for([
+      [2049, "absolute"], [2105, "absolute"], [8192, "absolute"], [2105, "relative"],
+      [2105, "hash routing", routedForm], [2105, "relative hash routing", routedForm], [2105, "cross-origin", routedForm],
+    ] as const)(
+      "sends a %i-character destination only as the completion URL (%s)", async ([length, scenario, route = form], { onTestFinished }) => {
+        const provider = "https://accounts.google.com/oauth";
+        const verification = { status: "unverified", strategy: "oauth_google", attempts: 0, expire_at: null, external_verification_redirect_url: provider } as const;
+        const response = resource === "signUp"
+          ? signUpJSON({ verifications: { ...signUpJSON().verifications, external_account: verification } })
+          : signInJSON({ first_factor_verification: verification });
+        const api = new ApiMock(() => ({ body: { response } }));
+        const push = vi.fn();
+        const orbit = new OrbitID(publishableKey, { fetch: api.fetch, navigate: { push } });
+        onTestFinished(() => orbit.dispose());
+        const targetOrigin = scenario === "cross-origin" ? "https://other.example.com" : origin;
+        const destination = (scenario.startsWith("relative") ? "/welcome" : `${targetOrigin}/welcome`).padEnd(length, "x");
+        const target = new URL(destination, origin).href;
+        const redirectUrl = callback(destination, route);
+        const params = { strategy: "oauth_google", redirectUrl, redirectUrlComplete: target };
+        if (resource === "signUp") await orbit.signUp.authenticateWithRedirect({ ...params, ticket: "inv" });
+        else await orbit.signIn.authenticateWithRedirect(params);
+        expect(String(api.calls[0].body?.redirect_url).length).toBeLessThanOrEqual(2048);
+        expect(api.calls[0].body).toMatchObject({ redirect_url: route, action_complete_redirect_url: target });
+        expect(push).toHaveBeenCalledWith(provider);
+      },
+    );
+
+    it("rejects oversized or mismatched completion URLs before OAuth starts", async ({ onTestFinished }) => {
+      const api = new ApiMock(() => ({ body: {} }));
+      const orbit = new OrbitID(publishableKey, { fetch: api.fetch });
+      onTestFinished(() => orbit.dispose());
+      const target = `${origin}/welcome`.padEnd(8193, "x");
+      const start = (redirectUrl: string, redirectUrlComplete: string) =>
+        orbit[resource].authenticateWithRedirect({ strategy: "oauth_google", redirectUrl, redirectUrlComplete });
+      await expect(start(callback(target), target)).rejects.toThrow(RangeError);
+      await expect(start(form, target)).rejects.toThrow(RangeError);
+      await expect(start(callback(target.slice(0, 2105)), `${origin}/other`)).rejects.toThrow(RangeError);
+      expect(api.calls).toHaveLength(0);
+    });
+  });
+
+  it("keeps a long same-origin invitation destination through OAuth and email verification", async ({ onTestFinished }) => {
+    const api = new ApiMock(() => ({ body: { response: signUpJSON() } }));
+    const orbit = new OrbitID(publishableKey, { fetch: api.fetch });
+    onTestFinished(() => orbit.dispose());
+    const target = `${window.location.origin}/welcome`.padEnd(1980, "x");
+    const redirectUrl = `${window.location.origin}/sign-up?__orbit_ticket=inv&identifier=member%40example.com&redirect_url=${encodeURIComponent(target)}`;
+    expect(redirectUrl.length).toBeGreaterThan(2048);
+    const signUp = orbit.signUp;
+    await signUp.create({ strategy: "oauth_google", ticket: "inv", redirectUrl, actionCompleteRedirectUrl: target });
+    await signUp.prepareEmailAddressVerification({ strategy: "email_link", redirectUrl });
+    expect.soft(api.calls[1].body?.redirect_url).toBe(redirectUrl);
+    const callback = new URL(String(api.calls[0].body?.redirect_url));
+    expect(callback.href.length).toBeLessThanOrEqual(2048);
+    expect(callback.searchParams.get("__orbit_ticket")).toBe("inv");
+    expect(api.calls[0].body?.action_complete_redirect_url).toBe(target);
+    expect(callback.searchParams.get("identifier")).toBe("member@example.com");
+    expect(callback.searchParams.has("redirect_url")).toBe(false);
   });
 
   it("creates a transferable sign-up", async () => {

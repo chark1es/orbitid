@@ -112,7 +112,7 @@ pub fn validate_redirect_url(
     }
     let settings = state.settings.get();
     let base = if settings.application.home_url.is_empty() {
-        state.env.base_url.clone()
+        state.public_auth_base_url().to_owned()
     } else {
         settings.application.home_url.clone()
     };
@@ -139,6 +139,7 @@ pub fn validate_redirect_url(
         .allowed_origins
         .iter()
         .chain(app.allowed_redirect_origins.iter())
+        .chain(state.env.proxy_url.iter())
     {
         if let Some(origin) = safe_origin(origin) {
             if !allowed.contains(&origin) {

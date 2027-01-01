@@ -10,6 +10,7 @@ use orbitid_core::models::ExternalAccountRow;
 use orbitid_fapi_auth::external::{handle_external_identity, ExternalIdentityFlow};
 use orbitid_identity::external_identity::ExternalProfile;
 use orbitid_platform::mail::{latest_code_for, EmailTemplate};
+use serde_json::json;
 
 async fn client_id(h: &Harness) -> String {
     h.client.get("/v1/client", &[]).await.value()["response"]["id"]
@@ -96,6 +97,84 @@ async fn empty_subject_is_rejected_before_account_lookup_or_linking() {
         .redirect_to
         .contains("__orbit_error=oauth_callback_error"));
     assert!(external_accounts(&h, "huggingface").await.is_empty());
+}
+
+#[tokio::test]
+async fn a_session_that_must_enrol_a_second_factor_returns_to_the_form() {
+    let h = harness().await;
+    seed_user(&h, "enrol@example.com", "Sup3r-secret!").await;
+    let client = client_id(&h).await;
+    h.state()
+        .settings
+        .update(json!({ "attributes": {
+            "password": { "required": false },
+            "authenticatorApp": { "enabled": true },
+        } }))
+        .await
+        .unwrap();
+    for (required, page) in [(true, "done"), (false, "welcome")] {
+        h.state()
+            .settings
+            .update(json!({ "mfa": { "required": required } }))
+            .await
+            .unwrap();
+        for (kind, email) in [
+            ("sign_in", "enrol@example.com".to_string()),
+            ("sign_up", format!("new-{required}@example.com")),
+        ] {
+            let flow = ExternalIdentityFlow {
+                action_complete_redirect_url: Some("http://localhost:3000/welcome".into()),
+                ..flow(&client, kind)
+            };
+            let result =
+                handle_external_identity(h.state(), &flow, &profile("google", &email, &email))
+                    .await
+                    .unwrap();
+            let mut expected = format!("http://localhost:3000/{page}?__orbit_status=complete");
+            if required {
+                let current = h.client.get("/v1/client", &[]).await.value();
+                let id = current["response"]["last_active_session_id"]
+                    .as_str()
+                    .unwrap();
+                expected.push_str(&format!("&__orbit_session={id}"));
+                expected.push_str("&redirect_url=http%3A%2F%2Flocalhost%3A3000%2Fwelcome");
+            }
+            assert_eq!(result.redirect_to, expected, "{kind}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn converted_sign_up_returns_the_new_sign_in_for_the_second_factor() {
+    let h = harness().await;
+    let user = seed_user(&h, "factor@example.com", "Sup3r-secret!").await;
+    let secret =
+        orbitid_core::crypto::encrypt(&h.state().env.encryption_key, "JBSWY3DPEHPK3PXP").unwrap();
+    sqlx::query("UPDATE users SET totp_secret_enc = $1, totp_verified = true WHERE id = $2")
+        .bind(secret)
+        .bind(user.id())
+        .execute(&h.state().pool)
+        .await
+        .unwrap();
+    let result = handle_external_identity(
+        h.state(),
+        &ExternalIdentityFlow {
+            redirect_url: "http://localhost:3000/done?redirect_url=%2Foriginal".into(),
+            action_complete_redirect_url: Some("http://localhost:3000/welcome".into()),
+            ..flow(&client_id(&h).await, "sign_up")
+        },
+        &profile("google", "factor", &user.email),
+    )
+    .await
+    .unwrap();
+    let current = h.client.get("/v1/client", &[]).await.value();
+    let id = current["response"]["sign_in"]["id"].as_str().unwrap();
+    assert_eq!(
+        result.redirect_to,
+        format!(
+            "http://localhost:3000/done?redirect_url=%2Foriginal&__orbit_status=needs_second_factor&__orbit_attempt={id}"
+        )
+    );
 }
 
 #[tokio::test]

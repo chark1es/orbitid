@@ -31,6 +31,18 @@ pub struct EmailSettings {
     pub link_lifetime_seconds: i64,
 }
 
+const DEFAULT_CODE_LENGTH: i64 = 6;
+pub(crate) const VERIFICATION_CODE_LENGTHS: std::ops::RangeInclusive<i64> = 4..=10;
+
+/// Older instances could store lengths outside the range supported by the SDK.
+pub fn normalize_verification_code_length(length: i64) -> i64 {
+    if VERIFICATION_CODE_LENGTHS.contains(&length) {
+        length
+    } else {
+        DEFAULT_CODE_LENGTH
+    }
+}
+
 impl std::fmt::Debug for EmailSettings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EmailSettings")
@@ -52,7 +64,7 @@ impl Default for EmailSettings {
             provider: EmailProvider::Auto,
             smtp_url: String::new(),
             resend_api_key: String::new(),
-            code_length: 6,
+            code_length: DEFAULT_CODE_LENGTH,
             code_lifetime_seconds: 600,
             link_lifetime_seconds: 3600,
         }

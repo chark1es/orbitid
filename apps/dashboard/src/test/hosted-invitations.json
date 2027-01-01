@@ -1,0 +1,4 @@
+{
+  "sign-in": "https://auth.example.com/sign-in?redirect_url=https%3A%2F%2Fauth.example.com%2Fissuer%2Fv1%2Fclient%2Forganization_invitations%2Faccept%3Fticket%3Dknown%26signed_in%3D1",
+  "sign-up": "https://auth.example.com/sign-up?__orbit_ticket=new&identifier=new%40acme.test"
+}

@@ -46,7 +46,7 @@ export function EmailAddressDialog({
 }) {
   const portalClass = usePortalClass();
   const runtime = useAuthRuntime();
-  const { t } = runtime;
+  const { t, environment } = runtime;
   const [resource, setResource] = useState<EmailAddressResource | undefined>(email);
   const [address, setAddress] = useState("");
   const [code, setCode] = useState("");
@@ -146,6 +146,7 @@ export function EmailAddressDialog({
         ) : (
           <div className="flex flex-col gap-3">
             <OtpField
+              length={environment.verificationCodeLength}
               value={code}
               onChange={setCode}
               onComplete={(value) => void verify(value)}
@@ -164,7 +165,7 @@ export function EmailAddressDialog({
               >
                 {t("common.resend")}
               </Button>
-              <Button type="button" disabled={busy || code.length < 6} onClick={() => void verify(code)}>
+              <Button type="button" disabled={busy || code.length !== environment.verificationCodeLength} onClick={() => void verify(code)}>
                 {t("common.verify")}
               </Button>
             </div>
@@ -194,7 +195,7 @@ export function PhoneNumberDialog({
 }) {
   const portalClass = usePortalClass();
   const runtime = useAuthRuntime();
-  const { t } = runtime;
+  const { t, environment } = runtime;
   const [resource, setResource] = useState<PhoneNumberResource | undefined>(phone);
   const [number, setNumber] = useState("");
   const [code, setCode] = useState("");
@@ -286,6 +287,7 @@ export function PhoneNumberDialog({
         ) : (
           <div className="flex flex-col gap-3">
             <OtpField
+              length={environment.verificationCodeLength}
               value={code}
               onChange={setCode}
               onComplete={(value) => void verify(value)}
@@ -304,7 +306,7 @@ export function PhoneNumberDialog({
               >
                 {t("common.resend")}
               </Button>
-              <Button type="button" disabled={busy || code.length < 6} onClick={() => void verify(code)}>
+              <Button type="button" disabled={busy || code.length !== environment.verificationCodeLength} onClick={() => void verify(code)}>
                 {t("common.verify")}
               </Button>
             </div>

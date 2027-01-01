@@ -3,6 +3,7 @@
 
 use axum::http::HeaderMap;
 use orbitid_core::error::{error_codes, OrbitError, Result};
+use orbitid_core::http::AuthBase;
 use orbitid_core::models::{ClientRow, SignInRow, UserRow};
 use orbitid_core::resources::{ClientJson, SignInJson, SignUpJson};
 use orbitid_core::state::AppState;
@@ -11,9 +12,7 @@ use orbitid_identity::client_auth::{
     serialize_client_with,
 };
 use orbitid_identity::sessions::{get_session, send_new_sign_in_email};
-use orbitid_identity::trusted_devices::{
-    apply_trusted_device_cookie, read_trusted_device_token, TrustedDeviceCookie,
-};
+use orbitid_identity::trusted_devices::{read_trusted_device_token, TrustedDeviceCookie};
 use orbitid_identity::users::{get_user_by_id, record_failed_attempt, reset_failed_attempts_on};
 use orbitid_identity::verifications::check_code;
 
@@ -114,20 +113,12 @@ pub fn apply_client_token(
 }
 
 pub fn apply_trusted_device(
+    headers: &HeaderMap,
     state: &AppState,
     cookies: &mut Vec<String>,
     result: &TrustedDeviceCookie,
 ) {
-    if result.token.is_none() && !result.clear {
-        return;
-    }
-    let mut map = HeaderMap::new();
-    apply_trusted_device_cookie(&mut map, state, result);
-    for value in map.get_all(axum::http::header::SET_COOKIE) {
-        if let Ok(value) = value.to_str() {
-            cookies.push(value.to_string());
-        }
-    }
+    cookies.extend(result.header(state.secure_auth_cookies(headers)));
 }
 
 pub async fn load_sign_in(state: &AppState, client_id: &str, id: &str) -> Result<SignInRow> {
@@ -269,6 +260,7 @@ pub async fn after_first(
     .await?;
     apply_client_token(headers, state, cookies, result.client_token.clone());
     apply_trusted_device(
+        headers,
         state,
         cookies,
         &TrustedDeviceCookie {
@@ -353,6 +345,7 @@ pub async fn attempt_password(
     tx.commit().await?;
     apply_client_token(headers, state, cookies, result.client_token.clone());
     apply_trusted_device(
+        headers,
         state,
         cookies,
         &TrustedDeviceCookie {
@@ -370,6 +363,7 @@ pub async fn attempt_password(
 /// Starts the enterprise SSO redirect for a sign-in row.
 pub async fn start_enterprise(
     state: &AppState,
+    auth_base: AuthBase,
     row: &SignInRow,
     connection_id: &str,
     identifier: &str,
@@ -377,7 +371,7 @@ pub async fn start_enterprise(
 ) -> Result<()> {
     let mut url = match url::Url::parse(&format!(
         "{}/v1/client/enterprise/start",
-        state.env.base_url.trim_end_matches('/')
+        auth_base.url(state)
     )) {
         Ok(url) => url,
         Err(_) => return Err(OrbitError::internal("invalid base URL")),
@@ -390,6 +384,16 @@ pub async fn start_enterprise(
     {
         let mut query = url.query_pairs_mut();
         query.append_pair("connection_id", connection_id);
+        // Navigating to /start drops SDK headers and may change the referrer.
+        if state.env.proxy_url.is_some() {
+            query.append_pair(
+                "auth_base",
+                match auth_base {
+                    AuthBase::Canonical => "canonical",
+                    AuthBase::Public => "public",
+                },
+            );
+        }
         query.append_pair("identifier", identifier);
         query.append_pair("sign_in_id", &row.id);
         query.append_pair("client_id", &row.client_id);

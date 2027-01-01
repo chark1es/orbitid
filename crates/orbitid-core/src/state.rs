@@ -128,6 +128,16 @@ impl AppState {
         &self.env.base_url
     }
 
+    /// Browser-facing auth endpoints must share the browser's cookie host and path.
+    /// Token issuers continue to use the canonical base URL.
+    pub fn public_auth_base_url(&self) -> &str {
+        self.env.proxy_url.as_deref().unwrap_or(self.base_url())
+    }
+
+    pub fn secure_auth_cookies(&self, headers: &axum::http::HeaderMap) -> bool {
+        crate::http::AuthBase::for_request(self, headers, None).is_secure(self, headers)
+    }
+
     pub fn is_production(&self) -> bool {
         self.env.node_env == "production"
     }

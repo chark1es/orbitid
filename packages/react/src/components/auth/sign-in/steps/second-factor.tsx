@@ -8,15 +8,20 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  cn,
 } from "@orbitid/ui";
 import { Loader2Icon } from "lucide-react";
 import { factorsOf } from "../../_shared/api";
-import { useAuthRuntime, type TranslateFn } from "../../_shared/w6";
+import { useAuthRuntime, type SignInFactorView, type TranslateFn } from "../../_shared/w6";
 import { useComponentElements, usePortalClass } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
 import { OtpField } from "../../_shared/otp-field";
+import { ResendButton } from "../../_shared/resend-button";
+import { secondFactorToAsk } from "../resume";
 import { LinkButton, type StepProps } from "./shared";
+
+function factorKey(factor: SignInFactorView): string {
+  return `${factor.strategy}:${factor.phone_number_id ?? factor.email_address_id ?? ""}`;
+}
 
 export function SecondFactorStep({ flow }: StepProps) {
   const portalClass = usePortalClass();
@@ -24,30 +29,27 @@ export function SecondFactorStep({ flow }: StepProps) {
   const { t, environment } = runtime;
   const { ep } = useComponentElements();
   const factors = factorsOf(flow.signIn, "second");
-  const available: Array<{ strategy: string; label: string }> =
-    factors.length > 0
-      ? factors.map((factor) => ({
-          strategy: factor.strategy,
-          label: labelForSecondFactor(t, factor.strategy),
-        }))
-      : [{ strategy: "totp", label: labelForSecondFactor(t, "totp") }];
-
-  const [strategy, setStrategy] = useState(() => available[0]?.strategy ?? "totp");
+  const [selected, setSelected] = useState<SignInFactorView>(() => secondFactorToAsk(flow.signIn).factor ?? { strategy: "totp" });
+  const { strategy } = selected;
+  const codeLength = strategy === "totp" ? 6 : environment.verificationCodeLength;
   const [code, setCode] = useState("");
   const [trust, setTrust] = useState(true);
   const trustEnabled = environment.trustedDevices.enabled;
 
-  const changeStrategy = async (next: string) => {
-    setStrategy(next);
+  const send = async (factor: SignInFactorView) => {
+    await flow.prepareSecondFactor(factor.strategy, {
+      ...(factor.phone_number_id ? { phoneNumberId: factor.phone_number_id } : {}),
+      ...(factor.email_address_id ? { emailAddressId: factor.email_address_id } : {}),
+    });
+  };
+
+  const changeFactor = async (key: string) => {
+    const next = factors.find((factor) => factorKey(factor) === key);
+    if (!next) return;
+    setSelected(next);
     setCode("");
     flow.setError(null);
-    if (next === "phone_code" || next === "email_code") {
-      const factor = factors.find((candidate) => candidate.strategy === next);
-      await flow.prepareSecondFactor(next, {
-        ...(factor?.phone_number_id ? { phoneNumberId: factor.phone_number_id } : {}),
-        ...(factor?.email_address_id ? { emailAddressId: factor.email_address_id } : {}),
-      });
-    }
+    if (next.strategy === "phone_code" || next.strategy === "email_code") await send(next);
   };
 
   const submit = () => {
@@ -61,19 +63,24 @@ export function SecondFactorStep({ flow }: StepProps) {
   return (
     <div className="flex flex-col gap-4">
       <FormError message={flow.error} />
-      {available.length > 1 ? (
+      {factors.length > 1 ? (
         <div className="flex flex-col gap-1.5">
           <Label className="text-sm font-medium">{t("signIn.secondFactor.useAnotherMethod")}</Label>
-          <Select value={strategy} onValueChange={(next) => void changeStrategy(next)}>
+          <Select value={factorKey(selected)} onValueChange={(key) => void changeFactor(key)} disabled={flow.busy}>
             <SelectTrigger aria-label={t("signIn.secondFactor.useAnotherMethod")}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent className={portalClass()}>
-              {available.map((option) => (
-                <SelectItem key={option.strategy} value={option.strategy}>
-                  {option.label}
-                </SelectItem>
-              ))}
+              {factors.map((factor) => {
+                const key = factorKey(factor);
+                const targets = factors.filter((other) => other.strategy === factor.strategy);
+                return (
+                  <SelectItem key={key} value={key}>
+                    {labelForSecondFactor(t, factor.strategy)}
+                    {targets.length > 1 && ` (${factor.safe_identifier ?? targets.indexOf(factor) + 1})`}
+                  </SelectItem>
+                );
+              })}
             </SelectContent>
           </Select>
         </div>
@@ -91,6 +98,7 @@ export function SecondFactorStep({ flow }: StepProps) {
         />
       ) : (
         <OtpField
+          length={codeLength}
           value={code}
           onChange={setCode}
           onComplete={(value) =>
@@ -122,13 +130,16 @@ export function SecondFactorStep({ flow }: StepProps) {
       ) : null}
       <Button
         type="button"
-        disabled={flow.busy || code.length < (strategy === "backup_code" ? 8 : 6)}
+        disabled={flow.busy || (strategy === "backup_code" ? code.length < 8 : code.length !== codeLength)}
         {...ep("formButtonPrimary", "w-full")}
         onClick={submit}
       >
         {flow.busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
         {t("signIn.secondFactor.action")}
       </Button>
+      {strategy === "phone_code" || strategy === "email_code" ? (
+        <ResendButton onResend={() => send(selected)} disabled={flow.busy} />
+      ) : null}
       <div className="flex justify-center">
         <LinkButton label={t("signIn.chooseStrategy.title")} onClick={() => flow.go("choose-strategy")} />
       </div>

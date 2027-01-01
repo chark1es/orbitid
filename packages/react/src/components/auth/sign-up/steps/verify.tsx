@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, cn } from "@orbitid/ui";
-import { Loader2Icon, MailIcon } from "lucide-react";
+import { ArrowLeftIcon, Loader2Icon, MailIcon } from "lucide-react";
 import { useAuthRuntime } from "../../_shared/w6";
 import { useComponentElements } from "../../_shared/appearance";
 import { FormError } from "../../_shared/form-error";
@@ -9,7 +9,7 @@ import { ResendButton } from "../../_shared/resend-button";
 import { type SignUpStepProps } from "./shared";
 
 export function VerifyCodeStep({ flow, strategy }: SignUpStepProps & { strategy: "email_code" | "phone_code" }) {
-  const { t } = useAuthRuntime();
+  const { t, environment } = useAuthRuntime();
   const { ep } = useComponentElements();
   const [code, setCode] = useState("");
   const identifier =
@@ -26,6 +26,7 @@ export function VerifyCodeStep({ flow, strategy }: SignUpStepProps & { strategy:
           : t("signUp.verifyEmailCode.subtitle", { identifier })}
       </p>
       <OtpField
+        length={environment.verificationCodeLength}
         value={code}
         onChange={setCode}
         onComplete={(value) => void flow.attemptVerification(strategy, value)}
@@ -35,7 +36,7 @@ export function VerifyCodeStep({ flow, strategy }: SignUpStepProps & { strategy:
       />
       <Button
         type="button"
-        disabled={flow.busy || code.length < 6}
+        disabled={flow.busy || code.length !== environment.verificationCodeLength}
         {...ep("formButtonPrimary", "w-full")}
         onClick={() => void flow.attemptVerification(strategy, code)}
       >
@@ -47,6 +48,12 @@ export function VerifyCodeStep({ flow, strategy }: SignUpStepProps & { strategy:
         onError={(error) => flow.setError(error instanceof Error ? error.message : t("errors.unexpected"))}
         disabled={flow.busy}
       />
+      <div className="flex justify-center">
+        <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={() => flow.go("start")}>
+          <ArrowLeftIcon className="size-4" aria-hidden="true" />
+          {t("common.back")}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -54,17 +61,6 @@ export function VerifyCodeStep({ flow, strategy }: SignUpStepProps & { strategy:
 export function VerifyEmailLinkStep({ flow }: SignUpStepProps) {
   const { t } = useAuthRuntime();
   const identifier = flow.signUp?.email_address ?? flow.initialForm.emailAddress;
-  const { pollCompletion } = flow;
-
-  useEffect(() => {
-    const poll = () => void pollCompletion();
-    const interval = window.setInterval(poll, 4000);
-    window.addEventListener("focus", poll);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener("focus", poll);
-    };
-  }, [pollCompletion]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -77,7 +73,7 @@ export function VerifyEmailLinkStep({ flow }: SignUpStepProps) {
         <Loader2Icon className="size-4 animate-spin" aria-hidden="true" />
         {t("signIn.emailLink.waiting")}
       </div>
-      <Button type="button" variant="outline" disabled={flow.busy} onClick={() => void pollCompletion()}>
+      <Button type="button" variant="outline" disabled={flow.busy} onClick={() => void flow.pollCompletion()}>
         {t("signUp.verifyEmailLink.iAlreadyClicked")}
       </Button>
       <ResendButton
@@ -85,6 +81,12 @@ export function VerifyEmailLinkStep({ flow }: SignUpStepProps) {
         onError={(error) => flow.setError(error instanceof Error ? error.message : t("errors.unexpected"))}
         disabled={flow.busy}
       />
+      <div className="flex justify-center">
+        <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={() => flow.go("start")}>
+          <ArrowLeftIcon className="size-4" aria-hidden="true" />
+          {t("common.back")}
+        </Button>
+      </div>
     </div>
   );
 }

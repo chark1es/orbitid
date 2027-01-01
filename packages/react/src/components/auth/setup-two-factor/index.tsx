@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Button, Label, cn } from "@orbitid/ui";
 import { CopyIcon, DownloadIcon, Loader2Icon, ShieldCheckIcon } from "lucide-react";
 import type { Appearance } from "../../../appearance/types";
 import type { TOTPResource } from "../../../provider/types";
-import { activateSession, errorMessage, invokeMethod, refreshClient, toAuthError } from "../_shared/api";
+import { activateSession, AuthUIError, currentUser, errorMessage, findPhone, invokeMethod, preparePhoneVerification, refreshClient, toAuthError } from "../_shared/api";
 import { AuthAppearanceScope, useComponentElements } from "../_shared/appearance";
 import { AuthCard } from "../_shared/auth-card";
 import { copyText, downloadText } from "../_shared/clipboard";
 import { FormError } from "../_shared/form-error";
-import { AuthLoadingScreen } from "../_shared/loading";
+import { isRecord } from "../_shared/guards";
+import { selectedSession } from "../_shared/api/session";
+import { AuthLoadingScreen, EnrollmentContext } from "../_shared/loading";
 import { OtpField } from "../_shared/otp-field";
 import { PhoneInput } from "../_shared/phone-input";
-import { useAuthRuntime } from "../_shared/w6";
+import { useAuthRuntime, type PhoneNumberResource } from "../_shared/w6";
+import { getOrCreatePhone, readBackupCodes } from "./enrollment";
 
 export interface TwoFactorSetupProps {
   /** Pending session created by sign-in; activated once the second factor is verified. */
@@ -34,21 +37,6 @@ interface TotpSetup {
   qrCode: string | null;
 }
 
-/** Plaintext codes from `POST /me/totp/attempt_verification` (shape varies by SDK build). */
-function readBackupCodes(value: unknown): string[] {
-  if (!value || typeof value !== "object") return [];
-  const list =
-    "backupCodes" in value ? value.backupCodes : "backup_codes" in value ? value.backup_codes : undefined;
-  if (!Array.isArray(list)) return [];
-  return list.flatMap((item: unknown) => {
-    if (typeof item === "string") return [item];
-    if (item && typeof item === "object" && "code" in item && typeof item.code === "string") {
-      return [item.code];
-    }
-    return [];
-  });
-}
-
 /**
  * Second-factor enrolment for a session the server created as `pending` (required MFA and no
  * factor yet). The pending session may only read `/me`, manage `/me/totp` and manage
@@ -61,37 +49,67 @@ export function TwoFactorSetup({ sessionId, onComplete, redirectUrl, className }
   const { ep } = useComponentElements();
   const [phase, setPhase] = useState<Phase>("totp");
   const [totp, setTotp] = useState<TotpSetup | null>(null);
+  const [retryTotp, setRetryTotp] = useState(false);
   const [codes, setCodes] = useState<string[]>([]);
   const [code, setCode] = useState("");
   const [phoneValue, setPhoneValue] = useState("");
-  const [phone, setPhone] = useState<unknown>(null);
+  const [createdPhone, setCreatedPhone] = useState<{ value: string; resource: PhoneNumberResource } | null>(null);
+  const [verifiedPhone, setVerifiedPhone] = useState<PhoneNumberResource | null>(null);
+  const phone = createdPhone?.resource;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const startedRef = useRef(false);
+  const expire = useContext(EnrollmentContext)?.expire;
+  // A standalone setup captures its own session once. A routed setup must carry an explicit owner.
+  const [target] = useState(() => expire ? sessionId : sessionId ?? orbit.session?.id);
+  const [expired, setExpired] = useState(false);
+  const retrying = verifiedPhone !== null || (phase === "totp" && retryTotp);
+  const valid = selectedSession(orbit, target, phase === "backup" || retrying);
+  useEffect(() => {
+    if (expired || !valid) expire?.();
+  }, [expired, valid, expire]);
+
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const withSession = useCallback(async <T,>(action: (id: string) => Promise<T>, verified = false) => {
+    if (target && selectedSession(orbit, target, verified)) {
+      await refreshClient(orbit);
+      if (mounted.current && selectedSession(orbit, target, verified)) return action(target);
+    }
+    throw new AuthUIError("client_state_invalid");
+  }, [orbit, target]);
+
+  const report = useCallback((caught: unknown) => {
+    const code = toAuthError(caught).code;
+    if (code === "client_state_invalid" || code === "authentication_invalid") setExpired(true);
+    else setError(errorMessage(t, caught));
+  }, [t]);
 
   const phoneSecondFactor =
     environment.attributes.phone_number.enabled && environment.attributes.phone_number.usedForSecondFactor;
 
   const startTotp = useCallback(async () => {
-    if (!user?.createTOTP) {
-      setError(t("common.internalError"));
-      return;
-    }
+    if (!valid) return;
+    if (!user?.createTOTP) return setError(t("common.internalError"));
     setBusy(true);
     setError(null);
     try {
-      const result: TOTPResource = await user.createTOTP();
+      const result: TOTPResource = await withSession(() => user.createTOTP!());
       setTotp({
         secret: result.secret ?? "",
         qrCode: result.qr_code ?? result.qrCode ?? result.qrCodeUrl ?? null,
       });
       setPhase("totp");
     } catch (caught) {
-      setError(errorMessage(t, caught));
+      report(caught);
     } finally {
       setBusy(false);
     }
-  }, [t, user]);
+  }, [withSession, report, t, user, valid]);
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -100,53 +118,83 @@ export function TwoFactorSetup({ sessionId, onComplete, redirectUrl, className }
   }, [startTotp]);
 
   const finish = useCallback(async () => {
-    // Standalone use: the pending session on the instance is the one this enrolment belongs to.
-    const target =
-      sessionId ?? (runtime.session?.status === "pending" ? runtime.session.id : null);
     setBusy(true);
     setError(null);
     try {
-      if (target) await activateSession(orbit, target);
+      await withSession((id) => activateSession(orbit, id), true);
       await refreshClient(orbit);
+      if (!mounted.current) return;
+      if (!selectedSession(orbit, target, true)) return setExpired(true);
+      if (orbit.session?.status !== "active") return setError(t("common.internalError"));
+      // Cookie sync tolerates transient mint failures. Require a token before leaving the form.
+      await orbit.session.getToken();
+      if (!mounted.current) return;
+      if (!selectedSession(orbit, target, true) || orbit.session.status !== "active") return setExpired(true);
       runtime.refresh();
       if (onComplete) onComplete();
       else if (redirectUrl) navigate(redirectUrl, { replace: true });
     } catch (caught) {
-      setError(errorMessage(t, caught));
+      report(caught);
     } finally {
       setBusy(false);
     }
-  }, [navigate, onComplete, orbit, redirectUrl, runtime, sessionId, t]);
+  }, [withSession, navigate, onComplete, orbit, redirectUrl, report, runtime, t, target]);
 
-  const verifyTotp = useCallback(
-    async (value: string) => {
-      if (!user?.verifyTOTP) {
-        setError(t("common.internalError"));
-        return;
-      }
-      setBusy(true);
-      setError(null);
-      try {
-        const result = await user.verifyTOTP({ code: value });
-        setCodes(readBackupCodes(result));
+  // Both writes activate the session before sending the response. A retry may find it committed.
+  const enroll = useCallback((write: () => Promise<unknown>) => withSession(async () => {
+    if (orbit.session?.status === "active") {
+      const fresh = currentUser(orbit);
+      const number = verifiedPhone && findPhone(fresh, verifiedPhone.id);
+      const enrolled = verifiedPhone
+        ? number?.reserved_for_second_factor && number.verification?.status === "verified"
+        : fresh?.totp_enabled;
+      if (!enrolled) throw new AuthUIError("client_state_invalid");
+      return finish();
+    }
+    const result = await write();
+    setCodes(readBackupCodes(result));
+    setCode("");
+    setPhase("backup");
+    runtime.refresh();
+  }, retrying), [withSession, orbit, verifiedPhone, finish, runtime, retrying]);
+
+  const verifyTotp = useCallback(async (value: string) => {
+    if (!user?.verifyTOTP) return setError(t("common.internalError"));
+    setBusy(true);
+    setError(null);
+    try {
+      await enroll(() => {
+        setRetryTotp(true);
+        return user.verifyTOTP!({ code: value });
+      });
+    } catch (caught) {
+      const status = isRecord(caught) ? caught.status : undefined;
+      const transient = typeof status === "number" ? !status || status >= 500 || status === 408
+        : ["network", "network_error", "unexpected"].includes(toAuthError(caught).code);
+      if (!transient) {
+        setRetryTotp(false);
         setCode("");
-        setPhase("backup");
-        runtime.refresh();
-      } catch (caught) {
-        setError(errorMessage(t, caught));
-        setCode("");
-      } finally {
-        setBusy(false);
       }
-    },
-    [runtime, t, user],
-  );
+      report(caught);
+    } finally {
+      setBusy(false);
+    }
+  }, [enroll, report, t, user]);
+
+  const enrollPhone = useCallback(async (verified: PhoneNumberResource, original?: PhoneNumberResource) => {
+    // Keep the verified resource for retries even if the next refresh or default-factor update fails.
+    setVerifiedPhone(verified);
+    setCode("");
+    setPhase("phone-code");
+    try {
+      await enroll(() => invokeMethod([verified, original], ["makeDefaultSecondFactor"]));
+    } catch (caught) {
+      if (toAuthError(caught).code !== "not_supported") throw caught;
+      await enroll(() => invokeMethod([verified, original], ["setReservedForSecondFactor", "update"], { reserved: true }));
+    }
+  }, [enroll]);
 
   const sendPhoneCode = useCallback(async () => {
-    if (!user?.createPhoneNumber) {
-      setError(t("common.internalError"));
-      return;
-    }
     const value = phoneValue.trim();
     if (!value) {
       setError(t("formFieldError__required"));
@@ -155,16 +203,20 @@ export function TwoFactorSetup({ sessionId, onComplete, redirectUrl, className }
     setBusy(true);
     setError(null);
     try {
-      const created = await user.createPhoneNumber({ phoneNumber: value });
-      await invokeMethod(created, ["prepareVerification", "prepare_verification"], { strategy: "phone_code" });
-      setPhone(created);
+      const created = phone ?? await withSession(() => getOrCreatePhone(currentUser(orbit), value));
+      setCreatedPhone({ value, resource: created });
+      if (created.verification?.status === "verified") {
+        await enrollPhone(created);
+        return;
+      }
+      await withSession(() => preparePhoneVerification(created));
       setPhase("phone-code");
     } catch (caught) {
-      setError(errorMessage(t, caught));
+      report(caught);
     } finally {
       setBusy(false);
     }
-  }, [phoneValue, t, user]);
+  }, [withSession, orbit, phone, phoneValue, enrollPhone, report, t]);
 
   const verifyPhone = useCallback(
     async (value: string) => {
@@ -175,33 +227,36 @@ export function TwoFactorSetup({ sessionId, onComplete, redirectUrl, className }
       setBusy(true);
       setError(null);
       try {
-        await invokeMethod(phone, ["attemptVerification", "attempt_verification"], { code: value });
-        try {
-          await invokeMethod(phone, ["makeDefaultSecondFactor"]);
-        } catch (caught) {
-          if (toAuthError(caught).code !== "not_supported") throw caught;
-          await invokeMethod(phone, ["setReservedForSecondFactor", "update"], { reserved: true });
-        }
-        setCode("");
-        setCodes([]);
-        setPhase("backup");
-        runtime.refresh();
+        const verified = verifiedPhone ?? await withSession(() =>
+          invokeMethod<PhoneNumberResource>(phone, ["attemptVerification", "attempt_verification"], { code: value }),
+        );
+        await enrollPhone(verified ?? phone, phone);
       } catch (caught) {
-        setError(errorMessage(t, caught));
+        report(caught);
         setCode("");
       } finally {
         setBusy(false);
       }
     },
-    [phone, runtime, t],
+    [withSession, phone, verifiedPhone, enrollPhone, report, t],
   );
 
+  if (expired || !valid) {
+    if (expire) return null;
+    return (
+      <div>
+        <FormError message={t("unstable__errors.attempt_superseded")} />
+        <Button type="button" onClick={() => navigate(orbit.buildSignInUrl?.() ?? "/sign-in", { replace: true })}>
+          {t("common.startOver")}
+        </Button>
+      </div>
+    );
+  }
+
+  const retry = !totp ? startTotp : retryTotp && code.length === 6 ? () => verifyTotp(code) : undefined;
   return (
     <div className={cn("flex flex-col gap-4", className)}>
-      <FormError
-        message={error}
-        onRetry={phase === "totp" && !totp ? () => void startTotp() : undefined}
-      />
+      <FormError message={error} onRetry={phase === "totp" ? retry : undefined} />
 
       {phase === "totp" ? (
         <>
@@ -270,6 +325,7 @@ export function TwoFactorSetup({ sessionId, onComplete, redirectUrl, className }
               disabled={busy}
               onClick={() => {
                 setError(null);
+                setCode("");
                 setPhase("phone");
               }}
             >
@@ -288,7 +344,10 @@ export function TwoFactorSetup({ sessionId, onComplete, redirectUrl, className }
             <PhoneInput
               id="setup-two-factor-phone"
               value={phoneValue}
-              onChange={setPhoneValue}
+              onChange={(value) => {
+                if (createdPhone && value.trim() !== createdPhone.value) setCreatedPhone(null);
+                setPhoneValue(value);
+              }}
               disabled={busy}
               autoFocus
             />
@@ -319,22 +378,25 @@ export function TwoFactorSetup({ sessionId, onComplete, redirectUrl, className }
 
       {phase === "phone-code" ? (
         <>
-          <OtpField
-            value={code}
-            onChange={setCode}
-            onComplete={(value) => void verifyPhone(value)}
-            label={t("signIn.setupTwoFactor.phoneCodeLabel")}
-            disabled={busy}
-            autoFocus
-          />
+          {!verifiedPhone ? (
+            <OtpField
+              length={environment.verificationCodeLength}
+              value={code}
+              onChange={setCode}
+              onComplete={(value) => void verifyPhone(value)}
+              label={t("signIn.setupTwoFactor.phoneCodeLabel")}
+              disabled={busy}
+              autoFocus
+            />
+          ) : null}
           <Button
             type="button"
-            disabled={busy || code.length < 6}
+            disabled={busy || (!verifiedPhone && code.length !== environment.verificationCodeLength)}
             {...ep("formButtonPrimary", "w-full")}
             onClick={() => void verifyPhone(code)}
           >
             {busy ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" /> : null}
-            {t("signIn.setupTwoFactor.phoneVerify")}
+            {t(verifiedPhone ? (busy ? "common.loading" : "common.tryAgain") : "signIn.setupTwoFactor.phoneVerify")}
           </Button>
         </>
       ) : null}

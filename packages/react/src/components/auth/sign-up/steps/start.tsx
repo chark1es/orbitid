@@ -4,8 +4,6 @@ import {
   AlertDescription,
   AlertTitle,
   Button,
-  Checkbox,
-  Label,
   cn,
 } from "@orbitid/ui";
 import { Loader2Icon } from "lucide-react";
@@ -18,7 +16,7 @@ import { FormError } from "../../_shared/form-error";
 import { PasswordField, passwordMeetsPolicy } from "../../_shared/password-field";
 import { PhoneInput } from "../../_shared/phone-input";
 import { SocialButtons } from "../../_shared/social-buttons";
-import { type SignUpStepProps, type StartFormValues, Divider, LegalConsent } from "./shared";
+import { type SignUpStepProps, type StartFormValues, Divider, LegalConsentField } from "./shared";
 
 export function SignUpStartStep({ flow, props }: SignUpStepProps) {
   const runtime = useAuthRuntime();
@@ -45,7 +43,7 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
       <SocialButtons
         providers={environment.social}
         disabled={flow.busy}
-        onSelect={(provider) => void flow.authenticateWithRedirect(provider.strategy)}
+        onSelect={(provider) => void flow.authenticateWithRedirect(provider.strategy, form.getFieldValue("legalAccepted"))}
       />
     ) : null;
 
@@ -97,7 +95,11 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
       {flow.transfer ? (
         <Alert>
           <AlertTitle>{t("signIn.transfer.title")}</AlertTitle>
-          <AlertDescription>{t("signIn.transfer.message", { identifier: flow.initialForm.emailAddress })}</AlertDescription>
+          <AlertDescription>
+            {flow.initialForm.emailAddress
+              ? t("signIn.transfer.message", { identifier: flow.initialForm.emailAddress })
+              : t("signIn.transfer.messageNoIdentifier")}
+          </AlertDescription>
         </Alert>
       ) : null}
       {flow.ticket ? (
@@ -209,31 +211,9 @@ export function SignUpStartStep({ flow, props }: SignUpStepProps) {
             name="legalAccepted"
             validators={{ onSubmit: ({ value }) => value ? undefined : t("formFieldError__required") }}
           >
-            {(field) => {
-              const legalError = field.state.meta.errors[0];
-              return (
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-start gap-2">
-                    <Checkbox
-                      id="legal-accepted"
-                      checked={field.state.value}
-                      onCheckedChange={(checked) => field.handleChange(checked === true)}
-                      aria-invalid={legalError ? true : undefined}
-                      aria-describedby={legalError ? "legal-error" : undefined}
-                      className="mt-0.5"
-                    />
-                    <Label htmlFor="legal-accepted" className="font-normal leading-snug">
-                      <LegalConsent />
-                    </Label>
-                  </div>
-                  {legalError ? (
-                    <p id="legal-error" role="alert" className="text-xs text-destructive">
-                      {legalError}
-                    </p>
-                  ) : null}
-                </div>
-              );
-            }}
+            {(field) => (
+              <LegalConsentField value={field.state.value} onChange={field.handleChange} error={field.state.meta.errors[0]} />
+            )}
           </form.Field>
         ) : null}
         {environment.captcha.enabled ? (

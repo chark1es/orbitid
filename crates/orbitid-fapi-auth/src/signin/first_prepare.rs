@@ -4,7 +4,7 @@
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use orbitid_core::error::{error_codes, OrbitError, Result};
-use orbitid_core::http::OrbitJson;
+use orbitid_core::http::{AuthBase, OrbitJson};
 use orbitid_core::models::{ClientRow, SignInRow};
 use orbitid_core::state::AppState;
 use orbitid_credentials::passkeys::fapi::{store_passkey_challenge_on, AUTHENTICATION_PURPOSE};
@@ -58,7 +58,6 @@ pub async fn prepare(
     Path(id): Path<String>,
     OrbitJson(body): OrbitJson<PrepareFirstBody>,
 ) -> Result<Reply> {
-    let body = body.validate()?;
     let (client, cookie) = open_client(&state, &headers, "POST", "/v1/client/sign_ins").await?;
     let mut cookies: Vec<String> = cookie.into_iter().collect();
     let azp = client_azp(&headers);
@@ -69,6 +68,7 @@ pub async fn prepare(
         .clone()
         .or_else(|| current.first.as_ref().map(|first| first.strategy.clone()))
         .unwrap_or_else(|| "password".into());
+    let body = body.validate(&strategy)?;
     if row.status != "needs_first_factor"
         && !(row.status == "needs_identifier" && strategy == "passkey")
     {
@@ -160,6 +160,11 @@ pub async fn prepare(
         (None, None) => None,
     };
 
+    let redirect = body
+        .redirect_url
+        .as_deref()
+        .or(current.redirect_url.as_deref());
+    let auth_base = AuthBase::for_request(&state, &headers, redirect);
     match strategy.as_str() {
         "password" => {
             current.first = Some(FactorState::new("password").status("unverified"));
@@ -261,6 +266,7 @@ pub async fn prepare(
                 &row.id,
                 settings.email.link_lifetime_seconds,
             );
+            issue.data = Some(serde_json::json!({ "auth_base": auth_base }));
             issue.redirect_url = redirect;
             let mut tx = state.pool.begin().await?;
             orbitid_identity::locks::lock_client_on(&mut tx, &row.client_id).await?;
@@ -285,7 +291,7 @@ pub async fn prepare(
             .await?;
             tx.commit().await?;
             let link = magic_link_url(
-                &state,
+                auth_base.url(&state),
                 issued.token.as_deref().unwrap_or_default(),
                 &[("sign_in_id", Some(row.id.as_str()))],
             );
@@ -433,6 +439,7 @@ pub async fn prepare(
                 &state,
                 &provider,
                 orbitid_federation::oauth::OAuthFlow {
+                    auth_base,
                     client_id: client.id.clone(),
                     kind: "sign_in".into(),
                     owner_id: Some(row.id.clone()),
@@ -448,7 +455,7 @@ pub async fn prepare(
                 browser_hash,
             )
             .await?;
-            cookies.push(oauth_browser_cookie(&state, &headers, &nonce));
+            cookies.push(oauth_browser_cookie(&state, &headers, &nonce, auth_base));
             current.first = Some(FactorState {
                 strategy: strategy.clone(),
                 status: Some("unverified".into()),
@@ -472,6 +479,7 @@ pub async fn prepare(
             };
             start_enterprise(
                 &state,
+                auth_base,
                 &row,
                 &connection.id,
                 row.identifier.as_deref().unwrap_or(&email),

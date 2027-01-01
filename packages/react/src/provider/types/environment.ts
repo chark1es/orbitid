@@ -26,6 +26,7 @@ export interface EnvironmentResource {
     identificationRequirements: string[][];
     firstFactors: string[];
     secondFactors: string[];
+    verificationCodeLength?: number;
     singleSessionMode: boolean;
     signUpMode: string;
     legalConsentRequired: boolean;

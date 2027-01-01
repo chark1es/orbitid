@@ -6,6 +6,7 @@ use orbitid_core::http::now;
 use orbitid_core::ids::{id_prefix, new_id};
 use orbitid_core::models::VerificationRow;
 use orbitid_core::resources::{VerificationErrorJson, VerificationJson, VerificationStatus};
+use orbitid_core::settings::normalize_verification_code_length;
 use orbitid_core::state::AppState;
 use serde_json::Value;
 
@@ -122,7 +123,9 @@ pub async fn issue_verification_on(
         let length = input
             .code_length
             .unwrap_or(state.settings.get().email.code_length);
-        Some(orbitid_core::crypto::random_code(length.max(1) as usize))
+        Some(orbitid_core::crypto::random_code(
+            normalize_verification_code_length(length) as usize,
+        ))
     };
     let token = link.then(|| orbitid_core::crypto::random_token(32));
     let id = new_id(id_prefix::VERIFICATION);
@@ -380,20 +383,4 @@ pub async fn consume_link_on(
     ))
 }
 
-/// `<baseUrl>/v1/verify?token=…`.
-pub fn magic_link_url(state: &AppState, token: &str, params: &[(&str, Option<&str>)]) -> String {
-    let mut url = match url::Url::parse(&format!(
-        "{}/v1/verify",
-        state.env.base_url.trim_end_matches('/')
-    )) {
-        Ok(url) => url,
-        Err(_) => return format!("{}/v1/verify?token={token}", state.env.base_url),
-    };
-    url.query_pairs_mut().append_pair("token", token);
-    for (key, value) in params {
-        if let Some(value) = value {
-            url.query_pairs_mut().append_pair(key, value);
-        }
-    }
-    url.to_string()
-}
+pub use crate::verification_links::magic_link_url;

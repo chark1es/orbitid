@@ -19,7 +19,7 @@ export interface OtpFieldProps {
   grouped?: boolean;
 }
 
-/** Six-digit verification code input built on the shadcn `InputOTP` primitive. */
+/** Numeric verification code input built on the shadcn `InputOTP` primitive. */
 export function OtpField({
   value,
   onChange,

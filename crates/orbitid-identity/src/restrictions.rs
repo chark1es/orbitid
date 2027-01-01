@@ -127,9 +127,13 @@ fn identifier_matches(identifier: &str, email: Option<&str>, phone: Option<&str>
     false
 }
 
-async fn allowlist_matches(state: &AppState, emails: &[String], phones: &[String]) -> Result<bool> {
+async fn allowlist_matches(
+    conn: &mut sqlx::PgConnection,
+    emails: &[String],
+    phones: &[String],
+) -> Result<bool> {
     let rows: Vec<String> = sqlx::query_scalar("SELECT identifier FROM allowlist_identifiers")
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *conn)
         .await?;
     Ok(rows.iter().any(|row| {
         emails
@@ -142,12 +146,12 @@ async fn allowlist_matches(state: &AppState, emails: &[String], phones: &[String
 }
 
 async fn blocklist_matches(
-    state: &AppState,
+    conn: &mut sqlx::PgConnection,
     emails: &[String],
     phones: &[String],
 ) -> Result<Option<String>> {
     let rows: Vec<String> = sqlx::query_scalar("SELECT identifier FROM blocklist_identifiers")
-        .fetch_all(&state.pool)
+        .fetch_all(&mut *conn)
         .await?;
     for row in rows {
         if emails
@@ -165,7 +169,7 @@ async fn blocklist_matches(
 
 /// Pending, unexpired instance invitation for `email` (lowercased comparison).
 pub async fn pending_invitation_for(
-    state: &AppState,
+    executor: impl sqlx::PgExecutor<'_>,
     email: &str,
 ) -> Result<Option<InvitationRow>> {
     let normalized = normalize_email(email).unwrap_or_else(|_| email.trim().to_lowercase());
@@ -173,7 +177,7 @@ pub async fn pending_invitation_for(
         "SELECT * FROM invitations WHERE email = $1 AND status = 'pending'",
     )
     .bind(normalized)
-    .fetch_all(&state.pool)
+    .fetch_all(executor)
     .await?;
     let now_ms = now();
     Ok(rows
@@ -265,6 +269,17 @@ pub async fn assert_identifiers_allowed(
     ids: &IdentifiersToCheck,
     sign_in: bool,
 ) -> Result<AllowedIdentifiers> {
+    let mut conn = state.pool.acquire().await?;
+    assert_identifiers_allowed_on(&mut conn, state, ids, sign_in).await
+}
+
+/// [`assert_identifiers_allowed`] on the caller's connection.
+pub async fn assert_identifiers_allowed_on(
+    conn: &mut sqlx::PgConnection,
+    state: &AppState,
+    ids: &IdentifiersToCheck,
+    sign_in: bool,
+) -> Result<AllowedIdentifiers> {
     let settings = state.settings.get();
     let emails: Vec<String> = ids
         .emails
@@ -283,7 +298,7 @@ pub async fn assert_identifiers_allowed(
     }
 
     let blocked = if settings.restrictions.blocklist_enabled {
-        blocklist_matches(state, &emails, &phones).await?
+        blocklist_matches(conn, &emails, &phones).await?
     } else {
         None
     };
@@ -303,7 +318,7 @@ pub async fn assert_identifiers_allowed(
                 format!("{local}@{}", email_domain(email))
             })
             .collect();
-        if !bases.is_empty() && blocklist_matches(state, &bases, &[]).await?.is_some() {
+        if !bases.is_empty() && blocklist_matches(conn, &bases, &[]).await?.is_some() {
             return Err(OrbitError::unprocessable(
                 error_codes::NOT_ALLOWED_ACCESS,
                 "Access denied: this email address is blocked.",
@@ -340,13 +355,13 @@ pub async fn assert_identifiers_allowed(
 
     let mut invitation: Option<InvitationRow> = None;
     for email in &emails {
-        if let Some(found) = pending_invitation_for(state, email).await? {
+        if let Some(found) = pending_invitation_for(&mut *conn, email).await? {
             invitation = Some(found);
             break;
         }
     }
     let allowlisted = settings.restrictions.allowlist_enabled
-        && allowlist_matches(state, &emails, &phones).await?;
+        && allowlist_matches(conn, &emails, &phones).await?;
 
     if mode == orbitid_core::settings::types::SignUpMode::Restricted
         || mode == orbitid_core::settings::types::SignUpMode::Public
@@ -368,7 +383,7 @@ pub async fn assert_identifiers_allowed(
         let rows: Vec<String> =
             sqlx::query_scalar("SELECT status FROM waitlist_entries WHERE email = ANY($1)")
                 .bind(&emails)
-                .fetch_all(&state.pool)
+                .fetch_all(&mut *conn)
                 .await?;
         rows.iter()
             .any(|status| status == "invited" || status == "completed")

@@ -1,14 +1,12 @@
 import { useEffect, type ReactNode } from "react";
+import { invitationRedirectUrl } from "@orbitid/shared";
+import { getApiUrl } from "../../lib/api";
 import { ThemeToggle } from "../../components/layout/theme-toggle";
 
 /** The pages the server sends to the hosted sign-in to be resumed afterwards. */
-const RETURN_PATHS = new Set(["/oauth/authorize", "/oauth/device", "/v1/client/organization_invitations/accept"]);
+const RETURN_PATHS = new Set(["/oauth/authorize", "/oauth/device"]);
 
-/**
- * `redirect_url` when it is an authorize request, the device page or an organization invitation link on this instance,
- * else `null`. The server only
- * sends those here, so anything else is someone else's link and is not followed.
- */
+/** Only resume this instance's OAuth pages and its canonical organization invitation endpoint. */
 export function oauthReturnUrl(raw: string | null, origin: string = window.location.origin): string | null {
   const value = raw?.trim();
   if (!value || /[\u0000-\u001f\\]/.test(value)) return null;
@@ -18,10 +16,12 @@ export function oauthReturnUrl(raw: string | null, origin: string = window.locat
   } catch {
     return null;
   }
-  if (url.origin !== origin || (url.protocol !== "https:" && url.protocol !== "http:") || !RETURN_PATHS.has(url.pathname)) {
+  if (url.origin !== origin || (url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
     return null;
   }
-  return url.toString();
+  if (RETURN_PATHS.has(url.pathname)) return url.toString();
+  // Check the original invitation path before URL normalization can erase dot segments.
+  return invitationRedirectUrl(raw, { frontendApi: getApiUrl(), origin }) ?? null;
 }
 
 /** The page around a form the instance hosts for its users (sign-in, OAuth consent): just the form, no console. */

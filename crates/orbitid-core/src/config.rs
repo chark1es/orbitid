@@ -6,6 +6,7 @@
 //! PGlite and `:memory:` branches; a non-Postgres URL is refused up front.
 
 mod database;
+mod proxy;
 mod redact;
 
 pub use database::{resolve_database, DatabaseConfig};
@@ -17,6 +18,8 @@ pub struct Env {
     pub port: u16,
     /// Public URL of this server (Frontend API / issuer), e.g. `http://localhost:4000`.
     pub base_url: String,
+    /// Browser-facing Frontend API base when it differs from the issuer.
+    pub proxy_url: Option<String>,
     /// True when `base_url` came from `ORBITID_BASE_URL` or an explicit override.
     pub base_url_explicit: bool,
     /// Number of trusted reverse proxies (`ORBITID_TRUST_PROXY`).
@@ -75,6 +78,7 @@ pub struct Env {
 pub struct EnvOverrides {
     pub port: Option<u16>,
     pub base_url: Option<String>,
+    pub proxy_url: Option<String>,
     pub trust_proxy: Option<usize>,
     pub database_url: Option<String>,
     pub encryption_key: Option<String>,
@@ -249,6 +253,12 @@ pub fn load_env(overrides: EnvOverrides) -> Result<Env, ConfigError> {
         .or_else(|| env_var("ORBITID_BASE_URL"))
         .unwrap_or_else(|| format!("http://localhost:{port}"));
     let base_url = base_url.strip_suffix('/').unwrap_or(&base_url).to_string();
+
+    let proxy_url = overrides
+        .proxy_url
+        .or_else(|| env_var("ORBITID_PROXY_URL"))
+        .map(proxy::parse)
+        .transpose()?;
 
     let trust_proxy = match overrides.trust_proxy {
         Some(value) => value,
@@ -438,6 +448,7 @@ pub fn load_env(overrides: EnvOverrides) -> Result<Env, ConfigError> {
         port,
         base_url,
         base_url_explicit,
+        proxy_url,
         trust_proxy,
         database,
         encryption_key: encryption_key

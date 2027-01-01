@@ -1,5 +1,6 @@
 import { StrictMode, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { OrbitID } from "@orbitid/js";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import {
   AuthenticateWithRedirectCallback,
@@ -129,6 +130,55 @@ describe("redirect components", () => {
       "/organization-profile",
       "/create-organization",
     ]);
+  });
+
+  const frontendApi = "https://auth.example.com";
+  const accept = `${frontendApi}/v1/client/organization_invitations/accept?ticket=inv&signed_in=1`;
+  it.each([
+    { status: "needs_new_password", target: accept, expected: accept },
+    { status: "complete", target: accept, expected: accept },
+    { status: "missing_requirements", target: accept, expected: accept },
+    { status: "transferable", target: accept, expected: accept },
+    { status: "needs_new_password", target: accept, signInForceRedirectUrl: "/forced", expected: "/forced" },
+    { status: "transferable", target: accept, signUpForceRedirectUrl: "/forced", expected: "/forced" },
+    { status: "complete", target: `${frontendApi}/other`, expected: "/home" },
+    { status: "missing_requirements", target: accept.replace("auth.", "other."), expected: "/dashboard" },
+  ])("routes a standalone $status invitation callback to $expected", async ({
+    status, target, expected, signInForceRedirectUrl, signUpForceRedirectUrl,
+  }) => {
+    const instance = createFakeOrbitID({ loaded: true });
+    const session = fakeSession();
+    const replace = vi.fn();
+    const sdk = new OrbitID(PK, {
+      frontendApi, routerReplace: replace,
+      fetch: async () => Response.json({ response: { sessions: [session], last_active_session_id: session.id } }),
+    });
+    onTestFinished(() => {
+      sdk.dispose();
+      window.history.replaceState(null, "", "/");
+    });
+    vi.spyOn(sdk, "setActive").mockImplementation(async () => ({ session: sdk.session }));
+    instance.handleRedirectCallback = sdk.handleRedirectCallback.bind(sdk);
+    const signUp = status === "missing_requirements" || status === "transferable";
+    const query = new URLSearchParams({ __orbit_status: status, redirect_url: target });
+    if (signUp) query.set("__orbit_ticket", "inv");
+    if (status !== "complete") query.set("__orbit_attempt", status === "missing_requirements" ? "sua_1" : "sia_1");
+    window.history.replaceState(null, "", `/sso-callback?${query}`);
+    renderWithProvider(<AuthenticateWithRedirectCallback />, {
+      instance,
+      providerProps: {
+        signInFallbackRedirectUrl: "/home", signUpFallbackRedirectUrl: "/dashboard",
+        signInForceRedirectUrl, signUpForceRedirectUrl,
+      },
+    });
+    await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+    const next = new URL(replace.mock.calls[0]![0], window.location.href);
+    if (status === "complete") expect(replace).toHaveBeenCalledWith(expected);
+    else {
+      expect(next.pathname).toBe(signUp ? "/sign-up" : "/sign-in");
+      expect(next.searchParams.get("redirect_url")).toBe(expected);
+      expect(next.searchParams.get("__orbit_ticket")).toBe(signUp ? "inv" : null);
+    }
   });
 
   it("completes the OAuth callback once, with provider fallbacks merged", async () => {

@@ -147,6 +147,47 @@ describe("SignIn", () => {
     orbit.dispose();
   });
 
+  it.for(["provided", "missing"])("uses an absolute enterprise completion URL when the server value is %s", async (scenario, { onTestFinished }) => {
+    const form = "https://app.example.com/sign-in?locale=fr";
+    const relative = "/welcome".padEnd(2105, "x");
+    const redirectUrl = `${form}&redirect_url=${encodeURIComponent(relative)}`;
+    const absolute = new URL(relative, scenario === "provided" ? "https://home.example.com" : form).href;
+    const start = new URL(`${API_URL}/v1/client/enterprise/start?connection_id=ent_1`);
+    start.searchParams.set("redirect_url", form);
+    if (scenario === "provided") start.searchParams.set("action_complete_redirect_url", absolute);
+    const response = signInJSON({
+      first_factor_verification: {
+        strategy: "enterprise_sso", status: "unverified", attempts: 0, expire_at: null,
+        external_verification_redirect_url: start.href,
+      },
+    });
+    const api = new ApiMock(() => ({ body: { response } }));
+    const push = vi.fn();
+    const orbit = new OrbitID(publishableKey, { fetch: api.fetch, navigate: { push } });
+    onTestFinished(() => orbit.dispose());
+    await orbit.signIn.authenticateWithRedirect({
+      strategy: "enterprise_sso", identifier: "ada@acme.test", redirectUrl, redirectUrlComplete: relative,
+    });
+    expect(api.calls[0].body).toMatchObject({ redirect_url: form, action_complete_redirect_url: relative });
+    start.searchParams.set("redirect_url", redirectUrl);
+    start.searchParams.set("action_complete_redirect_url", absolute);
+    expect(push).toHaveBeenCalledExactlyOnceWith(start.href);
+  });
+
+  it("does not carry a discovered enterprise redirect into a new sign-in", async () => {
+    const response = signInJSON({ id: "sia_2", first_factor_verification: null });
+    const api = new ApiMock(() => ({ body: { response } }));
+    const fapi = new FapiClient({ publishableKey, fetch: api.fetch, frontendApi: API_URL });
+    const signIn = new SignIn(fapi, signInJSON({
+      first_factor_verification: {
+        strategy: "enterprise_sso", status: "unverified", attempts: 0, expire_at: null,
+        external_verification_redirect_url: `${API_URL}/v1/client/enterprise/start?sign_in_id=sia_1`,
+      },
+    }));
+    await signIn.create({ identifier: "ada@example.com" });
+    expect(signIn.firstFactorVerification).toBeNull();
+  });
+
   it("transfers a transferable OAuth sign-in into sign-up", async () => {
     const navigate = vi.fn<(url: string) => void>();
     const api = new ApiMock((call) => {

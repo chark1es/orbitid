@@ -22,6 +22,15 @@ import {
 import { environmentJSON, fakeJwt } from "./helpers";
 
 describe("Environment", () => {
+  it.each([[4, 4], [10, 10], [undefined, 6], [3, 6], [11, 6], [5.5, 6]])(
+    "normalizes verification code length %s to %s",
+    (length, expected) => {
+      const json = environmentJSON();
+      json.auth_config.verification_code_length = length;
+      expect(Environment.fromJSON(json).authConfig.verificationCodeLength).toBe(expected);
+    },
+  );
+
   it("exposes camelCase settings and helpers", () => {
     const environment = Environment.fromJSON(environmentJSON());
     expect(environment.authConfig.firstFactors).toContain("password");

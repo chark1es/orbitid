@@ -5,6 +5,8 @@
 //! see the same state. Session/account creation is deliberately left to the caller.
 
 use async_trait::async_trait;
+use axum::http::HeaderMap;
+use orbitid_core::http::AuthBase;
 use orbitid_core::models::OauthStateRow;
 use orbitid_core::AppState;
 use serde::{Deserialize, Serialize};
@@ -100,11 +102,19 @@ pub async fn get_oauth_adapter(
     state: &AppState,
     key: &str,
 ) -> Result<Option<Box<dyn OAuthAdapter>>, orbitid_core::OrbitError> {
+    get_oauth_adapter_for_base(state, key, AuthBase::Public).await
+}
+
+pub async fn get_oauth_adapter_for_base(
+    state: &AppState,
+    key: &str,
+    base: AuthBase,
+) -> Result<Option<Box<dyn OAuthAdapter>>, orbitid_core::OrbitError> {
     let cfg = match provider_config(state, key) {
         Some(cfg) => cfg,
         None => return Ok(None),
     };
-    let redirect_uri = provider_redirect_uri(&state.env.base_url, key);
+    let redirect_uri = provider_redirect_uri(base.url(state), key);
     #[cfg(any(test, feature = "test-util"))]
     if let Some(factory) = crate::adapters::adapter_override(key) {
         return factory(&cfg, &redirect_uri, state).map(Some);
@@ -136,6 +146,8 @@ pub async fn get_oauth_adapter(
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct OAuthFlow {
+    #[serde(default)]
+    pub auth_base: AuthBase,
     pub client_id: String,
     /// `sign_in`, `sign_up` or `connect`.
     pub kind: String,
@@ -198,6 +210,50 @@ pub const BROWSER_COOKIE_PATH: &str = "/v1";
 /// Binding cookie lifetime.
 pub const BROWSER_COOKIE_TTL_SECONDS: i64 = 10 * 60;
 
+/// Include the external mount point even when a proxy strips it before forwarding.
+pub fn browser_cookie_path(base_url: &str) -> String {
+    match Url::parse(base_url) {
+        Ok(url) => format!("{}{BROWSER_COOKIE_PATH}", url.path().trim_end_matches('/')),
+        Err(_) => BROWSER_COOKIE_PATH.into(),
+    }
+}
+
+/// The browser-binding cookie for an OAuth/SSO flow (`__orbit_oauth`).
+pub fn oauth_browser_cookie(
+    state: &AppState,
+    headers: &HeaderMap,
+    nonce: &str,
+    base: AuthBase,
+) -> String {
+    use orbitid_core::http::cookies::{set_cookie, CookieOptions, SameSite};
+    let secure = base.is_secure(state, headers);
+    set_cookie(
+        BROWSER_COOKIE,
+        nonce,
+        &CookieOptions {
+            path: browser_cookie_path(base.url(state)),
+            http_only: true,
+            secure,
+            same_site: if secure {
+                SameSite::None
+            } else {
+                SameSite::Lax
+            },
+            max_age: Some(BROWSER_COOKIE_TTL_SECONDS),
+            domain: None,
+        },
+    )
+}
+
+/// Remove the single-use cookie at the same path where it was issued.
+pub fn clear_oauth_browser_cookie(state: &AppState, headers: &HeaderMap, base: AuthBase) -> String {
+    orbitid_core::http::cookies::clear_cookie(
+        BROWSER_COOKIE,
+        &browser_cookie_path(base.url(state)),
+        base.is_secure(state, headers),
+    )
+}
+
 /// What a newly started authorization needs from the caller: where to send the
 /// browser, and the cookie nonce/hash that binds the flow to this browser.
 #[derive(Debug, Clone)]
@@ -246,10 +302,12 @@ pub async fn create_oauth_authorization(
         provider_not_enabled(format!("Social provider \"{provider}\" is not enabled"))
             .with_meta(serde_json::json!({ "param_name": "strategy" }))
     })?;
-    let adapter = get_oauth_adapter(state, provider).await?.ok_or_else(|| {
-        provider_not_enabled(format!("Social provider \"{provider}\" is not supported"))
-            .with_meta(serde_json::json!({ "param_name": "strategy" }))
-    })?;
+    let adapter = get_oauth_adapter_for_base(state, provider, flow.auth_base)
+        .await?
+        .ok_or_else(|| {
+            provider_not_enabled(format!("Social provider \"{provider}\" is not supported"))
+                .with_meta(serde_json::json!({ "param_name": "strategy" }))
+        })?;
 
     let state_value = orbitid_core::crypto::random_token(32);
     let code_verifier = orbitid_core::crypto::random_token(32);
@@ -377,6 +435,16 @@ pub fn provider_from_strategy(strategy: &str) -> &str {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn browser_cookie_path_includes_the_public_mount_point() {
+        assert_eq!(browser_cookie_path("http://localhost:4000"), "/v1");
+        assert_eq!(browser_cookie_path("https://auth.example.com/"), "/v1");
+        assert_eq!(
+            browser_cookie_path("https://app.example.com/auth/orbit/"),
+            "/auth/orbit/v1"
+        );
+    }
 
     #[test]
     fn browser_binding_is_constant_time_and_single_use_by_contract() {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@orbitid/ui";
 import { Loader2Icon, MailIcon } from "lucide-react";
 import { useAuthRuntime } from "../../_shared/w6";
@@ -64,7 +64,7 @@ export function PasswordStep({ flow }: StepProps) {
 }
 
 export function EmailCodeStep({ flow }: StepProps) {
-  const { t } = useAuthRuntime();
+  const { t, environment } = useAuthRuntime();
   const { ep } = useComponentElements();
   const [code, setCode] = useState("");
   const identifier = factorIdentifier(flow.signIn) || flow.identifier;
@@ -76,6 +76,7 @@ export function EmailCodeStep({ flow }: StepProps) {
         {t("signIn.emailCode.subtitle", { identifier })}
       </p>
       <OtpField
+        length={environment.verificationCodeLength}
         value={code}
         onChange={setCode}
         onComplete={(value) => void flow.attemptFirstFactor({ strategy: "email_code", code: value })}
@@ -85,7 +86,7 @@ export function EmailCodeStep({ flow }: StepProps) {
       />
       <Button
         type="button"
-        disabled={flow.busy || code.length < 6}
+        disabled={flow.busy || code.length !== environment.verificationCodeLength}
         {...ep("formButtonPrimary", "w-full")}
         onClick={() => void flow.attemptFirstFactor({ strategy: "email_code", code })}
       >
@@ -106,7 +107,7 @@ export function EmailCodeStep({ flow }: StepProps) {
 }
 
 export function PhoneCodeStep({ flow }: StepProps) {
-  const { t } = useAuthRuntime();
+  const { t, environment } = useAuthRuntime();
   const { ep } = useComponentElements();
   const [code, setCode] = useState("");
   const identifier = factorIdentifier(flow.signIn) || flow.identifier;
@@ -116,6 +117,7 @@ export function PhoneCodeStep({ flow }: StepProps) {
       <FormError message={flow.error} />
       <p className="text-center text-sm text-muted-foreground">{t("signIn.phoneCode.subtitle", { identifier })}</p>
       <OtpField
+        length={environment.verificationCodeLength}
         value={code}
         onChange={setCode}
         onComplete={(value) => void flow.attemptFirstFactor({ strategy: "phone_code", code: value })}
@@ -125,7 +127,7 @@ export function PhoneCodeStep({ flow }: StepProps) {
       />
       <Button
         type="button"
-        disabled={flow.busy || code.length < 6}
+        disabled={flow.busy || code.length !== environment.verificationCodeLength}
         {...ep("formButtonPrimary", "w-full")}
         onClick={() => void flow.attemptFirstFactor({ strategy: "phone_code", code })}
       >
@@ -148,17 +150,6 @@ export function PhoneCodeStep({ flow }: StepProps) {
 export function EmailLinkStep({ flow }: StepProps) {
   const { t } = useAuthRuntime();
   const identifier = factorIdentifier(flow.signIn) || flow.identifier;
-
-  const { pollCompletion } = flow;
-  useEffect(() => {
-    const poll = () => void pollCompletion();
-    const interval = window.setInterval(poll, 4000);
-    window.addEventListener("focus", poll);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener("focus", poll);
-    };
-  }, [pollCompletion]);
 
   return (
     <div className="flex flex-col gap-4">

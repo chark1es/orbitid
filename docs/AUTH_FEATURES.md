@@ -103,7 +103,8 @@ The next sign-in verifies every factor the account needs, including MFA, and the
 temporary password cannot stay valid behind an email code or a social sign-in. `reset_password` then stores the
 new password and completes the same sign-in. It refuses the current password with
 `422 form_password_unchanged`, and answers `400 client_state_invalid` if the password was already replaced
-elsewhere. Recovery ("Forgot password?") and `change_password` meet the requirement too.
+elsewhere. Recovery ("Forgot password?") and `change_password` meet the requirement too, and refuse the temporary
+password the same way.
 
 Two cases are exempt: enterprise SSO, where the identity provider owns the credential, and instances with
 passwords switched off. The flag stays set, so a later password sign-in still asks. Backend API user objects and

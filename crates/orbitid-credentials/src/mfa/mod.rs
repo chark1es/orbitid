@@ -22,7 +22,7 @@ mod backup;
 pub mod fapi;
 mod totp;
 
-/// A newly generated TOTP secret plus what the UI needs to display it.
+/// A pending TOTP secret plus what the UI needs to display it.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TotpSetup {
     pub secret: String,
@@ -315,7 +315,7 @@ pub async fn verify_totp_once(state: &AppState, user: &UserRow, code: &str) -> R
     Ok(updated == 1)
 }
 
-/// Creates (but does not enable) a TOTP secret for a user.
+/// Starts or resumes an unverified setup. Only disabling TOTP clears the secret.
 pub async fn start_totp_setup(state: &AppState, user: &UserRow) -> Result<TotpSetup> {
     let settings = state.settings.get();
     let secret = generate_totp_secret();
@@ -338,22 +338,44 @@ pub async fn start_totp_setup(state: &AppState, user: &UserRow) -> Result<TotpSe
                 .unwrap_or_else(|| user.id.clone())
         }
     };
-    let uri = totp_uri(&secret, &account, &settings.application.name);
-    let qr_code = qr_code_data_url(&uri)?;
     let encryption_key = state.env.encryption_key.clone();
     let secret_for_encryption = secret.clone();
     let encrypted = run_cpu(move || encrypt(&encryption_key, &secret_for_encryption))
         .await?
         .map_err(|error| OrbitError::internal(format!("Could not encrypt TOTP secret: {error}")))?;
-    sqlx::query(
-        "UPDATE users SET totp_secret_enc = $1, totp_verified = false, \
-         totp_last_used_step = NULL, updated_at = $2 WHERE id = $3",
+    // Postgres rechecks the predicate after a concurrent writer commits. A second
+    // tab must display the first tab's QR code, even with a stale user snapshot.
+    let created = sqlx::query(
+        "UPDATE users SET totp_secret_enc = $1, totp_last_used_step = NULL, updated_at = $2 \
+         WHERE id = $3 AND NOT totp_verified AND totp_secret_enc IS NULL",
     )
     .bind(encrypted)
     .bind(now())
     .bind(&user.id)
     .execute(&state.pool)
-    .await?;
+    .await?
+    .rows_affected();
+    let secret = if created == 1 {
+        secret
+    } else {
+        let stored: String = sqlx::query_scalar(
+            "SELECT totp_secret_enc FROM users WHERE id = $1 AND NOT totp_verified \
+             AND totp_secret_enc IS NOT NULL",
+        )
+        .bind(&user.id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or_else(|| {
+            OrbitError::bad_request(
+                error_codes::TOTP_NOT_ENABLED,
+                "TOTP is already enabled. Disable it before setting it up again.",
+            )
+        })?;
+        decrypt(&state.env.encryption_key, &stored)
+            .map_err(|_| OrbitError::internal("Could not decrypt pending TOTP secret"))?
+    };
+    let uri = totp_uri(&secret, &account, &settings.application.name);
+    let qr_code = qr_code_data_url(&uri)?;
     Ok(TotpSetup {
         secret,
         uri,

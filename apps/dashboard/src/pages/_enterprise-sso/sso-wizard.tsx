@@ -19,7 +19,7 @@ import {
   ValidationSummary,
 } from "../_config/ui";
 import type { EnterpriseSsoController } from "./use-enterprise-sso";
-import { type Protocol } from "./model";
+import { type Protocol, samlSpDetails } from "./model";
 
 export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
   const {
@@ -28,7 +28,7 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
     step,
     setStep,
     editor,
-    apiBase,
+    bases,
     domains,
     mapping,
     step0Errors,
@@ -225,9 +225,17 @@ export function SsoWizard({ ctl }: { ctl: EnterpriseSsoController }) {
                 The connection is created inactive. Your IdP needs these values, but the connection ID is assigned on creation. Open the
                 connection afterward to copy the final values.
               </p>
-              <EndpointRow label="ACS URL" url={`${apiBase}/v1/saml/pending/acs`} />
-              <EndpointRow label="SP entity ID" url={`${apiBase}/v1/saml/pending`} />
-              <EndpointRow label="Metadata URL" url={`${apiBase}/v1/saml/pending/metadata`} />
+              {bases.map(({ url, label, hosted }) => {
+                const sp = samlSpDetails({ id: "pending" }, url, hosted);
+                return (
+                  <div key={url}>
+                    {label && <p className="text-sm font-medium">{label}</p>}
+                    <EndpointRow label="ACS URL" url={sp.acsUrl} />
+                    <EndpointRow label="SP entity ID" url={sp.entityId} />
+                    <EndpointRow label="Metadata URL" url={sp.metadataUrl} />
+                  </div>
+                );
+              })}
             </div>
           ) : null}
           <SwitchRow

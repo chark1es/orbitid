@@ -64,6 +64,7 @@ export function ReverificationDialog({
   const passwordAvailable = Boolean(user?.password_enabled) && environment.attributes.password.enabled;
   const email = user ? primaryIdentifier(user) : "";
   const secondStrategy = user?.totp_enabled ? "totp" : user?.backup_code_enabled ? "backup_code" : "phone_code";
+  const secondCodeLength = secondStrategy === "phone_code" ? environment.verificationCodeLength : 6;
 
   useEffect(() => {
     if (!open) return;
@@ -219,8 +220,14 @@ export function ReverificationDialog({
         {stage === "email_code" ? (
           <div className="flex flex-col gap-3">
             <p className="text-sm text-muted-foreground">{t("verification.codeSubtitle", { identifier: email })}</p>
-            <OtpField value={code} onChange={setCode} onComplete={(value) => void submitEmailCode(value)} disabled={busy} />
-            <Button type="button" disabled={busy || code.length < 6} onClick={() => void submitEmailCode(code)}>
+            <OtpField
+              length={environment.verificationCodeLength}
+              value={code}
+              onChange={setCode}
+              onComplete={(value) => void submitEmailCode(value)}
+              disabled={busy}
+            />
+            <Button type="button" disabled={busy || code.length !== environment.verificationCodeLength} onClick={() => void submitEmailCode(code)}>
               {t("common.verify")}
             </Button>
           </div>
@@ -229,13 +236,14 @@ export function ReverificationDialog({
         {stage === "second" ? (
           <div className="flex flex-col gap-3">
             <OtpField
+              length={secondCodeLength}
               value={code}
               onChange={setCode}
               onComplete={(value) => void submitSecondFactor(value)}
               disabled={busy}
               label={t("formFieldLabel__code")}
             />
-            <Button type="button" disabled={busy || code.length < 6} onClick={() => void submitSecondFactor(code)}>
+            <Button type="button" disabled={busy || code.length !== secondCodeLength} onClick={() => void submitSecondFactor(code)}>
               {t("common.verify")}
             </Button>
           </div>

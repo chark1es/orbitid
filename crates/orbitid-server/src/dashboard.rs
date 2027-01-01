@@ -185,11 +185,14 @@ pub async fn serve(
         return route_not_found().into_response();
     };
     let nonce = csp_nonce();
-    let bootstrap = serde_json::json!({
+    let mut bootstrap = serde_json::json!({
         "apiUrl": state.env.base_url,
         "publishableKey": state.publishable_key,
         "database": "postgres",
     });
+    if let Some(proxy) = &state.env.proxy_url {
+        bootstrap["proxyUrl"] = serde_json::json!(proxy);
+    }
     let injection = format!(
         "<script nonce=\"{nonce}\">window.__ORBITID__={}</script>",
         serde_json::to_string(&bootstrap).unwrap_or_else(|_| "{}".to_string())

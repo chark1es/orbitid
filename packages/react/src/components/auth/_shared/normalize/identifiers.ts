@@ -17,6 +17,8 @@ export function normalizeVerification(raw: unknown): VerificationLike | null {
   return cached(verificationCache, raw, () => ({
     status: (str(raw, "status") ?? "unverified") as VerificationLike["status"],
     strategy: str(raw, "strategy") ?? "",
+    phone_number_id: str(raw, "phone_number_id", "phoneNumberId") ?? undefined,
+    email_address_id: str(raw, "email_address_id", "emailAddressId") ?? undefined,
     attempts: typeof read(raw, "attempts") === "number" ? (read(raw, "attempts") as number) : null,
     expire_at: num(raw, "expire_at", "expireAt"),
     external_verification_redirect_url: str(raw, "external_verification_redirect_url", "externalVerificationRedirectUrl"),

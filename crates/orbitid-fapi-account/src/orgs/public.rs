@@ -11,7 +11,9 @@ use orbitid_core::http::now;
 use orbitid_core::models::OrganizationInvitationRow;
 use orbitid_core::state::AppState;
 use orbitid_identity::org_domains::user_verified_emails;
-use orbitid_identity::org_shared::invitation_url;
+use orbitid_identity::org_shared::{
+    application_page, invitation_form_url, invitation_url_for_base,
+};
 use orbitid_identity::orgs::accept_invitation;
 use orbitid_identity::users::find_email;
 
@@ -29,45 +31,62 @@ fn redirect(target: &str) -> Result<Response> {
     Ok((StatusCode::FOUND, [(header::LOCATION, location)]).into_response())
 }
 
+/// Added to the link a sign-in returns to, see [`signed_out_target`].
+const SIGNED_IN: &str = "signed_in";
+
 /// Where a signed-out invitee continues: to create the account the invitation is
 /// for, or to sign in to it when it exists. Creating it joins the organization
 /// once the address is verified. Signing in comes back to this link, which then
-/// accepts; the SDK only follows that when the app shares this server's origin.
+/// accepts. That return trip is marked, so a browser that keeps the session from
+/// this server (blocked third-party cookies) is sent on instead of in circles.
 async fn signed_out_target(
     state: &AppState,
     home: &str,
     invitation: &OrganizationInvitationRow,
     ticket: &str,
     requested: Option<&str>,
+    has_override: bool,
 ) -> Result<String> {
+    // The same rule as sign-up, which refuses an address somebody already has: an
+    // unverified one counts too when sign-up would not verify it.
+    let verifies = state
+        .settings
+        .get()
+        .attributes
+        .email_address
+        .verify_at_sign_up;
     let has_account = find_email(state, &invitation.email)
         .await?
-        .is_some_and(|row| row.verified);
+        .is_some_and(|row| row.verified || (!verifies && row.user_id.is_some()));
     let page = if has_account { "sign-in" } else { "sign-up" };
-    let mut url = url::Url::parse(&format!("{}/{page}", home.trim_end_matches('/')))
-        .map_err(|_| OrbitError::internal("The application home URL is not a valid URL"))?;
-    let same_origin =
-        url::Url::parse(&state.env.base_url).is_ok_and(|base| base.origin() == url.origin());
-    if !has_account {
-        // The ticket admits the invitee even when sign-up is not open to everyone.
-        url.query_pairs_mut()
-            .append_pair("__orbit_ticket", ticket)
-            .append_pair("identifier", &invitation.email);
-    }
-    let next = if has_account && same_origin {
-        let mut link = invitation_url(state, ticket);
-        if let Some(requested) = requested {
-            link.push_str("&redirect_url=");
-            link.extend(url::form_urlencoded::byte_serialize(requested.as_bytes()));
+    let url = application_page(home, page, state.base_url())?;
+    // The form follows a URL on its own origin, and this link. Another origin is
+    // reached through the link, which checked it against the allowed ones.
+    let leaves_home = requested
+        .and_then(|requested| url::Url::parse(requested).ok())
+        .is_some_and(|requested| requested.origin() != url.origin());
+    let signup = (!has_account).then_some((ticket, invitation.email.as_str()));
+    if !has_account && !leaves_home {
+        let form = invitation_form_url(url.clone(), signup, requested);
+        // A long stored destination may fit on its own but exceed the callback limit once encoded.
+        if requested.is_none() || has_override || form.len() <= 2048 {
+            return Ok(form);
         }
-        Some(link)
-    } else {
-        requested.map(str::to_string)
-    };
-    if let Some(next) = next {
-        url.query_pairs_mut().append_pair("redirect_url", &next);
     }
-    Ok(url.to_string())
+    // Accept reloads the stored destination. Only a query override needs to travel with the ticket.
+    // The instance-hosted form uses the canonical SDK and only resumes its own Accept URL.
+    let base = if url::Url::parse(state.base_url()).is_ok_and(|base| base.origin() == url.origin())
+    {
+        state.base_url()
+    } else {
+        state.public_auth_base_url()
+    };
+    let mut link = format!("{}&{SIGNED_IN}=1", invitation_url_for_base(base, ticket));
+    if let Some(requested) = requested.filter(|_| has_override) {
+        link.push_str("&redirect_url=");
+        link.extend(url::form_urlencoded::byte_serialize(requested.as_bytes()));
+    }
+    Ok(invitation_form_url(url, signup, Some(&link)))
 }
 
 pub async fn accept_invitation_link(
@@ -116,15 +135,18 @@ pub async fn accept_invitation_link(
                 accept_invitation(&state, &invitation, &caller.user_id).await?;
             }
         } else {
-            signed_out = true;
+            signed_out = !query.contains_key(SIGNED_IN);
         }
     }
-    let requested = query
+    let override_url = query
         .get("redirect_url")
-        .cloned()
-        .filter(|value| !value.is_empty())
-        .or_else(|| invitation.redirect_url.clone());
-    let requested = validate_redirect_url(&state, requested.as_deref(), "redirect_url")?;
+        .map(String::as_str)
+        .filter(|value| !value.is_empty());
+    let requested = validate_redirect_url(
+        &state,
+        override_url.or(invitation.redirect_url.as_deref()),
+        "redirect_url",
+    )?;
     let settings = state.settings.get();
     let home = if settings.application.home_url.is_empty() {
         state.env.base_url.clone()
@@ -132,8 +154,15 @@ pub async fn accept_invitation_link(
         settings.application.home_url.clone()
     };
     if signed_out {
-        let target =
-            signed_out_target(&state, &home, &invitation, &ticket, requested.as_deref()).await?;
+        let target = signed_out_target(
+            &state,
+            &home,
+            &invitation,
+            &ticket,
+            requested.as_deref(),
+            override_url.is_some(),
+        )
+        .await?;
         return redirect(&target);
     }
     redirect(&requested.unwrap_or(home))

@@ -4,4 +4,4 @@ export { signInCreate, signInPrepareFirstFactor, signInAttemptFirstFactor, signI
 export type { SignInResult } from "./sign-in";
 export { signUpCreate, signUpUpdate, signUpPrepareVerification, signUpAttemptVerification, signUpAuthenticateWithRedirect } from "./sign-up";
 export { findSession, activateSession, finishAuth, signOut, currentUser, findEmail, findPhone, findExternalAccount, prepareEmailVerification, attemptEmailVerification, preparePhoneVerification, attemptPhoneVerification, refreshClient, reloadOrbit } from "./session";
-export { primaryIdentifier, displayName, initials, factorsOf, verificationStatus, isTransferable, apiOrigin, apiRequest } from "./identity";
+export { primaryIdentifier, displayName, initials, factorsOf, verificationStatus, isTransferable, apiOrigin, invitationApi, apiRequest } from "./identity";

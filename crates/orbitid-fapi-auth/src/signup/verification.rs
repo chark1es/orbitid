@@ -146,8 +146,7 @@ pub async fn prepare(
         };
         if strategy == "email_link" {
             let redirect =
-                validate_redirect_url(&state, body.redirect_url.as_deref(), "redirect_url")?
-                    .unwrap_or_else(|| settings.application.home_url.clone());
+                validate_redirect_url(&state, body.redirect_url.as_deref(), "redirect_url")?;
             let mut issue = IssueVerificationInput::new(
                 purposes::SIGN_UP_EMAIL,
                 "email_link",
@@ -155,10 +154,14 @@ pub async fn prepare(
                 &row.id,
                 settings.email.link_lifetime_seconds,
             );
-            issue.redirect_url = Some(redirect);
+            let auth_base =
+                orbitid_core::http::AuthBase::for_request(&state, &headers, redirect.as_deref());
+            issue.data = Some(serde_json::json!({ "auth_base": auth_base }));
+            issue.redirect_url =
+                Some(redirect.unwrap_or_else(|| settings.application.home_url.clone()));
             let issued = issue_verification_on(&mut tx, &state, issue).await?;
             let link = magic_link_url(
-                &state,
+                auth_base.url(&state),
                 issued.token.as_deref().unwrap_or_default(),
                 &[("sign_up_id", Some(row.id.as_str()))],
             );

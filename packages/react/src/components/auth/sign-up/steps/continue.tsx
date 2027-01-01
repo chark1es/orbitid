@@ -9,7 +9,7 @@ import { useAuthForm } from "../../_shared/field";
 import { FormError } from "../../_shared/form-error";
 import { passwordMeetsPolicy } from "../../_shared/password-field";
 import { PhoneInput } from "../../_shared/phone-input";
-import { type SignUpStepProps } from "./shared";
+import { LegalConsentField, type SignUpStepProps } from "./shared";
 
 const FIELD_LABELS = {
   email_address: "formFieldLabel__emailAddress",
@@ -26,6 +26,7 @@ export function ContinueStep({ flow }: SignUpStepProps) {
   const { ep } = useComponentElements();
   const missing = flow.signUp?.missing_fields ?? [];
   const fields = missing.filter((name): name is keyof typeof FIELD_LABELS => Object.hasOwn(FIELD_LABELS, name));
+  const needsConsent = missing.includes("legal_accepted");
   const [defaultValues] = useState({
     email_address: flow.signUp?.email_address ?? flow.initialForm.emailAddress,
     phone_number: flow.signUp?.phone_number ?? flow.initialForm.phoneNumber,
@@ -33,11 +34,12 @@ export function ContinueStep({ flow }: SignUpStepProps) {
     first_name: flow.signUp?.first_name ?? flow.initialForm.firstName,
     last_name: flow.signUp?.last_name ?? flow.initialForm.lastName,
     password: "",
+    legalAccepted: false,
   });
   const form = useAuthForm({
     defaultValues,
     onSubmit: async ({ value: values }) => {
-      const payload: Record<string, unknown> = {};
+      const payload: Record<string, unknown> = needsConsent ? { legalAccepted: values.legalAccepted } : {};
       for (const field of fields) {
         const value = values[field].trim();
         if (!value) continue;
@@ -87,7 +89,17 @@ export function ContinueStep({ flow }: SignUpStepProps) {
             )}
           </form.AppField>
         ))}
-        {fields.length === 0 ? (
+        {needsConsent ? (
+          <form.Field
+            name="legalAccepted"
+            validators={{ onSubmit: ({ value }) => (value ? undefined : t("formFieldError__required")) }}
+          >
+            {(field) => (
+              <LegalConsentField value={field.state.value} onChange={field.handleChange} error={field.state.meta.errors[0]} />
+            )}
+          </form.Field>
+        ) : null}
+        {fields.length === 0 && !needsConsent ? (
           <p className="text-sm text-muted-foreground">{t("signUp.continue.subtitle")}</p>
         ) : null}
         <Button type="submit" disabled={flow.busy} {...ep("formButtonPrimary", "w-full")}>

@@ -7,13 +7,12 @@ use axum::http::HeaderMap;
 use orbitid_core::error::{error_codes, Result};
 use orbitid_core::state::AppState;
 use orbitid_federation::{
-    browser_matches, browser_mismatch_message, get_oauth_adapter, take_oauth_state, ExchangeInput,
+    browser_matches, browser_mismatch_message, get_oauth_adapter_for_base, take_oauth_state,
+    ExchangeInput,
 };
 use orbitid_identity::client_auth::regenerate_client_token;
 use orbitid_identity::external_identity::ExternalProfile;
-use orbitid_identity::trusted_devices::{
-    apply_trusted_device_cookie, read_trusted_device_token, TrustedDeviceCookie,
-};
+use orbitid_identity::trusted_devices::read_trusted_device_token;
 use serde::Deserialize;
 
 use crate::external::{handle_external_identity, ExternalIdentityFlow};
@@ -120,17 +119,23 @@ pub async fn callback(
             ));
         }
     };
-    let target = flow
-        .flow
-        .action_complete_redirect_url
-        .clone()
-        .unwrap_or_else(|| flow.flow.redirect_url.clone());
+    let identity_flow = ExternalIdentityFlow {
+        client_id: flow.flow.client_id.clone(),
+        kind: flow.flow.kind.clone(),
+        owner_id: flow.flow.owner_id.clone(),
+        user_id: flow.flow.user_id.clone(),
+        redirect_url: flow.flow.redirect_url,
+        action_complete_redirect_url: flow.flow.action_complete_redirect_url,
+        trusted_device_token: read_trusted_device_token(&headers),
+    };
+    let target = identity_flow.error_form_url();
     let presented =
         orbitid_core::http::cookies::get_cookie(&headers, orbitid_federation::BROWSER_COOKIE);
     // The binding cookie is single-use: every outcome of a flow consumes it.
-    let clear = clear_oauth_browser_cookie();
+    let base = flow.flow.auth_base;
+    let clear = clear_oauth_browser_cookie(&state, &headers, base);
     if !browser_matches(presented, &flow.flow.browser_hash) {
-        let message = browser_mismatch_message(&state.env.base_url, method);
+        let message = browser_mismatch_message(flow.flow.auth_base.url(&state), method);
         return Ok(
             error_redirect(&target, error_codes::OAUTH_CALLBACK_ERROR, Some(&message))
                 .cookie(Some(clear)),
@@ -168,7 +173,8 @@ pub async fn callback(
         )
         .cookie(Some(clear)));
     };
-    let Some(adapter) = get_oauth_adapter(&state, &provider).await? else {
+    let Some(adapter) = get_oauth_adapter_for_base(&state, &provider, flow.flow.auth_base).await?
+    else {
         return Ok(
             error_redirect(&target, error_codes::OAUTH_PROVIDER_NOT_ENABLED, None)
                 .cookie(Some(clear)),
@@ -254,33 +260,10 @@ pub async fn callback(
             );
         }
     }
-    let (_, cookie) = regenerate_client_token(&state, &headers, &client.id).await?;
+    let (_, cookie) = regenerate_client_token(&state, &headers, &client.id, base).await?;
     let mut cookies = vec![cookie, clear];
-    let identity_flow = ExternalIdentityFlow {
-        client_id: flow.flow.client_id.clone(),
-        kind: flow.flow.kind.clone(),
-        owner_id: flow.flow.owner_id.clone(),
-        user_id: flow.flow.user_id.clone(),
-        redirect_url: flow.flow.redirect_url.clone(),
-        action_complete_redirect_url: flow.flow.action_complete_redirect_url.clone(),
-        trusted_device_token: read_trusted_device_token(&headers),
-    };
     let result = handle_external_identity(&state, &identity_flow, &profile).await?;
-    let mut trusted = HeaderMap::new();
-    apply_trusted_device_cookie(
-        &mut trusted,
-        &state,
-        &TrustedDeviceCookie {
-            token: result.trusted_device_token.clone(),
-            expires_at: result.trusted_device_expires_at,
-            clear: result.clear_trusted_device,
-        },
-    );
-    for value in trusted.get_all(axum::http::header::SET_COOKIE) {
-        if let Ok(value) = value.to_str() {
-            cookies.push(value.to_string());
-        }
-    }
+    cookies.extend(result.trusted_cookie(base.is_secure(&state, &headers)));
     Ok(Reply::redirect(result.redirect_to).cookies(cookies))
 }
 

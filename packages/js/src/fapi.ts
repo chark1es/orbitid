@@ -1,4 +1,4 @@
-import { decodePublishableKey, type ClientJSON } from "@orbitid/shared";
+import { resolveFrontendApi, resolveProxyUrl, type ClientJSON } from "@orbitid/shared";
 import { errorFromBody, networkError, OrbitAPIResponseError, parseRetryAfter } from "./util/errors";
 import { inBrowser } from "./util/browser";
 import { toQueryString, type QueryParams } from "./util/pagination";
@@ -20,6 +20,7 @@ export interface FapiClientOptions {
   navigate?: (url: string, options?: { replace?: boolean }) => void;
   /** Called with the raw `client` envelope of every response that carries one. */
   onClient?: (client: ClientJSON) => void;
+  pendingSessionId?: () => string | undefined;
   retry?: { attempts?: number; delayMs?: number };
 }
 
@@ -68,6 +69,9 @@ function joinUrl(base: string, path: string): string {
 export class FapiClient {
   readonly publishableKey: string;
   readonly baseUrl: string;
+  readonly frontendApi?: string;
+  readonly proxyUrl?: string;
+  private readonly pendingSessionId?: () => string | undefined;
   private readonly fetchImpl: FetchLike;
   private readonly retryAttempts: number;
   private readonly retryDelayMs: number;
@@ -78,22 +82,16 @@ export class FapiClient {
     if (!options.fetch && typeof fetch !== "function") throw new Error("No fetch implementation available");
     this.publishableKey = options.publishableKey;
     this.fetchImpl = (options.fetch ?? globalThis.fetch).bind(globalThis);
+    this.pendingSessionId = options.pendingSessionId;
     this.onClient = options.onClient;
     this.navigate = options.navigate;
     this.retryAttempts = Math.max(1, options.retry?.attempts ?? 3);
     this.retryDelayMs = options.retry?.delayMs ?? 200;
-    this.baseUrl = this.resolveBaseUrl(options);
-  }
-
-  private resolveBaseUrl(options: FapiClientOptions): string {
-    const proxy = options.proxyUrl ?? options.domain;
-    if (proxy) return proxy.startsWith("http") ? proxy.replace(/\/+$/, "") : `https://${proxy.replace(/\/+$/, "")}`;
-    if (options.frontendApi) return options.frontendApi.replace(/\/+$/, "");
-    try {
-      return decodePublishableKey(options.publishableKey).frontendApi.replace(/\/+$/, "");
-    } catch {
-      throw new Error("Invalid publishable key: the Frontend API URL could not be decoded");
-    }
+    this.frontendApi = resolveFrontendApi(options);
+    this.proxyUrl = options.proxyUrl ? resolveProxyUrl(options.proxyUrl) : undefined;
+    const base = this.proxyUrl ?? this.frontendApi;
+    if (!base) throw new Error("Invalid publishable key: the Frontend API URL could not be decoded");
+    this.baseUrl = base;
   }
 
   get<T = unknown>(path: string, options: Omit<RequestOptions, "body"> = {}): Promise<T> {
@@ -136,7 +134,14 @@ export class FapiClient {
     const headers: Record<string, string> = {
       Accept: "application/json",
       [CLIENT_HEADER]: `@orbitid/js/${SDK_VERSION}`,
+      // Bootstrap GETs can lack both Origin and Referer, and proxies may strip their prefix.
+      "X-OrbitID-Proxy": this.proxyUrl ? "1" : "0",
     };
+    // The client cookie is shared across tabs. Bind enrollment writes to this tab's pending session.
+    if (method !== "GET" && /^\/v1\/client\/me\/(totp|phone_numbers)(\/|$)/.test(path)) {
+      const expected = this.pendingSessionId?.();
+      if (expected) headers["X-OrbitID-Pending-Session"] = expected;
+    }
     const init: RequestInit = { method, credentials: "include", headers, signal: options.signal };
     if (options.formData) {
       init.body = options.formData;

@@ -75,7 +75,7 @@ export class TokenRefresh {
 
   start(): void {
     this.bindLifecycle();
-    if (!this.timer) this.schedule();
+    this.schedule();
   }
 
   stop(): void {

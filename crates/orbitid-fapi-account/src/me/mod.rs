@@ -258,6 +258,19 @@ pub async fn authenticate(
         Ok(value) => value,
         Err(error) => return Err(with_cookies(error, &cookies)),
     };
+    // Another tab can switch accounts between the SDK's check and this
+    // request. An enrollment hint can only restrict the resolved identity.
+    if let Some(expected) = headers.get("x-orbitid-pending-session") {
+        if session.status != "pending"
+            || expected.as_bytes() != session.id.as_bytes()
+            || client.last_active_session_id.as_ref() != Some(&session.id)
+        {
+            return Err(with_cookies(
+                OrbitError::forbidden(error_codes::CLIENT_STATE_INVALID, "Pending session changed"),
+                &cookies,
+            ));
+        }
+    }
     if session.status == "pending" {
         let suffix = replace_me_prefix(&meta.path);
         if !pending_allowed(&meta.method, &suffix) {
